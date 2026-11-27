@@ -10,6 +10,13 @@
         </span>
     </button>
     <div class="app-cal-dropdown" id="app-cal-dropdown">
+        <?php /* Chỉ hiện trên mobile (lịch mở TOÀN MÀN HÌNH): nút ← đóng + tên — desktop ẩn, xem app_shell.css */ ?>
+        <div class="app-fv-topbar">
+            <button type="button" class="app-fv-close" id="app-cal-close" aria-label="Đóng lịch">
+                <i class="fa-solid fa-arrow-left"></i>
+            </button>
+            <span class="app-fv-title">Lịch</span>
+        </div>
         <div class="app-cal-head">
             <button type="button" class="app-cal-nav" id="app-cal-prev" title="Tháng trước"><i class="fa-solid fa-chevron-left"></i></button>
             <span class="app-cal-title" id="app-cal-title"></span>

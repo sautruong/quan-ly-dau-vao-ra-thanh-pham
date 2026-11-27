@@ -12,7 +12,11 @@
     </button>
     <div class="app-bell-dropdown" id="app-bell-dropdown">
         <div class="app-bell-head">
-            <span>Thông báo</span>
+            <?php /* Chỉ hiện trên mobile (thông báo mở toàn màn hình) — desktop ẩn, xem app_shell.css */ ?>
+            <button type="button" class="app-bell-close" id="app-bell-close" aria-label="Đóng thông báo">
+                <i class="fa-solid fa-arrow-left"></i>
+            </button>
+            <span class="app-bell-head-title">Thông báo</span>
             <button type="button" class="app-bell-readall" id="app-bell-readall">Đánh dấu tất cả đã đọc</button>
         </div>
         <div class="app-bell-list" id="app-bell-list">

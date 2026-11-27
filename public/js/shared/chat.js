@@ -2205,6 +2205,12 @@
             dockBadge = wrap.querySelector('.app-chat-dock-badge');
             // Bấm → trả bóng chat về góc phải, trở lại trạng thái mặc định.
             wrap.querySelector('.app-chat-dock-btn').addEventListener('click', function () {
+                // Mobile (≤900px): bóng chat nổi bị CSS ẩn nên "trả bóng về góc phải" chỉ làm nút này biến
+                // mất mà không mở được gì -> mở thẳng bảng chat, giữ nguyên trạng thái ghim.
+                if (window.matchMedia && window.matchMedia('(max-width: 900px)').matches) {
+                    openPanel();
+                    return;
+                }
                 if (setHideBubble) setHideBubble.checked = false;
                 setHideBubbleState(false);
             });

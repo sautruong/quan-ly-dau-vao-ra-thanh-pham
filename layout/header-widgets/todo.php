@@ -10,6 +10,13 @@
         </span>
     </button>
     <div class="app-todo-dropdown" id="app-todo-dropdown">
+        <?php /* Chỉ hiện trên mobile (việc cần làm mở TOÀN MÀN HÌNH): nút ← đóng + tên — desktop ẩn, xem app_shell.css */ ?>
+        <div class="app-fv-topbar">
+            <button type="button" class="app-fv-close" id="app-todo-close" aria-label="Đóng việc cần làm">
+                <i class="fa-solid fa-arrow-left"></i>
+            </button>
+            <span class="app-fv-title">Việc cần làm</span>
+        </div>
         <!-- Hàng tab các danh sách (JS render): hiện tối đa 3, dư thì gom vào "..." -->
         <div class="app-todo-tabs" id="app-todo-tabs">
             <div class="app-todo-tabset" id="app-todo-tabset"></div>

@@ -724,6 +724,12 @@
             document.addEventListener('click', function (e) {
                 if (!bell.contains(e.target)) bell.classList.remove('is-open');
             });
+            // Mobile: thông báo mở toàn màn hình (không còn "bấm ra ngoài" để đóng) -> nút ← ở đầu bảng.
+            var bellClose = document.getElementById('app-bell-close');
+            if (bellClose) bellClose.addEventListener('click', function (e) {
+                e.stopPropagation();
+                bell.classList.remove('is-open');
+            });
 
             var PM_BASE = '?mod=project_management&controllers=project&action=';
             function markItemRead(item) {
@@ -1248,6 +1254,13 @@
             root.addEventListener('click', function () { clickedInside = true; }, true);
             document.addEventListener('click', function () {
                 if (clickedInside) { clickedInside = false; return; }
+                root.classList.remove('is-open');
+                if (setWrap) setWrap.classList.remove('is-open');
+                if (moreWrap) moreWrap.classList.remove('is-open');
+            });
+            // Mobile: việc cần làm mở toàn màn hình -> nút ← ở đầu bảng (không stopPropagation, cùng lý do với lịch).
+            var todoClose = document.getElementById('app-todo-close');
+            if (todoClose) todoClose.addEventListener('click', function () {
                 root.classList.remove('is-open');
                 if (setWrap) setWrap.classList.remove('is-open');
                 if (moreWrap) moreWrap.classList.remove('is-open');
@@ -1832,6 +1845,10 @@
                 if (clickedInside) { clickedInside = false; return; }
                 root.classList.remove('is-open');
             });
+            // Mobile: lịch mở toàn màn hình (không còn "bấm ra ngoài" để đóng) -> nút ← ở đầu bảng.
+            // KHÔNG stopPropagation: để click nổi lên document cho cờ clickedInside ở trên tự được xoá.
+            var calClose = document.getElementById('app-cal-close');
+            if (calClose) calClose.addEventListener('click', function () { root.classList.remove('is-open'); });
 
             grid.addEventListener('click', function (e) {
                 var cell = e.target.closest('.app-cal-day');

@@ -624,6 +624,9 @@ body .btn-check-db:not(.app-cdb-icon) { display: none; }
     color: var(--app-green, #096926); font-size: 12px; font-weight: 600;
 }
 .app-bell-readall:hover { text-decoration: underline; }
+/* Nút ← đóng bảng thông báo + thanh đầu (← tên) của Lịch / Việc cần làm: CHỈ mobile
+   (các bảng này mở toàn màn hình ở @media 768px) — desktop ẩn hết. */
+.app-bell-close, .app-fv-topbar { display: none; }
 .app-bell-list { max-height: 380px; overflow-y: auto; }
 .app-bell-item {
     display: flex; gap: 12px; align-items: center;
@@ -1550,9 +1553,12 @@ body .btn-check-db:not(.app-cdb-icon) { display: none; }
         display: flex; align-items: center; justify-content: center; flex: 0 0 auto;
         width: 42px; height: 42px; padding: 0;
         border: 0; border-radius: 50%; background: transparent;
-        color: var(--app-gray-700); font-size: 19px; text-decoration: none; cursor: pointer;
+        color: var(--app-gray-700); font-size: 24px; text-decoration: none; cursor: pointer;
         -webkit-tap-highlight-color: transparent;
     }
+    .app-header-back { font-size: 21px; }
+    /* Nút chat gắn cạnh chuông (chat.js, khi bật "ẩn bóng chat"): to ngang các icon còn lại */
+    .app-header-right .app-chat-dock-btn { font-size: 22px; }
     .app-header-back:hover, .app-header-back:active,
     .app-header-home:hover, .app-header-home:active { background: var(--app-gray-100); color: var(--app-green-dark); }
     .app-header:not(.dd2-app-header) .app-header-back  { order: -2; }
@@ -1584,11 +1590,13 @@ body .btn-check-db:not(.app-cdb-icon) { display: none; }
     .app-header-right .app-remind-btn,
     .app-header-right .app-todo-btn { display: none; }
 
-    /* Dropdown công cụ + chuông + avatar -> panel canh giữa màn hình */
-    .app-cal-dropdown,
+    /* Dropdown công cụ + avatar -> panel canh giữa màn hình.
+       🔴 position:fixed canh theo KHUNG NHÌN chỉ khi mọi tổ tiên KHÔNG có transform / filter /
+       backdrop-filter / will-change — nếu không, tổ tiên đó thành "khung chứa" và panel bị canh giữa
+       theo NÓ (đã gặp 27/11: header trang chủ có backdrop-filter => lịch/việc/tìm kiếm/chuông bị
+       cắt mất nửa trên). Header trang chủ vì thế vẽ lớp kính bằng ::before (header_home.css).
+       max-height dùng dvh (trừ thanh địa chỉ trình duyệt mobile), vh chỉ là phương án dự phòng. */
     .app-remind-dropdown,
-    .app-todo-dropdown,
-    .app-bell-dropdown,
     .app-user-dropdown {
         position: fixed;
         top: 50%; left: 50%; right: auto; bottom: auto;
@@ -1596,9 +1604,113 @@ body .btn-check-db:not(.app-cdb-icon) { display: none; }
         width: min(94vw, 400px);
         max-width: 94vw;
         max-height: 85vh;
+        max-height: 85dvh;
         overflow-y: auto;
+        scrollbar-width: none;            /* vuốt vẫn cuộn, không vẽ thanh cuộn */
         z-index: 3000;
     }
+    .app-remind-dropdown::-webkit-scrollbar,
+    .app-user-dropdown::-webkit-scrollbar { display: none; }
+
+    /* ---- LỊCH + VIỆC CẦN LÀM: mở TOÀN MÀN HÌNH trên mobile (cùng kiểu với Thông báo) ----
+       Thanh đầu có nút ← (#app-cal-close / #app-todo-close) để đóng + tên bảng. Chỉ vuốt để cuộn,
+       ẩn thanh cuộn. overscroll-behavior:contain để vuốt hết bảng không "kéo" trang chủ phía sau. */
+    .app-cal-dropdown,
+    .app-todo-dropdown {
+        position: fixed;
+        top: 0; left: 0; right: 0; bottom: 0;
+        width: 100%; max-width: 100%;
+        height: 100vh; height: 100dvh;
+        max-height: none;
+        display: flex; flex-direction: column;
+        border: 0; border-radius: 0; box-shadow: none;
+        transform: none !important;
+        padding-top: env(safe-area-inset-top, 0px);
+        overscroll-behavior: contain;
+        scrollbar-width: none;
+        z-index: 3000;
+    }
+    .app-cal-dropdown::-webkit-scrollbar,
+    .app-todo-dropdown::-webkit-scrollbar { display: none; }
+    .app-fv-topbar {
+        display: flex; align-items: center; gap: 4px; flex: 0 0 auto;
+        padding: 8px 12px 8px 6px;
+        background: #fff; border-bottom: 1px solid var(--app-gray-100);
+    }
+    .app-fv-title { flex: 1 1 auto; font-size: 17px; font-weight: 700; color: var(--app-gray-900); }
+    .app-bell-close,
+    .app-fv-close {
+        display: flex; align-items: center; justify-content: center; flex: 0 0 auto;
+        width: 40px; height: 40px; padding: 0;
+        border: 0; border-radius: 50%; background: transparent;
+        color: var(--app-gray-700); font-size: 19px; cursor: pointer;
+    }
+    .app-bell-close:active,
+    .app-fv-close:active { background: var(--app-gray-100); }
+    /* Ô nhập >= 16px: iOS Safari tự phóng to trang khi focus vào ô nhập chữ nhỏ hơn 16px */
+    .app-cal-input, .app-todo-input { font-size: 16px; }
+
+    /* Lịch: cả bảng cuộn (thanh đầu dính trên cùng), ô nhập dính đáy khi nội dung ngắn */
+    .app-cal-dropdown { overflow-x: hidden; overflow-y: auto; }
+    .app-cal-dropdown > * { flex-shrink: 0; }
+    .app-fv-topbar { position: sticky; top: 0; z-index: 3; }
+    .app-cal-head { padding: 10px 14px 6px; }
+    .app-cal-nav, .app-cal-tool { width: 36px; height: 36px; font-size: 14px; }
+    .app-cal-weekdays { padding: 2px 12px; font-size: 12px; }
+    .app-cal-grid { padding: 4px 12px 12px; gap: 3px; }
+    .app-cal-day { aspect-ratio: 1 / .85; font-size: 15px; border-radius: 10px; }
+    .app-cal-day-panel {
+        flex: 1 0 auto; display: flex; flex-direction: column;
+        padding: 12px 16px calc(14px + env(safe-area-inset-bottom, 0px));
+    }
+    .app-cal-day-title { font-size: 14px; }
+    .app-cal-day-events { max-height: none; overflow: visible; flex: 1 0 auto; }
+    .app-cal-event-text { font-size: 14px; }
+    .app-cal-add { margin-top: auto; }
+
+    /* Việc cần làm: tab + đầu bảng + ô thêm cố định, chỉ danh sách task cuộn */
+    .app-todo-dropdown { overflow: hidden; }
+    .app-todo-dropdown > .app-todo-tabs,
+    .app-todo-dropdown > .app-todo-head { flex: 0 0 auto; }
+    .app-todo-share { flex: 0 1 auto; min-height: 0; max-height: 55%; overflow-y: auto; scrollbar-width: none; }
+    .app-todo-share::-webkit-scrollbar { display: none; }
+    .app-todo-list {
+        flex: 1 1 auto; min-height: 0; max-height: none;
+        overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+        scrollbar-width: none; padding: 6px 8px;
+    }
+    .app-todo-list::-webkit-scrollbar { display: none; }
+    .app-todo-text { font-size: 14.5px; }
+    .app-todo-add { flex: 0 0 auto; padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px)); }
+
+    /* ---- THÔNG BÁO: mở TOÀN MÀN HÌNH trên mobile ----
+       Đầu bảng có nút ← (#app-bell-close) để đóng; chỉ danh sách bên dưới cuộn (vuốt), ẩn thanh cuộn;
+       chân bảng ("Trước đó" / "Xóa hết") dính đáy. Đóng bằng visibility:hidden nên không nuốt chạm. */
+    .app-bell-dropdown {
+        position: fixed;
+        top: 0; left: 0; right: 0; bottom: 0;
+        width: 100%; max-width: 100%;
+        height: 100vh; height: 100dvh;
+        max-height: none;
+        display: flex; flex-direction: column;
+        border: 0; border-radius: 0; box-shadow: none;
+        transform: none !important;
+        padding-top: env(safe-area-inset-top, 0px);
+        z-index: 3000;
+    }
+    .app-bell-head { flex: 0 0 auto; gap: 4px; padding: 8px 12px 8px 6px; }
+    .app-bell-head .app-bell-head-title { flex: 1 1 auto; font-size: 17px; }
+    /* (nút ← .app-bell-close dùng chung kiểu với .app-fv-close ở khối Lịch / Việc cần làm phía trên) */
+    .app-bell-list {
+        flex: 1 1 auto; min-height: 0; max-height: none;
+        overflow-y: auto; overscroll-behavior: contain;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+    }
+    .app-bell-list::-webkit-scrollbar { display: none; }
+    .app-bell-foot { flex: 0 0 auto; padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
+    .app-bell-item .ico { width: 52px; height: 52px; font-size: 22px; }
+    .app-bell-item .ico.ico-avatar { font-size: 24px; }
 
     /* Check database: trước đây (anh Sáu chốt 7/8/2026) gom vào menu 6 chấm cho header đỡ chật.
        Header màn chi tiết nay không còn menu 6 chấm (xem trên) và hàng 2 còn nhiều chỗ → để
