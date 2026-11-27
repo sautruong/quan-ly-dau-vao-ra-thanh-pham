@@ -1012,4 +1012,14 @@
     /* --- Xem ảnh full màn, bỏ cột thumbnail --- */
     .chat-viewer-thumbs { display: none !important; }
     .chat-viewer-img { max-width: 100%; }
+
+    /* --- Giao diện tối (nút sáng/tối của cả giao diện, body.app-view-dark): bảng chat, menu ngữ cảnh và các
+       hộp thoại tối đồng bộ theo — cùng công thức đảo màu với nội dung trang (app_shell.css). Đặt lên CHÍNH
+       các khối này (không đặt lên .chat-widget): .chat-widget là tổ tiên của các phần tử position:fixed,
+       lọc nó sẽ làm chúng bị canh sai khung chứa. Bảng chat phủ kín màn hình nên các con fixed bên trong vẫn
+       canh đúng. Ảnh (avatar, ảnh đính kèm) đảo lại để không ra âm bản. --- */
+    body.app-view-dark .chat-panel,
+    body.app-view-dark .chat-ctx-menu,
+    body.app-view-dark .chat-modal-box { filter: invert(88%) hue-rotate(180deg); }
+    body.app-view-dark :is(.chat-panel, .chat-ctx-menu, .chat-modal-box) :is(img, video) { filter: invert(1) hue-rotate(180deg); }
 }

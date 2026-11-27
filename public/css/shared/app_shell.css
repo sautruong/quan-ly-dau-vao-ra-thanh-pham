@@ -1529,6 +1529,18 @@ body .btn-check-db:not(.app-cdb-icon) { display: none; }
     body { display: block; }
     #wrapper { height: auto; min-height: 100%; overflow: visible; }
 
+    /* ---- NỀN TRANG Ở GIAO DIỆN SÁNG = TRẮNG cho thoáng (mobile, chủ chốt 27/11: "các trang khác cũng thế") ----
+       Trước đây vài trang phủ nền XÁM lên khung nội dung (.content xám + thẻ trắng nổi lên: Docs, Sheets, Quản lý
+       dự án, Danh sách công việc, Quản lý file, BC sản xuất trong ngày), và global.css để html/body màu ĐEN nên lộ
+       dải đen khi trang ngắn / kéo quá mép. Nay mọi nền trang trên mobile đều trắng. Giao diện TỐI giữ nguyên
+       (#181818, các khối body.app-view-dark bên dưới). Desktop không đổi (chỉ trong @media này).
+       !important vì mỗi view tự khai nền riêng cho .content / #wrapper trong css của nó.
+       Tách riêng luật html:has(...) — trình duyệt cũ không hiểu :has() sẽ bỏ cả luật nếu gộp chung selector. */
+    html:has(body:not(.app-view-dark)) { background: #fff !important; }
+    body:not(.app-view-dark),
+    body:not(.app-view-dark) #wrapper,
+    body:not(.app-view-dark) #wrapper > .content { background: #fff !important; }
+
     .app-header {
         padding-top: calc(env(safe-area-inset-top, 0px) + 6px);
     }
@@ -1561,6 +1573,8 @@ body .btn-check-db:not(.app-cdb-icon) { display: none; }
     .app-header-right .app-chat-dock-btn { font-size: 22px; }
     .app-header-back:hover, .app-header-back:active,
     .app-header-home:hover, .app-header-home:active { background: var(--app-gray-100); color: var(--app-green-dark); }
+    /* Nút Trang chủ là thẻ <a>: luật toàn cục a:hover (reset.css) gạch chân icon khi rê chuột -> tắt */
+    .app-header-home:hover, .app-header-home:focus { text-decoration: none; }
     .app-header:not(.dd2-app-header) .app-header-back  { order: -2; }
     .app-header:not(.dd2-app-header) .app-header-title {
         /* flex-basis = phần còn lại của hàng sau nút Quay lại (42px) + khoảng cách (6px) + dự phòng
@@ -1590,13 +1604,12 @@ body .btn-check-db:not(.app-cdb-icon) { display: none; }
     .app-header-right .app-remind-btn,
     .app-header-right .app-todo-btn { display: none; }
 
-    /* Dropdown công cụ + avatar -> panel canh giữa màn hình.
+    /* Dropdown avatar -> panel canh giữa màn hình (Thông báo / Lịch / Việc cần làm / Điểm nhắc đã mở TOÀN MÀN HÌNH, xem dưới).
        🔴 position:fixed canh theo KHUNG NHÌN chỉ khi mọi tổ tiên KHÔNG có transform / filter /
        backdrop-filter / will-change — nếu không, tổ tiên đó thành "khung chứa" và panel bị canh giữa
        theo NÓ (đã gặp 27/11: header trang chủ có backdrop-filter => lịch/việc/tìm kiếm/chuông bị
        cắt mất nửa trên). Header trang chủ vì thế vẽ lớp kính bằng ::before (header_home.css).
        max-height dùng dvh (trừ thanh địa chỉ trình duyệt mobile), vh chỉ là phương án dự phòng. */
-    .app-remind-dropdown,
     .app-user-dropdown {
         position: fixed;
         top: 50%; left: 50%; right: auto; bottom: auto;
@@ -1609,14 +1622,14 @@ body .btn-check-db:not(.app-cdb-icon) { display: none; }
         scrollbar-width: none;            /* vuốt vẫn cuộn, không vẽ thanh cuộn */
         z-index: 3000;
     }
-    .app-remind-dropdown::-webkit-scrollbar,
     .app-user-dropdown::-webkit-scrollbar { display: none; }
 
-    /* ---- LỊCH + VIỆC CẦN LÀM: mở TOÀN MÀN HÌNH trên mobile (cùng kiểu với Thông báo) ----
-       Thanh đầu có nút ← (#app-cal-close / #app-todo-close) để đóng + tên bảng. Chỉ vuốt để cuộn,
-       ẩn thanh cuộn. overscroll-behavior:contain để vuốt hết bảng không "kéo" trang chủ phía sau. */
+    /* ---- LỊCH + VIỆC CẦN LÀM + ĐIỂM NHẮC: mở TOÀN MÀN HÌNH trên mobile (cùng kiểu với Thông báo) ----
+       Thanh đầu có nút ← (#app-cal-close / #app-todo-close / #app-remind-close) để đóng + tên bảng. Chỉ vuốt
+       để cuộn, ẩn thanh cuộn. overscroll-behavior:contain để vuốt hết bảng không "kéo" trang phía sau. */
     .app-cal-dropdown,
-    .app-todo-dropdown {
+    .app-todo-dropdown,
+    .app-remind-dropdown {
         position: fixed;
         top: 0; left: 0; right: 0; bottom: 0;
         width: 100%; max-width: 100%;
@@ -1631,7 +1644,8 @@ body .btn-check-db:not(.app-cdb-icon) { display: none; }
         z-index: 3000;
     }
     .app-cal-dropdown::-webkit-scrollbar,
-    .app-todo-dropdown::-webkit-scrollbar { display: none; }
+    .app-todo-dropdown::-webkit-scrollbar,
+    .app-remind-dropdown::-webkit-scrollbar { display: none; }
     .app-fv-topbar {
         display: flex; align-items: center; gap: 4px; flex: 0 0 auto;
         padding: 8px 12px 8px 6px;
@@ -1682,6 +1696,20 @@ body .btn-check-db:not(.app-cdb-icon) { display: none; }
     .app-todo-list::-webkit-scrollbar { display: none; }
     .app-todo-text { font-size: 14.5px; }
     .app-todo-add { flex: 0 0 auto; padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px)); }
+
+    /* Điểm nhắc: thanh đầu + 3 tab cố định, chỉ phần nội dung (.app-remind-body) cuộn */
+    .app-remind-dropdown { overflow: hidden; }
+    .app-remind-dropdown > .app-remind-tabs { flex: 0 0 auto; }
+    .app-remind-tab { padding: 11px 4px; font-size: 14px; }
+    .app-remind-body {
+        flex: 1 1 auto; min-height: 0;
+        overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+    .app-remind-body::-webkit-scrollbar { display: none; }
+    /* Ô nhập >= 16px: iOS tự phóng to trang khi focus ô nhập nhỏ hơn 16px */
+    .app-remind-search, .app-remind-text { font-size: 16px; }
 
     /* ---- THÔNG BÁO: mở TOÀN MÀN HÌNH trên mobile ----
        Đầu bảng có nút ← (#app-bell-close) để đóng; chỉ danh sách bên dưới cuộn (vuốt), ẩn thanh cuộn;
@@ -1764,6 +1792,42 @@ body .btn-check-db:not(.app-cdb-icon) { display: none; }
     .app-actions .header-actions > * > i { font-size: 14px !important; }
     /* Check DB (nếu nằm trong nhóm) đã đưa sang menu tiện ích -> ẩn ở dropdown này */
     .app-actions .header-actions .btn-check-db { display: none; }
+
+    /* =====================================================================
+       GIAO DIỆN TỐI TRÊN MOBILE — popup / dropdown / modal dùng chung ĐỒNG BỘ theo (27/11/2026)
+       Trước đây popup của header (chuông, lịch, việc, điểm nhắc, avatar, menu 3 chấm) và modal dùng chung
+       có nền TRẮNG CỐ ĐỊNH dù đang ở dark-mode; nay trên mobile chúng tối theo. Cách làm: đảo màu bằng
+       `filter` đặt lên CHÍNH popup (cùng công thức với nội dung trang ở khối dark-mode bên dưới) — header
+       không bị lọc nên các popup position:fixed không bị canh sai khung chứa.
+       KHÔNG áp cho header riêng của daily_dashboard (.dd2-app-header nằm TRONG vùng nội dung đã bị lọc:
+       lọc thêm một lần nữa sẽ đảo ngược về sáng). Desktop giữ nguyên như cũ.
+       ===================================================================== */
+    body.app-view-dark :is(.app-header:not(.dd2-app-header), .home-header) :is(
+        .app-bell-dropdown, .app-cal-dropdown, .app-todo-dropdown, .app-remind-dropdown, .app-user-dropdown,
+        .app-tools-menu, .app-actions .header-actions, .app-modal-box, .home-search-pop
+    ),
+    /* Modal "Cài đặt hệ thống" của sidebar (admin): nằm TRONG #wrapper (đã loại khỏi vùng lọc) hoặc, ở trang chủ,
+       là con trực tiếp của <body> (trang chủ tắt bộ lọc ở header_home.css) */
+    body.app-view-dark #wrapper > .app-modal .app-modal-box,
+    html.home-html body.app-view-dark > .app-modal .app-modal-box {
+        filter: invert(88%) hue-rotate(180deg);
+        /* Header đang ghi đè biến màu chữ sang SÁNG (để icon / tiêu đề đọc được trên nền tối); popup vẫn dựng
+           bằng màu của giao diện sáng rồi mới bị đảo, nên trả về bộ màu gốc cho bên trong popup. */
+        --app-gray-900: #111827; --app-gray-700: #374151; --app-gray-500: #6b7280;
+    }
+    /* Ảnh thật (avatar, ảnh đính kèm) trong các popup: đảo lại để không ra âm bản */
+    body.app-view-dark :is(.app-header:not(.dd2-app-header), .home-header) :is(
+        .app-bell-dropdown, .app-cal-dropdown, .app-todo-dropdown, .app-remind-dropdown, .app-user-dropdown,
+        .app-tools-menu, .app-actions .header-actions, .app-modal-box, .home-search-pop
+    ) img,
+    body.app-view-dark #wrapper > .app-modal .app-modal-box img,
+    html.home-html body.app-view-dark > .app-modal .app-modal-box img {
+        filter: invert(1) hue-rotate(180deg);
+    }
+    /* Vòng quanh huy hiệu số trên icon header vốn màu trắng (để "cắt" khỏi nền sáng) -> đổi sang màu nền tối */
+    body.app-view-dark .app-header:not(.dd2-app-header) :is(.app-bell-badge, .app-chat-dock-badge, .app-cal-badge, .app-todo-badge) {
+        box-shadow: 0 0 0 2px #181818;
+    }
 }
 
 /* ===== Phân quyền real-time: toast nổi (không cần xác nhận) ===== */

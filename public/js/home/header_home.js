@@ -518,6 +518,7 @@
     function applyBgLayer(slides) {
         var layer = document.getElementById('home-bg-layer');
         if (!layer) return;
+        window.__HOME_BG_SLIDES = slides || [];   // nhớ danh sách mới nhất để dựng lại khi quay về khổ desktop
         if (bgTimer) { clearInterval(bgTimer); bgTimer = null; }
         if (!slides || !slides.length) { layer.innerHTML = ''; return; }
         layer.innerHTML = slides.map(function (s, i) {
@@ -536,9 +537,22 @@
     }
 
     function initBgSlideshow() {
-        if (window.__HOME_BG_SLIDES && window.__HOME_BG_SLIDES.length) {
-            applyBgLayer(window.__HOME_BG_SLIDES);
+        /* MOBILE (≤768px): nền 1 màu, KHÔNG dựng slideshow (khỏi tải ảnh nền nặng qua 4G, CSS cũng ẩn lớp ảnh).
+           Xoay máy / đổi cỡ cửa sổ qua lại giữa mobile và desktop thì dựng lại / dọn đi theo. */
+        function sync() {
+            if (isMobileNav()) {
+                if (bgTimer) { clearInterval(bgTimer); bgTimer = null; }
+                var layer = document.getElementById('home-bg-layer');
+                if (layer) layer.innerHTML = '';
+                return;
+            }
+            if (window.__HOME_BG_SLIDES && window.__HOME_BG_SLIDES.length) {
+                applyBgLayer(window.__HOME_BG_SLIDES);
+            }
         }
+        sync();
+        if (MOBILE_Q.addEventListener) MOBILE_Q.addEventListener('change', sync);
+        else if (MOBILE_Q.addListener) MOBILE_Q.addListener(sync);
     }
 
     /* =====================================================================

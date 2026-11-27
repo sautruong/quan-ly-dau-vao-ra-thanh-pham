@@ -114,6 +114,8 @@ body.home-body { min-height: 100vh; }
    nút ☰ mở sidebar, chữ "Safe King", nút Trang chủ, lưới nút chức năng (layout/home-launcher.php).
    Sidebar (sidebar-app.php) trên trang chủ chỉ dùng làm ngăn kéo mobile nên ẩn hẳn ở >768px. */
 .home-m-burger, .home-m-brand, .home-m-home, .hm-launcher { display: none; }
+/* Nút sáng/tối chứa 3 icon: desktop chỉ hiện bán nguyệt (đổi màu chữ menu); mặt trăng / mặt trời dành cho mobile */
+#home-text-theme-btn .gdt-ic-moon, #home-text-theme-btn .gdt-ic-sun { display: none; }
 @media (min-width: 769px) {
     html.home-html .app-sidebar { display: none !important; }
 }
@@ -370,6 +372,22 @@ body.home-body { min-height: 100vh; }
      đọc các link trong .home-nav-drop.
    ===================================================================== */
 @media (max-width: 768px) {
+    /* Màu hover / nhấn giữ của nút trang chủ (lưới nút + nút Trang chủ), chọn theo nền sáng / tối của giao diện */
+    body.home-body {
+        --hm-hover-bg: rgba(22, 163, 74, .10);
+        --hm-press-bg: rgba(22, 163, 74, .18);
+        --hm-hover-ic: #166534;
+        --hm-hover-tx: #166534;
+        --hm-ring: rgba(22, 163, 74, .55);
+    }
+    body.home-body.app-view-dark {
+        --hm-hover-bg: rgba(74, 222, 128, .13);
+        --hm-press-bg: rgba(74, 222, 128, .22);
+        --hm-hover-ic: #86efac;
+        --hm-hover-tx: #bbf7d0;
+        --hm-ring: rgba(74, 222, 128, .6);
+    }
+
     .home-header {
         display: grid;
         grid-template-columns: auto auto minmax(0, 1fr) auto auto auto;
@@ -379,25 +397,23 @@ body.home-body { min-height: 100vh; }
         align-items: center;
         column-gap: 4px;
         row-gap: 2px;
-        /* Header = 1 thanh kính mờ: ảnh nền do người dùng chọn có thể tối/sáng bất kỳ nên icon trần
-           trên ảnh dễ chìm (đã gặp: icon xám trên ảnh tối). Cao hơn lưới nút (z-index) để menu
-           "nhóm tiện ích" thả xuống đè được lên lưới. */
+        /* Header = 1 thẻ nổi trên nền 1 màu. Cao hơn lưới nút (z-index) để menu "nhóm tiện ích" thả xuống
+           đè được lên lưới. */
         margin: calc(env(safe-area-inset-top, 0px) + 8px) 10px 10px;
         padding: 6px 8px;
         z-index: 5;
     }
-    /* 🔴 Lớp kính vẽ bằng ::before, TUYỆT ĐỐI không đặt backdrop-filter/filter/transform lên chính
+    /* 🔴 Nền thẻ vẽ bằng ::before, TUYỆT ĐỐI không đặt filter / backdrop-filter / transform lên chính
        .home-header: tổ tiên có các thuộc tính đó thành "khung chứa" của mọi con position:fixed, nên
-       popup lịch/việc/tìm kiếm/thông báo (canh giữa màn hình bằng fixed) bị canh theo header 98px và
-       cắt mất nửa trên (lỗi 27/11). ::before không có con nên không ảnh hưởng ai. */
+       popup lịch/việc/tìm kiếm/thông báo (position:fixed) bị canh theo header 98px và cắt mất nửa trên
+       (lỗi 27/11). Dark-mode cũng vì thế mà KHÔNG dùng bộ lọc đảo màu cho header — xem khối "GIAO DIỆN TỐI". */
     .home-header::before {
         content: ''; position: absolute; inset: 0; z-index: -1;
         border-radius: 18px; pointer-events: none;
-        background: rgba(255, 255, 255, .88);
-        -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
-        box-shadow: 0 1px 4px rgba(0, 0, 0, .08);
+        background: #fff;
+        /* Nền trang cũng trắng nên thẻ header cần viền mảnh + bóng nhẹ để vẫn tách khỏi nền */
+        box-shadow: 0 0 0 1px #e5e7eb, 0 2px 8px rgba(15, 23, 42, .06);
     }
-    .home-header.is-light-text::before { background: rgba(15, 23, 42, .55); }
     .home-header-right { display: contents; }
     .home-nav-wrap { display: none; }
 
@@ -435,6 +451,12 @@ body.home-body { min-height: 100vh; }
         grid-area: theme;
         width: 44px; height: 44px; font-size: 25px;
     }
+    /* Nút sáng/tối ở mobile = sáng/tối của CẢ giao diện: hiện icon của chế độ SẼ chuyển sang
+       (đang sáng -> mặt trăng; đang tối -> mặt trời). Bán nguyệt chỉ dành cho desktop (đổi màu chữ). */
+    #home-text-theme-btn .gdt-ic-desk { display: none; }
+    #home-text-theme-btn .gdt-ic-moon { display: inline-block; }
+    body.app-view-dark #home-text-theme-btn .gdt-ic-moon { display: none; }
+    body.app-view-dark #home-text-theme-btn .gdt-ic-sun { display: inline-block; }
     /* Nút chat do chat.js chèn vào cạnh chuông khi người dùng bật "ẩn bóng chat" — phải có ô riêng
        trong lưới (hàng 2, ngay trái avatar), nếu không sẽ bị tự xếp vào ô lẻ làm lệch cả header. */
     .home-header-right > .app-chat-dock { grid-row: 2; grid-column: 5; justify-self: end; }
@@ -498,20 +520,23 @@ body.home-body { min-height: 100vh; }
     /* "Welcome {tên}" chiếm giữa màn hình sẽ lọt dưới các khối nút -> bỏ trên mobile */
     #home-welcome-flash { display: none; }
 
-    /* ---- Hình nền: cắt khối chữ nhật DỌC chính giữa ảnh ----
-       Ảnh nền bắt buộc nằm ngang (validate lúc upload) nên trên khung dọc của
-       điện thoại, cover + position 50% 50% = lấy đúng dải giữa ảnh, cắt đều 2 bên.
-       Chốt chiều cao theo 100lvh để ảnh không "nhảy"/hở đáy khi thanh URL của
-       trình duyệt ẩn-hiện lúc cuộn. */
-    #home-bg-layer { height: 100vh; height: 100lvh; }
-    .home-bg-img { background-position: 50% 50%; background-size: cover; }
+    /* ---- NỀN 1 MÀU (chủ chốt 27/11): mobile KHÔNG cho chọn hình nền ----
+       Lớp ảnh slideshow bị ẩn (header_home.js cũng không dựng ảnh trên mobile cho khỏi tải data); chỉ còn
+       1 màu đồng nhất cho dễ nhìn. Sáng: TRẮNG cho thoáng (chủ chốt 27/11, trước là xám #f3f4f6); tối: #181818
+       (cùng màu nền dark-mode của các màn chi tiết). html cũng tô màu để lúc kéo quá mép (overscroll) không
+       lộ màu khác. Chốt chiều cao 100lvh để lớp nền không "nhảy"/hở đáy khi thanh địa chỉ trình duyệt
+       ẩn-hiện lúc cuộn. */
+    html.home-html { background: #fff; }
+    html.home-html.home-dark { background: #181818; }
+    #home-bg-layer { height: 100vh; height: 100lvh; background: #fff; }
+    body.app-view-dark #home-bg-layer { background: #181818; }
+    .home-bg-img { display: none; }
     .home-welcome-empty { margin: 40px 16px 0; }
 
     /* =================================================================
        LƯỚI NÚT CHỨC NĂNG (layout/home-launcher.php)
-       Mỗi nhóm KHÔNG có nền thẻ (chủ chốt 27/11): tiêu đề + nút nằm thẳng trên hình nền. Để vẫn đọc
-       được trên ảnh sáng/tối bất kỳ: chữ + icon có viền bóng (text-shadow) ngược màu, và nút sáng/tối
-       chữ ở hàng 2 đổi màu chữ (body.home-light-text) — đúng vai trò gốc của nút đó.
+       Mỗi nhóm KHÔNG có nền thẻ (chủ chốt 27/11): tiêu đề + nút nằm thẳng trên nền 1 màu. Màu chữ / icon
+       đổi theo giao diện sáng/tối của CẢ trang (body.app-view-dark, nút ở hàng 2 của header).
        ================================================================= */
     .hm-launcher {
         display: block;
@@ -521,13 +546,6 @@ body.home-body { min-height: 100vh; }
     .hm-sec {
         margin: 0 0 14px; padding: 0 2px;
         color: var(--app-gray-900, #111827);
-        /* Chế độ chữ TỐI: KHÔNG viền/bóng — viền trắng quanh chữ + icon nhìn lem (chủ góp ý 27/11) */
-        text-shadow: none;
-    }
-    body.home-light-text .hm-sec {
-        color: #f8fafc;
-        /* Chế độ chữ SÁNG: chỉ 1 bóng tối nhẹ phía dưới cho nổi trên ảnh sáng */
-        text-shadow: 0 1px 3px rgba(0, 0, 0, .55);
     }
     .hm-sec-title {
         display: flex; align-items: center; gap: 10px;
@@ -564,20 +582,38 @@ body.home-body { min-height: 100vh; }
         color: inherit; text-decoration: none;
         scroll-snap-align: start;
         -webkit-tap-highlight-color: transparent;
+        transition: background-color .16s ease;
     }
-    .hm-item:active { background: rgba(22, 163, 74, .14); }
     .hm-ic {
         display: flex; align-items: center; justify-content: center;
         width: 44px; height: 40px;
         font-size: 25px; color: var(--app-green-dark, #15803d);
+        transition: color .16s ease, transform .16s ease;
     }
-    body.home-light-text .hm-ic { color: #4ade80; }
     .hm-lb {
         max-width: 100%;
         font-size: 11.5px; font-weight: 400; line-height: 1.28; text-align: center;
         display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
         overflow: hidden; word-break: break-word;
+        transition: color .16s ease;
     }
+
+    /* ---- HOVER / chạm giữ / bàn phím cho nút ở trang chủ (chủ yêu cầu 27/11) ----
+       Không gạch chân chữ; màu hover chọn theo NỀN: nền sáng -> nền thẻ xanh lá rất nhạt + icon/chữ xanh đậm;
+       nền tối -> nền thẻ xanh lá mờ trên đen + icon/chữ xanh nhạt (biến --hm-* ở cuối khối, đổi theo giao diện).
+       Luật toàn cục `a:hover` (reset.css / Bootstrap) gạch chân + đổi chữ sang xanh dương #0056b3 — phải ghi đè
+       bằng độ ưu tiên cao hơn (.hm-item:hover = 0,2,0 > a:hover = 0,1,1). */
+    .hm-item:hover, .hm-item:focus { color: inherit; text-decoration: none; }
+    .hm-item:hover { background: var(--hm-hover-bg); }
+    .hm-item:hover .hm-ic { color: var(--hm-hover-ic); transform: translateY(-2px) scale(1.08); }
+    .hm-item:hover .hm-lb { color: var(--hm-hover-tx); }
+    .hm-item:focus-visible { outline: 2px solid var(--hm-ring); outline-offset: 1px; }
+    .hm-item:active { background: var(--hm-press-bg); }
+    .hm-item:active .hm-ic { transform: scale(.96); }
+    /* Nút Trang chủ ở hàng 2 của header (cũng là thẻ <a>): cùng quy tắc — không gạch chân icon khi rê chuột */
+    .home-m-home:hover, .home-m-home:focus { color: var(--home-accent); text-decoration: none; }
+    .home-m-home:hover { background: var(--hm-hover-bg); }
+    .hm-arrow:hover { background: #e6f4ea; }
     /* Mũi tên cạnh phải (còn nút để vuốt) / cạnh trái (đã vuốt đi). JS ẩn-hiện bằng [hidden]. */
     .hm-arrow {
         position: absolute; top: 50%; transform: translateY(-50%);
@@ -592,4 +628,35 @@ body.home-body { min-height: 100vh; }
     .hm-arrow[hidden] { display: none; }
     .hm-arrow-next { right: -2px; }
     .hm-arrow-prev { left: -2px; }
+
+    /* =================================================================
+       GIAO DIỆN TỐI CỦA TRANG CHỦ MOBILE (body.app-view-dark — cùng khoá app_view_theme với các màn chi tiết)
+       Dark-mode dùng chung (app_shell.css) đảo màu bằng `filter` lên MỌI con trực tiếp của <body>. Trang chủ
+       KHÔNG dùng được cách đó cho header (filter trên tổ tiên làm popup position:fixed bị canh sai —
+       xem ghi chú ở .home-header::before) và cho khung chat; nên tắt bộ lọc ở đây rồi tô màu tối tường minh.
+       Sidebar tự đổi màu bằng biến --app-sb-* (app_shell.css); popup / dropdown / modal trong header đổi màu
+       bằng bộ lọc đặt lên CHÍNH popup (cũng ở app_shell.css) — nên mọi thứ tối đồng bộ.
+       ================================================================= */
+    html.home-html body.app-view-dark > * { filter: none !important; }
+    /* Luật "đảo lại ảnh thật" của dark-mode (app_shell.css) vẫn áp lên <img> của mọi con trực tiếp của body, dù
+       cha đã tắt bộ lọc -> ảnh avatar trên header bị ÂM BẢN. Header không bị lọc nên avatar giữ nguyên ảnh gốc.
+       (Ảnh trong popup — avatar lớn ở dropdown, ảnh thông báo — thì CẦN đảo lại vì popup có bộ lọc riêng.) */
+    html.home-html body.app-view-dark .home-header .app-user-btn img { filter: none !important; }
+    body.app-view-dark .home-header {
+        --home-text: #f1f5f9;
+        --home-text-strong: #ffffff;
+        --home-text-soft: #cbd5e1;
+        --home-accent: #4ade80;
+    }
+    body.app-view-dark .home-header::before { background: #242424; box-shadow: 0 0 0 1px #343434; }
+    body.app-view-dark .hm-sec { color: #e5e7eb; }
+    body.app-view-dark .hm-ic { color: #4ade80; }
+    body.app-view-dark .hm-arrow {
+        background: #2f2f2f; color: #4ade80; box-shadow: 0 1px 6px rgba(0, 0, 0, .6);
+    }
+    body.app-view-dark .hm-arrow:hover { background: #3a3a3a; }
+    /* Vòng quanh huy hiệu số (chuông/chat) vốn trắng để "cắt" khỏi nền sáng -> đổi sang màu thẻ tối */
+    body.app-view-dark .home-header :is(.app-bell-badge, .app-chat-dock-badge, .app-cal-badge, .app-todo-badge) {
+        box-shadow: 0 0 0 2px #242424;
+    }
 }

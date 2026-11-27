@@ -2833,6 +2833,16 @@
     .dd2-hdr-avatar .app-user-btn { padding: 3px; }
     .dd2-hdr-avatar .app-avatar { width: 34px; height: 34px; }
 
+    /* ---- NỀN TRẮNG ở giao diện sáng (app_shell.css, mobile): trước đây các khối trắng NỔI trên nền xám #e9edf1 /
+       .dd2-content xám; nay nền trang đã trắng nên các khối trắng cần VIỀN MẢNH để vẫn tách ra, và khung
+       .dd2-content bỏ bóng (không còn là "tấm xám" nữa). Giao diện tối giữ nguyên. ---- */
+    body:not(.app-view-dark) .dd2-content { box-shadow: none; }
+    body:not(.app-view-dark) .dd2-app-header,
+    body:not(.app-view-dark) .dd2-sb-group,
+    body:not(.app-view-dark) .dd2-card,
+    body:not(.app-view-dark) .dd2-page-date-wrap,
+    body:not(.app-view-dark) .dd2-attendance-wrap { border: 1px solid #e5e7eb; }
+
     /* ---- SIDEBAR ICON CỦA VIEW: 2 dòng, KHÔNG cuộn ----
        Dòng 1 = khối 1 (4 icon) trải hết bề ngang.
        Dòng 2 = khối 2 (3 icon) dạt trái + khối 3 (2 icon) dạt phải. */

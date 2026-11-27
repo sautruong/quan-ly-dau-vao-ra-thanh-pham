@@ -2990,6 +2990,12 @@
             document.addEventListener('click', function (e) {
                 if (!remind.contains(e.target)) remind.classList.remove('is-open');
             });
+            // Mobile: điểm nhắc mở toàn màn hình (không còn "bấm ra ngoài" để đóng) -> nút ← ở đầu bảng.
+            var remindClose = document.getElementById('app-remind-close');
+            if (remindClose) remindClose.addEventListener('click', function (e) {
+                e.stopPropagation();
+                remind.classList.remove('is-open');
+            });
 
             /* ---- Chuyển tab ---- */
             var tabs = remind.querySelectorAll('.app-remind-tab');

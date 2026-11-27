@@ -162,9 +162,8 @@ foreach ($__hn_groups as $gkey => $items) {
                         <i class="fa-solid fa-thumbtack"></i> Điểm nhắc
                     </button>
                 <?php endif; ?>
-                <button type="button" class="app-tools-item" data-tools-target="home-bgset-btn">
-                    <i class="fa-solid fa-image"></i> Cài đặt hình nền
-                </button>
+                <?php /* Mobile KHÔNG cho chọn hình nền (nền 1 màu, sáng/tối theo nút ở hàng dưới) nên không còn mục
+                         "Cài đặt hình nền" ở đây. Desktop vẫn chọn hình nền bằng nút riêng trên header (bg-settings.php). */ ?>
                 <?php /* Bóng chat nổi bị ẩn ở ≤900px (app_shell.css) và các màn chi tiết trên mobile
                          không còn nút gom tiện ích → chat mở từ ĐÂY (click #chat-launcher ẩn). */ ?>
                 <button type="button" class="app-tools-item" data-tools-target="chat-launcher">
@@ -200,11 +199,36 @@ $__hn_js_v  = is_file($__hn_js)  ? filemtime($__hn_js)  : time();
            sidebar không bị inline style của phiên trước đè lên bảng màu mới. */
         ['app_sb_bg_color', 'app_sb_text_mode', 'app_sb_theme'].forEach(function (k) { localStorage.removeItem(k); });
         var header = document.getElementById('home-header');
-        if (header && localStorage.getItem('home_header_text_mode') === 'light') {
-            header.classList.add('is-light-text');
-            // Lưới nút trên mobile (layout/home-launcher.php) đi theo cùng công tắc sáng/tối chữ.
-            document.body.classList.add('home-light-text');
+        var mq = window.matchMedia ? window.matchMedia('(max-width: 768px)') : { matches: false };
+        function ls(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+
+        /* Giao diện TRANG CHỦ theo khổ màn hình (chạy lại mỗi khi xoay máy / đổi cỡ cửa sổ):
+           - DESKTOP: giữ nguyên logic cũ — hình nền slideshow do người dùng chọn + nút "Sáng / Tối chữ"
+             (home_header_text_mode) chỉ đổi MÀU CHỮ menu cho hợp ảnh nền.
+           - MOBILE (≤768px): KHÔNG hình nền (nền 1 màu cho dễ nhìn); nút đó đổi thành Sáng / Tối của CẢ
+             giao diện, dùng chung khoá app_view_theme với các màn chi tiết -> body.app-view-dark, nhờ đó
+             sidebar, popup, dropdown, modal… đồng bộ theo (CSS ở app_shell.css / header_home.css).
+             Cố ý KHÔNG đặt dark-mode trên desktop trang chủ: bộ lọc đảo màu sẽ làm cả hình nền âm bản. */
+        function applyHomeTheme() {
+            var mobile = !!mq.matches;
+            var body = document.body;
+            var light = !mobile && ls('home_header_text_mode') === 'light';
+            if (header) header.classList.toggle('is-light-text', light);
+            body.classList.toggle('home-light-text', light);
+            var dark = mobile && ls('app_view_theme') === 'dark';
+            body.classList.toggle('app-view-dark', dark);
+            document.documentElement.classList.toggle('home-dark', dark);
+            var btn = document.getElementById('home-text-theme-btn');
+            if (btn) {
+                var t = mobile ? (dark ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối') : 'Sáng / Tối chữ menu';
+                btn.setAttribute('title', t);
+                btn.setAttribute('aria-label', t);
+            }
         }
+        window.__homeApplyTheme = applyHomeTheme;
+        applyHomeTheme();
+        if (mq.addEventListener) mq.addEventListener('change', applyHomeTheme);
+        else if (mq.addListener) mq.addListener(applyHomeTheme);
     } catch (e) {}
 })();
 </script>

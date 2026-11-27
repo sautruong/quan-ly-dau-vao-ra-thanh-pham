@@ -8,11 +8,22 @@
         <i class="fa-solid fa-thumbtack"></i>
     </button>
     <div class="app-remind-dropdown" id="app-remind-dropdown">
+        <?php /* Chỉ hiện trên mobile (điểm nhắc mở TOÀN MÀN HÌNH): nút ← đóng + tên — desktop ẩn, xem app_shell.css */ ?>
+        <div class="app-fv-topbar">
+            <button type="button" class="app-fv-close" id="app-remind-close" aria-label="Đóng điểm nhắc">
+                <i class="fa-solid fa-arrow-left"></i>
+            </button>
+            <span class="app-fv-title">Điểm nhắc</span>
+        </div>
         <div class="app-remind-tabs" id="app-remind-tabs">
             <button type="button" class="app-remind-tab is-active" data-tab="pre_input">Nhập SX</button>
             <button type="button" class="app-remind-tab" data-tab="pre_plan">KHSX</button>
             <button type="button" class="app-remind-tab" data-tab="pickup">Bốc hàng</button>
         </div>
+
+        <?php /* Khung bọc các tab nội dung: desktop không có kiểu gì (khối thường); mobile là phần DUY NHẤT cuộn
+                 (thanh đầu + tab cố định phía trên). JS tìm .app-remind-pane theo root nên thêm khung không ảnh hưởng. */ ?>
+        <div class="app-remind-body">
 
         <!-- Tab 1: nhắc trước nhập sản xuất -->
         <div class="app-remind-pane is-active" data-pane="pre_input">
@@ -83,5 +94,6 @@
             </div>
             <div class="app-remind-list" data-list="pickup_product" style="display:none;"><div class="app-remind-empty">Đang tải…</div></div>
         </div>
+        </div><!-- /.app-remind-body -->
     </div>
 </div>
