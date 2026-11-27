@@ -69,7 +69,8 @@ function im_get_plans_for_inventory()
     $sql = "SELECT pp.id AS plan_id,
                    pp.product_id,
                    pp.quantity,
-                   p.product_name
+                   p.product_name,
+                   p.image_url
             FROM production_plans pp
             LEFT JOIN products p ON p.id = pp.product_id
             WHERE pp.product_id NOT IN (
@@ -145,7 +146,8 @@ function im_get_product($product_id)
 {
     $pid = (int) $product_id;
     if ($pid <= 0) return null;
-    return db_fetch_row("SELECT id, product_name, unit FROM products WHERE id = $pid LIMIT 1") ?: null;
+    // image_url: ảnh sản phẩm (đường dẫn tương đối với public/images/) — card ở view Nhập sản lượng hiển thị ảnh.
+    return db_fetch_row("SELECT id, product_name, unit, image_url FROM products WHERE id = $pid LIMIT 1") ?: null;
 }
 
 /**
@@ -200,6 +202,45 @@ function im_normalize_type_import($type)
 }
 
 /**
+ * Cột stock_imports.created_by = id người đăng nhập đã GHI dòng nhập kho này (27/11/2026).
+ *
+ * Trước đây stock_imports không lưu người ghi nên không trả lời được "ai đã nhập SP này lúc mấy giờ" —
+ * cần cho thông báo nổi "YBella đã nhập trước đó lúc 14:07" khi chọn sản phẩm ở view Nhập sản lượng sản xuất.
+ * Tạo cột tại chỗ nếu chưa có, chạy 1 lần/request — cùng lối với permission_ensure_edit_today_column():
+ * máy chủ cập nhật bằng git pull nên không có bước chạy SQL tay. Cột cho phép NULL: phiếu ghi TRƯỚC khi có
+ * cột này không biết người ghi (thông báo vẫn hiện giờ nhưng không có tên).
+ *
+ * Trả true nếu cột dùng được; false nếu không tạo được (vd thiếu quyền ALTER) — khi đó tính năng tự
+ * lùi về "không ghi/không hiện tên", mọi chức năng khác không bị ảnh hưởng.
+ */
+function im_ensure_created_by_column()
+{
+    static $ok = null;
+    if ($ok !== null) return $ok;
+    $ok = false;
+    try {
+        if (db_num_rows("SHOW TABLES LIKE 'stock_imports'") <= 0) return $ok;
+        if (db_num_rows("SHOW COLUMNS FROM stock_imports LIKE 'created_by'") <= 0) {
+            db_query("ALTER TABLE stock_imports ADD COLUMN created_by INT NULL DEFAULT NULL");
+        }
+        $ok = db_num_rows("SHOW COLUMNS FROM stock_imports LIKE 'created_by'") > 0;
+    } catch (\Throwable $e) {
+        // 2 request cùng ALTER một lúc -> request sau báo "Duplicate column": kiểm lại cho chắc.
+        try { $ok = db_num_rows("SHOW COLUMNS FROM stock_imports LIKE 'created_by'") > 0; }
+        catch (\Throwable $e2) { $ok = false; }
+    }
+    return $ok;
+}
+
+/** id người dùng đang đăng nhập (0 nếu không xác định). */
+function im_current_user_id()
+{
+    if (!function_exists('permission_current_user')) return 0;
+    $u = permission_current_user();
+    return $u ? (int) ($u['id'] ?? 0) : 0;
+}
+
+/**
  * Cộng `qty` vào tồn, ghi 1 dòng stock_imports kèm interpretation.
  * $created_at : 'Y-m-d H:i:s' (tuỳ chọn) — dùng khi user chọn thời điểm ghi từ picker.
  * $type_import: fg_receipt_production | fg_receipt_purchase | other_receipt.
@@ -230,6 +271,12 @@ function im_record_import($product_id, $qty, $interpretation = '', $created_at =
     ];
     $ca = im_sanitize_datetime($created_at);
     if ($ca !== null) $data['created_at'] = $ca;
+
+    // Người ghi — để lần sau chọn lại sản phẩm này trong ngày thì báo "X đã nhập trước đó lúc HH:MM".
+    if (im_ensure_created_by_column()) {
+        $uid = im_current_user_id();
+        if ($uid > 0) $data['created_by'] = $uid;
+    }
 
     $si_id = (int) db_insert('stock_imports', $data);
 
@@ -377,6 +424,52 @@ function im_find_duplicate_imports($product_ids, $date, $type_import = null)
 }
 
 /**
+ * Các lần 1 sản phẩm ĐÃ được ghi trong cùng ngày (DATE(created_at) = $date), cùng loại phiếu nếu có $type_import.
+ * Dùng cho thông báo nổi "YBella đã nhập trước đó lúc 14:07" khi chọn sản phẩm ở view Nhập sản lượng sản xuất,
+ * để người dùng biết không cần nhập lại, tránh trùng.
+ *
+ * Đọc thẳng stock_imports (cùng nguồn với bảng Lịch sử và với hộp cảnh báo lúc bấm Ghi) nên luôn thấy cả phiếu
+ * người khác vừa ghi sau khi trang này mở — không dựa vào lịch sử đã nạp sẵn ở trình duyệt.
+ * Mỗi phần tử: {time:'HH:MM', by:'Họ tên' ('' nếu phiếu cũ chưa lưu người ghi), quantity: float}, sắp theo giờ tăng dần.
+ * created_at ở đây là "Ngày giờ ghi" do người dùng chọn (mặc định = lúc bấm), nên giờ báo ra khớp bảng Lịch sử.
+ */
+function im_find_same_day_entries($product_id, $date, $type_import = null)
+{
+    $pid = (int) $product_id;
+    $d   = im_sanitize_date($date);
+    if ($pid <= 0 || $d === null) return [];
+    $d_safe = escape_string($d);
+
+    $where_type = '';
+    if ($type_import !== null && $type_import !== '') {
+        $t_safe = escape_string(im_normalize_type_import($type_import));
+        $where_type = " AND si.type_import = '$t_safe'";
+    }
+
+    $has_by    = im_ensure_created_by_column();
+    $sel_by    = $has_by ? ", u.fullname AS by_name" : '';
+    $join_by   = $has_by ? " LEFT JOIN tbl_users u ON u.id = si.created_by" : '';
+
+    $rows = db_fetch_array(
+        "SELECT si.id, si.quantity, si.created_at $sel_by
+         FROM stock_imports si $join_by
+         WHERE si.product_id = $pid
+           AND DATE(si.created_at) = '$d_safe'
+           $where_type
+         ORDER BY si.created_at ASC, si.id ASC"
+    ) ?: [];
+
+    return array_map(function ($r) {
+        $ts = strtotime($r['created_at']);
+        return [
+            'time'     => $ts ? date('H:i', $ts) : '',
+            'by'       => trim((string) ($r['by_name'] ?? '')),
+            'quantity' => (float) $r['quantity'],
+        ];
+    }, $rows);
+}
+
+/**
  * Lấy các "batch" gần nhất từ stock_imports, group theo created_at (độ chính xác giây).
  * $type_import: nếu truyền thì chỉ lấy batch cùng loại (để tách lịch sử theo page).
  * Trả về tối đa $limit batch.
@@ -413,7 +506,8 @@ function im_get_recent_batches($limit = 5, $type_import = null)
                              si.quantity,
                              si.interpretation,
                              si.created_at,
-                             p.product_name
+                             p.product_name,
+                             p.image_url
                       FROM stock_imports si
                       LEFT JOIN products p ON p.id = si.product_id
                       WHERE DATE_FORMAT(si.created_at, '%Y-%m-%d %H:%i:%s') = '$key_safe'
@@ -460,6 +554,7 @@ function im_get_recent_batches($limit = 5, $type_import = null)
                     'import_id'      => (int) $it['import_id'],
                     'product_id'     => (int) $it['product_id'],
                     'product_name'   => $it['product_name'],
+                    'image_url'      => (string) ($it['image_url'] ?? ''),
                     'quantity'       => (float) $it['quantity'],
                     'interpretation' => $it['interpretation'] ?: '',
                 ];

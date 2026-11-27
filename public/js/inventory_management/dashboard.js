@@ -168,11 +168,14 @@
             hideDropdown();
             return;
         }
-        postForm('get_product', { product_id: id }).then(res => {
+        // Gửi kèm NGÀY của "Ngày giờ ghi" + loại phiếu: server đối chiếu lịch sử và trả `same_day` = các lần sản phẩm
+        // này đã được ghi trong cùng ngày -> hiện thông báo nổi để người dùng khỏi nhập trùng.
+        postForm('get_product', { product_id: id, date: pickerToDateYMD(), type_import: TYPE_IMPORT }).then(res => {
             if (!res.success) { alert(res.message || 'Lỗi'); return; }
             addProductItem({
                 product_id:    res.data.product_id,
                 product_name:  res.data.product_name,
+                image_url:     res.data.image_url,
                 quantity:      '',
                 plan_date:     res.data.plan_date || INITIAL.planDate,
                 current_stock: res.data.current_stock
@@ -180,7 +183,59 @@
             $search.value = '';
             hideDropdown();
             updateSearchClear();
+            if (res.data.same_day && res.data.same_day.length) {
+                showSeenToast(res.data.product_name, res.data.same_day, res.data.same_day_date);
+            }
         });
+    }
+
+    // ---------- Thông báo nổi "X đã nhập trước đó lúc HH:MM" ----------
+    // Hiện khi chọn 1 sản phẩm mà trong CÙNG NGÀY (ngày của "Ngày giờ ghi") đã có phiếu ghi sản phẩm đó.
+    // KHÔNG tự tắt — phải bấm "Đã hiểu" để chắc người dùng đã đọc (mục đích: khỏi nhập trùng). Nhiều sản phẩm
+    // chọn liên tiếp thì xếp chồng, mỗi sản phẩm 1 thẻ. Chưa lưu người ghi (phiếu cũ) thì chỉ báo giờ.
+    function showSeenToast(productName, entries, dateVN) {
+        let box = document.getElementById('im-seen-box');
+        if (!box) {
+            box = document.createElement('div');
+            box.id = 'im-seen-box';
+            box.className = 'im-seen-box';
+            box.setAttribute('aria-live', 'assertive');
+            document.body.appendChild(box);
+        }
+        const MAX_LINES = 3;
+        const shown = entries.slice(0, MAX_LINES);
+        const lines = shown.map(e => {
+            const who = String(e.by || '').trim();
+            const qty = Number(e.quantity);
+            const qtyTxt = Number.isFinite(qty) && qty > 0 ? ' <span class="im-seen-qty">· SL ' + fmtStock(qty) + '</span>' : '';
+            const when = '<b>' + escapeHtml(e.time || '') + '</b>';
+            return '<li>' + (who ? '<b>' + escapeHtml(who) + '</b> đã' : 'Đã') + ' nhập trước đó lúc ' + when + qtyTxt + '</li>';
+        });
+        if (entries.length > MAX_LINES) {
+            lines.push('<li class="im-seen-more">… và ' + (entries.length - MAX_LINES) + ' lần khác trong ngày</li>');
+        }
+        // Chọn ngày khác hôm nay (ghi bù ngày cũ) thì nói rõ là ngày nào, kẻo tưởng là hôm nay.
+        const d = new Date();
+        const todayVN = pad2(d.getDate()) + '/' + pad2(d.getMonth() + 1) + '/' + d.getFullYear();
+        const dateNote = (dateVN && dateVN !== todayVN) ? ' <span class="im-seen-date">— ngày ' + escapeHtml(dateVN) + '</span>' : '';
+
+        const card = document.createElement('div');
+        card.className = 'im-seen';
+        card.setAttribute('role', 'alert');
+        card.innerHTML =
+            '<i class="fa-solid fa-circle-info im-seen-ic" aria-hidden="true"></i>'
+          + '<div class="im-seen-body">'
+          +   '<div class="im-seen-title">' + escapeHtml(productName || '') + dateNote + '</div>'
+          +   '<ul class="im-seen-list">' + lines.join('') + '</ul>'
+          + '</div>'
+          + '<button type="button" class="im-seen-ok">Đã hiểu</button>';
+        box.appendChild(card);
+
+        const dong = () => {
+            card.classList.add('is-out');
+            setTimeout(() => card.remove(), 180);
+        };
+        card.querySelector('.im-seen-ok').addEventListener('click', dong);
     }
 
     $search.addEventListener('input', runSearch);
@@ -255,6 +310,15 @@
         return n.toLocaleString('vi-VN');
     }
 
+    // products.image_url lưu đường dẫn TƯƠNG ĐỐI với public/images/ (vd 'product_profile/VAT_Tea/ABC.png').
+    // Mã hoá từng đoạn để tên file có dấu cách / ký tự lạ (# ? %) vẫn tải được; rỗng = chưa có ảnh.
+    function productImageSrc(u) {
+        u = String(u == null ? '' : u).trim();
+        if (!u) return '';
+        return 'public/images/' + u.split('/').map(encodeURIComponent).join('/');
+    }
+    const PROD_IMG_PLACEHOLDER = '<i class="fa-solid fa-box" aria-hidden="true"></i>';
+
     function addProductItem(p) {
         const pid = p.product_id;
         const qty = (p.quantity === 0 || p.quantity) ? p.quantity : '';
@@ -275,6 +339,13 @@
                 <span>Tồn sau nhập: <strong class="val-stock-after">${fmtStock(stock + qtyNum)}</strong></span>
             </div>` : '';
 
+        // Ảnh sản phẩm nằm ở ô TRỐNG bên trái "Số lượng" (bo góc nhẹ); chưa có ảnh thì hiện ô thay thế
+        // để mọi card cùng một bố cục.
+        const imgSrc = productImageSrc(p.image_url);
+        const imgBoxHtml = '<div class="wp-prod-img' + (imgSrc ? '' : ' is-empty') + '">'
+            + (imgSrc ? '<img src="' + escapeHtml(imgSrc) + '" alt="" loading="lazy" draggable="false">' : PROD_IMG_PLACEHOLDER)
+            + '</div>';
+
         const li = document.createElement('li');
         li.className = 'product-item';
         li.setAttribute('data-product-id', pid);
@@ -287,18 +358,36 @@
                     <p>${escapeHtml(name)}</p>
                 </div>
             </div>
-            <div class="wp-qty-row">
-                <label class="qty-label">Số lượng</label>
-                <input type="text" class="input-quantity" value="${escapeHtml(qty)}" placeholder="0">
+            <div class="wp-card-body${stockHtml ? '' : ' no-stock'}">
+                ${imgBoxHtml}
+                <div class="wp-card-main">
+                    <div class="wp-qty-row">
+                        <label class="qty-label">Số lượng</label>
+                        <input type="text" class="input-quantity" value="${escapeHtml(qty)}" placeholder="0">
+                    </div>
+                    ${stockHtml}
+                </div>
             </div>
-            ${stockHtml}
         `;
+
+        // File ảnh bị mất / không tải được (vd đường dẫn cũ) -> đổi sang ô thay thế, bố cục card không đổi.
+        const $img = li.querySelector('.wp-prod-img img');
+        if ($img) {
+            $img.addEventListener('error', function () {
+                const box = this.parentNode;
+                box.classList.add('is-empty');
+                box.innerHTML = PROD_IMG_PLACEHOLDER;
+            });
+        }
 
         if (Number.isFinite(stock)) {
             const $qtyInput  = li.querySelector('.input-quantity');
             const $stockAfter = li.querySelector('.val-stock-after');
             $qtyInput.addEventListener('input', function () {
                 $stockAfter.textContent = fmtStock(stock + (parseFloat(this.value) || 0));
+                // "Tồn sau nhập" dài ra (vd 999 -> 1.050) có thể làm dòng tồn kho không còn vừa cạnh ảnh.
+                // Chỉ chuyển SANG xếp chồng (không chuyển ngược lại lúc đang gõ) để bố cục không nhảy qua lại.
+                if (!li.classList.contains('is-tight')) fitCardLayout(li);
             });
         }
 
@@ -329,7 +418,34 @@
 
         $list.appendChild(li);
         addedProducts.add(pid);
+        fitCardLayout(li);   // cần card đã nằm trong DOM mới đo được bề rộng
     }
+
+    /**
+     * Thân card xếp [ảnh | dòng "Số lượng" + dòng "Tồn trước/sau nhập"] sao cho đáy ảnh thẳng đáy dòng tồn kho,
+     * dòng tồn kho luôn 1 hàng và cách ảnh >= 12px (xem khối "THÂN CARD" trong dashboard.css). Ảnh co giãn
+     * 44–84px theo chỗ còn lại; nếu số tồn dài / màn hẹp tới mức không đủ chỗ cho ảnh 44px thì card
+     * chuyển sang bố cục xếp chồng (.is-tight): dòng tồn kho nằm trọn 1 hàng bên dưới, không bị ép xuống dòng.
+     * "Quá chật" = lưới bị tràn ngang: mép phải dòng tồn kho vượt mép phải vùng nội dung của thân card.
+     */
+    function fitCardLayout(li) {
+        if (!li) return;
+        const body = li.querySelector('.wp-card-body');
+        const info = li.querySelector('.wp-stock-info');
+        li.classList.remove('is-tight');
+        if (!body || !info) return;
+        const cs = getComputedStyle(body);
+        const rightEdge = body.getBoundingClientRect().right - (parseFloat(cs.paddingRight) || 0);
+        if (info.getBoundingClientRect().right > rightEdge + 0.5) li.classList.add('is-tight');
+    }
+
+    function fitAllCards() {
+        $list.querySelectorAll('.product-item').forEach(fitCardLayout);
+    }
+    // Xoay máy / đổi cỡ cửa sổ: tính lại từ đầu (cả chiều chuyển về bố cục cạnh nhau khi đã rộng hơn).
+    window.addEventListener('resize', debounce(fitAllCards, 150));
+    // Font chữ web (Be Vietnam Pro) nạp xong mới đo đúng bề rộng chữ -> đo lại một lần.
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitAllCards);
 
     function clearList() {
         $list.innerHTML = '';
@@ -376,6 +492,7 @@
             addProductItem({
                 product_id:     it.product_id,
                 product_name:   it.product_name,
+                image_url:      it.image_url,
                 quantity:       it.quantity,
                 interpretation: it.interpretation,
                 import_id:      it.import_id,
@@ -406,6 +523,7 @@
                     plan_id:       it.plan_id ? parseInt(it.plan_id, 10) : 0,
                     product_id:    parseInt(it.product_id, 10),
                     product_name:  it.product_name,
+                    image_url:     it.image_url,
                     quantity:      it.quantity,
                     plan_date:     it.plan_date || INITIAL.planDate,
                     current_stock: it.current_stock

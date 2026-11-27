@@ -556,6 +556,94 @@
     white-space: nowrap;
 }
 
+/* THÂN CARD (27/11/2026): ảnh sản phẩm nằm ở ô TRỐNG bên trái "Số lượng", bo góc nhẹ.
+   Lưới 2 cột:   [ ảnh ] | "Số lượng" [ô nhập]          (hàng trên, dạt phải)
+                 [ ảnh ] | Tồn trước nhập: x  Tồn sau nhập: y   (hàng dưới, dạt phải)
+   - MÉP DƯỚI ảnh thẳng hàng với mép dưới dòng "Tồn trước nhập": ảnh trải qua cả 2 hàng, dòng tồn kho
+     canh đáy (align-self:end) nên luôn trùng đáy ảnh; dòng "Số lượng" canh đỉnh.
+   - Dòng tồn kho KHÔNG BAO GIỜ xuống hàng (nowrap) và luôn cách ảnh >= 12px (column-gap): cột chữ lấy đúng
+     bề rộng cần (auto), ẢNH co giãn 44–84px theo chỗ còn lại, luôn vuông (aspect-ratio) khi đủ chỗ.
+   - Quá chật (số tồn dài / màn hẹp, ảnh sẽ nhỏ hơn 44px) -> JS gắn .is-tight (dashboard.js::fitCardLayout) và
+     chuyển sang bố cục XẾP CHỒNG: ảnh 72px cạnh dòng "Số lượng", dòng tồn kho chiếm trọn 1 hàng bên dưới.
+   Ảnh bao bì (dọc / vuông, nền trắng hoặc trong suốt): contain + đệm nhẹ để thấy TRỌN sản phẩm; đặt
+   position:absolute để kích thước ô không bị kéo bởi kích thước gốc của ảnh. Chưa có ảnh (.is-empty) = ô thay thế
+   cùng kích thước để mọi card cùng bố cục. */
+.wp-card-body {
+    display: grid;
+    grid-template-columns: minmax(44px, 84px) auto;
+    grid-template-areas:
+        "img qty"
+        "img stock";
+    column-gap: 12px;
+    row-gap: 8px;
+    padding: 10px 14px;
+}
+/* .wp-card-main chỉ là khung nhóm trong HTML; để các con tham gia thẳng vào lưới của .wp-card-body */
+.wp-card-main { display: contents; }
+
+.wp-card-body .wp-prod-img {
+    grid-area: img;
+    align-self: start;
+    position: relative;
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    min-height: 66px;           /* >= chiều cao 2 hàng bên phải => đáy ảnh không bao giờ ngắn hơn đáy dòng tồn kho */
+    display: flex; align-items: center; justify-content: center;
+    background: #f8fafc;
+    border: 1px solid var(--color-gray-200);
+    border-radius: 10px;
+    overflow: hidden;
+}
+.wp-card-body .wp-prod-img img {
+    position: absolute; inset: 0;
+    width: 100%; height: 100%;
+    object-fit: contain;
+    padding: 3px; box-sizing: border-box;
+}
+.wp-card-body .wp-prod-img.is-empty {
+    background: #f3f4f6;
+    color: #cbd5e1;
+    font-size: 26px;
+}
+
+.wp-card-body .wp-qty-row {
+    grid-area: qty;
+    align-self: start;
+    justify-self: end;
+    padding: 0;
+}
+.wp-card-body .wp-stock-info {
+    grid-area: stock;
+    align-self: end;
+    justify-self: end;
+    padding: 0;
+    gap: 10px;
+    font-size: 11px;            /* 12px -> 11px: dòng này nằm cạnh ảnh nên cần gọn để vẫn 1 hàng trên màn ~360–390px */
+    line-height: 1.25;
+    white-space: nowrap;
+}
+/* Không có dòng tồn kho (vd đang sửa phiếu): "Số lượng" canh giữa theo chiều cao ảnh */
+.wp-card-body.no-stock .wp-qty-row {
+    grid-row: 1 / span 2;
+    align-self: center;
+}
+
+/* Bố cục XẾP CHỒNG khi quá chật để vừa [ảnh + dòng tồn kho 1 hàng] (JS gắn .is-tight lên card) */
+.product-item.is-tight .wp-card-body {
+    grid-template-columns: 72px 1fr;
+    grid-template-areas:
+        "img qty"
+        "stock stock";
+}
+.product-item.is-tight .wp-prod-img {
+    aspect-ratio: auto;
+    width: 72px; height: 72px; min-height: 0;
+    align-self: center;
+}
+.product-item.is-tight .wp-qty-row { align-self: center; }
+.product-item.is-tight .wp-card-body .wp-stock-info { align-self: start; font-size: 12px; }
+.product-item.is-tight .wp-card-body.no-stock .wp-qty-row { grid-row: auto; }
+
 .wp-qty-row .input-quantity {
     width: 80px;
     padding: 6px 8px;
@@ -1198,6 +1286,51 @@ label {
 .im-dup-cancel:hover { background: #f3f4f6; }
 .im-dup-ok { border: 0; background: #b45309; color: #fff; }
 .im-dup-ok:hover { background: #92400e; }
+
+/* =====================================================================================
+   THONG BAO NOI "<ten> da nhap truoc do luc HH:MM" (27/11/2026) — hien khi CHON san pham ma trong cung ngay
+   da co phieu ghi san pham do (dashboard.js::showSeenToast). Khong tu tat: phai bam "Da hieu" de chac nguoi dung
+   da doc, tranh nhap trung. Nhieu san pham chon lien tiep thi xep chong, moi san pham 1 the.
+   Mau hổ phách giống hộp cảnh báo trùng lúc bấm Ghi (.im-dup-*) để người dùng nhận ra cùng 1 loại cảnh báo.
+   ===================================================================================== */
+.im-seen-box {
+    position: fixed; z-index: 4200;
+    top: 14px; left: 50%; transform: translateX(-50%);
+    width: min(440px, calc(100vw - 24px));
+    display: flex; flex-direction: column; gap: 10px;
+    pointer-events: none;            /* vùng chứa không chặn chạm; chỉ từng thẻ bên trong nhận chạm */
+}
+.im-seen {
+    pointer-events: auto;
+    display: flex; align-items: flex-start; gap: 12px;
+    padding: 12px 14px;
+    background: #fffbeb;
+    border: 1px solid #fcd34d; border-left: 5px solid #f59e0b;
+    border-radius: 12px;
+    box-shadow: 0 12px 34px rgba(0, 0, 0, .22);
+    animation: imSeenIn .2s ease;
+}
+.im-seen.is-out { opacity: 0; transform: translateY(-8px); transition: opacity .18s ease, transform .18s ease; }
+@keyframes imSeenIn { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: none; } }
+.im-seen-ic { flex: 0 0 auto; margin-top: 2px; font-size: 20px; color: #d97706; }
+.im-seen-body { flex: 1 1 auto; min-width: 0; }
+.im-seen-title { margin-bottom: 3px; font-size: 13px; font-weight: 700; color: #92400e; word-break: break-word; }
+.im-seen-date { font-weight: 500; color: #b45309; }
+.im-seen-list { list-style: none; margin: 0; padding: 0; font-size: 14px; color: #1f2937; }
+.im-seen-list li { padding: 1px 0; line-height: 1.45; }
+.im-seen-qty, .im-seen-more { font-size: 12.5px; color: #6b7280; }
+.im-seen-ok {
+    flex: 0 0 auto; align-self: center;
+    border: 0; border-radius: 9px; padding: 9px 14px;
+    background: #16a34a; color: #fff; font-size: 13.5px; font-weight: 700; cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+.im-seen-ok:hover { background: #15803d; }
+
+@media (max-width: 768px) {
+    /* Chừa chỗ tai thỏ / thanh trạng thái ở mép trên */
+    .im-seen-box { top: calc(env(safe-area-inset-top, 0px) + 10px); }
+}
 
 @media (max-width: 768px) {
     /* Cho app_shell R2-2 "cuộn dọc tự nhiên" hoạt động:

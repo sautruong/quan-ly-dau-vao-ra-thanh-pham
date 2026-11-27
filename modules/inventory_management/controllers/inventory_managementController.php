@@ -69,6 +69,7 @@ function dashboardAction()
             'plan_id'       => (int) $p['plan_id'],
             'product_id'    => $pid,
             'product_name'  => $p['product_name'],
+            'image_url'     => (string) ($p['image_url'] ?? ''),
             'quantity'      => (int) $p['quantity'],
             'plan_date'     => $plan_date,
             'current_stock' => im_get_current_stock($pid),
@@ -106,6 +107,7 @@ function plan_products_for_inventoryAction()
             'plan_id'       => (int) $p['plan_id'],
             'product_id'    => $pid,
             'product_name'  => $p['product_name'],
+            'image_url'     => (string) ($p['image_url'] ?? ''),
             'quantity'      => (int) $p['quantity'],
             'plan_date'     => $plan_date,
             'current_stock' => im_get_current_stock($pid),
@@ -172,15 +174,31 @@ function get_productAction()
         echo json_encode(['success' => false, 'message' => 'Product not found']);
         exit;
     }
-    echo json_encode([
-        'success' => true,
-        'data' => [
-            'product_id'    => (int) $p['id'],
-            'product_name'  => $p['product_name'],
-            'current_stock' => im_get_current_stock((int) $p['id']),
-            'plan_date'     => date('d/m/Y'),
-        ]
-    ]);
+    $data = [
+        'product_id'    => (int) $p['id'],
+        'product_name'  => $p['product_name'],
+        'image_url'     => (string) ($p['image_url'] ?? ''),
+        'current_stock' => im_get_current_stock((int) $p['id']),
+        'plan_date'     => date('d/m/Y'),
+    ];
+
+    /* Chọn sản phẩm ở view Nhập sản lượng sản xuất: đối chiếu LỊCH SỬ — nếu sản phẩm này đã được ghi
+       trong CÙNG NGÀY (ngày của "Ngày giờ ghi" client gửi lên) thì trả danh sách các lần đã ghi để client hiện
+       thông báo nổi "X đã nhập trước đó lúc HH:MM" (nút "Đã hiểu"), người dùng khỏi nhập trùng.
+       Chỉ chạy khi client gửi `date` — các view khác dùng chung action này (vd other_receipt) không gửi nên y như cũ. */
+    $date = trim((string) ($_POST['date'] ?? ''));
+    if ($date !== '') {
+        $type_import = trim((string) ($_POST['type_import'] ?? ''));
+        $data['same_day'] = im_find_same_day_entries(
+            (int) $p['id'],
+            $date,
+            $type_import !== '' ? $type_import : null
+        );
+        $ymd = im_sanitize_date($date);
+        $data['same_day_date'] = $ymd ? date('d/m/Y', strtotime($ymd)) : '';
+    }
+
+    echo json_encode(['success' => true, 'data' => $data], JSON_UNESCAPED_UNICODE);
     exit;
 }
 
