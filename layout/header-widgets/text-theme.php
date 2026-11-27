@@ -15,6 +15,7 @@
     if (!btn || !header) return;
     btn.addEventListener('click', function () {
         var light = header.classList.toggle('is-light-text');
+        document.body.classList.toggle('home-light-text', light);   // lưới nút mobile đi theo
         try { localStorage.setItem('home_header_text_mode', light ? 'light' : 'dark'); } catch (e) {}
     });
 })();

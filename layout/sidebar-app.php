@@ -166,6 +166,7 @@ if ($__sb_admin || $__sb_is_deputy) {
         <span class="app-sb-ic"><i class="fa-solid fa-angles-left"></i></span>
     </button>
 </aside>
+<?php if (empty($GLOBALS['__app_sidebar_for_home'])): /* Trang chủ (mobile drawer): bỏ script này, xem modules/home/views/index.php */ ?>
 <script>document.body.classList.add('app-has-sidebar');
 (function(){try{
     if(localStorage.getItem('app_sb_collapsed')==='1')document.body.classList.add('app-sidebar-collapsed');
@@ -176,6 +177,7 @@ if ($__sb_admin || $__sb_is_deputy) {
         .forEach(function(v){document.body.style.removeProperty(v);});
     if(localStorage.getItem('app_view_theme')==='dark')document.body.classList.add('app-view-dark');
 }catch(e){}})();</script>
+<?php endif; ?>
 <?php if ($__sb_admin): ?>
 <!-- ===== Modal "Cài đặt hệ thống" (chỉ admin trưởng) ===== -->
 <div class="app-modal" id="app-settings-modal" aria-hidden="true">

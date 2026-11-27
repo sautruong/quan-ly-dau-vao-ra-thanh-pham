@@ -53,6 +53,7 @@
 
     document.addEventListener('DOMContentLoaded', function () {
         initNavMenu();
+        initLauncher();
         initSearch();
         initBgSet();
         initBgSlideshow();
@@ -216,6 +217,43 @@
             });
             return closest.el;
         }
+    }
+
+    /* =====================================================================
+     *  1b. LƯỚI NÚT TRÊN MOBILE (layout/home-launcher.php): mũi tên ‹ › của các nhóm dài.
+     *  Mũi tên phải hiện khi còn nút nằm bên phải; mũi tên trái hiện khi đã vuốt đi.
+     *  Vuốt tay vẫn là cách chính (scroll-snap ở CSS) — mũi tên chỉ là gợi ý + lối tắt.
+     * ===================================================================== */
+    function initLauncher() {
+        var wraps = document.querySelectorAll('#home-m-launcher .hm-scroll-wrap');
+        if (!wraps.length) return;
+
+        wraps.forEach(function (wrap) {
+            var sc = wrap.querySelector('.hm-scroller');
+            var prev = wrap.querySelector('.hm-arrow-prev');
+            var next = wrap.querySelector('.hm-arrow-next');
+            if (!sc || !prev || !next) return;
+
+            function update() {
+                var max = sc.scrollWidth - sc.clientWidth;
+                // clientWidth = 0 khi khối đang display:none (desktop) -> giữ nguyên trạng thái ẩn.
+                var scrollable = sc.clientWidth > 0 && max > 4;
+                prev.hidden = !(scrollable && sc.scrollLeft > 4);
+                next.hidden = !(scrollable && sc.scrollLeft < max - 4);
+            }
+            function page(dir) {
+                sc.scrollBy({ left: dir * Math.max(120, sc.clientWidth * 0.75), behavior: 'smooth' });
+            }
+            prev.addEventListener('click', function () { page(-1); });
+            next.addEventListener('click', function () { page(1); });
+            sc.addEventListener('scroll', update, { passive: true });
+            window.addEventListener('resize', update);
+            update();
+        });
+        // Font icon/chữ nạp xong có thể đổi bề rộng nội dung -> đo lại sau khi tải xong.
+        window.addEventListener('load', function () {
+            window.dispatchEvent(new Event('resize'));
+        });
     }
 
     /* =====================================================================

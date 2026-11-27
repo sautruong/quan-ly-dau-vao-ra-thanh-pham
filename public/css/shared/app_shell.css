@@ -449,6 +449,8 @@ body.app-sidebar-collapsed .app-sb-group { position: relative; }
     font-size: 20px; line-height: 1; color: var(--app-gray-700); cursor: pointer;
 }
 .app-header-burger:hover { background: var(--app-gray-100); color: var(--app-green); }
+/* Nút Quay lại + nút Trang chủ của header kiểu app: CHỈ dùng trên mobile (bật ở @media 768px). */
+.app-header-back, .app-header-home { display: none; }
 .app-header-title {
     margin: 0;
     font-size: 22px;
@@ -1529,17 +1531,49 @@ body .btn-check-db:not(.app-cdb-icon) { display: none; }
     }
     .app-header-right { gap: 8px; }
 
-    /* ---- R2-1: tiêu đề trang nằm riêng 1 dòng trên cùng (header thường) ---- */
-    .app-header:not(.dd2-app-header) { flex-wrap: wrap; row-gap: 6px; }
-    .app-header:not(.dd2-app-header) .app-header-left { display: contents; }
-    .app-header:not(.dd2-app-header) .app-header-title {
-        order: -1; flex: 0 0 100%; width: 100%; text-align: center; font-size: 18px;
+    /* ---- Header màn chi tiết KIỂU APP (theo mẫu màn hình của POS) ----
+       Hàng 1: [← Quay lại] Tên màn.
+       Hàng 2: [Trang chủ] ··········· [nút riêng của view: Database/Reset/⋮] [chuông] [avatar].
+       Không đổi thứ tự DOM của desktop: .app-header-left dùng display:contents để nút Quay lại,
+       tên màn và nút Trang chủ xếp thẳng vào flex-wrap của .app-header bằng `order`.
+       Lịch / Việc / Điểm nhắc / Sáng-Tối / Tin nhắn không còn nằm ở màn chi tiết trên mobile —
+       chúng ở nút "nhóm tiện ích" của TRANG CHỦ (layout/header-home.php). */
+    .app-header:not(.dd2-app-header) {
+        flex-wrap: wrap; row-gap: 2px; column-gap: 6px;
+        justify-content: flex-start;
+        padding-bottom: 6px; margin-bottom: 12px;
     }
-    .app-header:not(.dd2-app-header) .app-header-burger { order: 0; }
-    .app-header:not(.dd2-app-header) .app-header-right { order: 1; margin-left: auto; }
+    .app-header:not(.dd2-app-header) .app-header-left { display: contents; }
+    .app-header:not(.dd2-app-header) .app-header-burger { display: none; }   /* đã thay bằng nút Quay lại */
+    .app-header-back,
+    .app-header-home {
+        display: flex; align-items: center; justify-content: center; flex: 0 0 auto;
+        width: 42px; height: 42px; padding: 0;
+        border: 0; border-radius: 50%; background: transparent;
+        color: var(--app-gray-700); font-size: 19px; text-decoration: none; cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+    }
+    .app-header-back:hover, .app-header-back:active,
+    .app-header-home:hover, .app-header-home:active { background: var(--app-gray-100); color: var(--app-green-dark); }
+    .app-header:not(.dd2-app-header) .app-header-back  { order: -2; }
+    .app-header:not(.dd2-app-header) .app-header-title {
+        /* flex-basis = phần còn lại của hàng sau nút Quay lại (42px) + khoảng cách (6px) + dự phòng
+           6px => nút Trang chủ chắc chắn rớt xuống hàng 2; flex-grow lấp phần dự phòng. */
+        order: -1; flex: 1 1 calc(100% - 54px); min-width: 0;
+        text-align: left; font-size: 18px;
+    }
+    .app-header:not(.dd2-app-header) .app-header-home  { order: 0; }
+    /* flex:1 1 0 + wrap: cụm phải nhận đúng phần còn lại của hàng 2 và tự xuống dòng bên trong
+       nếu view đẩy thêm nút to lên header (vd "Thêm nhân sự" của hr/list) — không để cả cụm
+       rớt xuống hàng 3 và để nút Trang chủ trơ trọi một mình. */
+    .app-header:not(.dd2-app-header) .app-header-right {
+        order: 1; flex: 1 1 0; min-width: 0;
+        flex-wrap: wrap; justify-content: flex-end; gap: 4px;
+    }
 
-    /* Hiện nút gom công cụ */
+    /* Hiện nút gom công cụ (chỉ ở TRANG CHỦ — màn chi tiết đã bỏ, xem ngay dưới) */
     .app-header-tools { display: block; }
+    .app-header:not(.dd2-app-header) .app-header-tools { display: none; }
 
     /* Ẩn 4 công cụ lẻ khỏi thanh header (đã gom vào nút tiện ích) */
     .app-header-right > .app-view-theme-btn { display: none; }
@@ -1566,10 +1600,10 @@ body .btn-check-db:not(.app-cdb-icon) { display: none; }
         z-index: 3000;
     }
 
-    /* Check database (anh Sáu chốt 7/8/2026): trên mobile GOM vào menu 6 chấm cho header đỡ
-       chật — ẩn icon đứng riêng, hiện mục "Database" trong menu (app_shell.js tự thêm mục này
-       và trỏ ngược về chính nút gốc, nên data-tables của từng view vẫn nguyên). */
-    .btn-check-db.app-cdb-icon { display: none; }
+    /* Check database: trước đây (anh Sáu chốt 7/8/2026) gom vào menu 6 chấm cho header đỡ chật.
+       Header màn chi tiết nay không còn menu 6 chấm (xem trên) và hàng 2 còn nhiều chỗ → để
+       NGUYÊN icon Database đứng riêng cạnh trái chuông, không ẩn nữa. Mục "Database" trong menu
+       tiện ích (app_shell.js tự thêm) vẫn được tạo nhưng menu đó chỉ còn ở trang chủ nên không hiện. */
     .app-tools-item-cdb { display: flex; }
 
     /* Menu 6 chấm: canh GIỮA màn hình. Trước đây nó là position:absolute; right:0 so với nút,

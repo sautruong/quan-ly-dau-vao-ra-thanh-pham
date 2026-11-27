@@ -29,11 +29,24 @@ if (!isset($page_title) || $page_title === '') {
         }
     }
 }
+
+// MOBILE (≤768px): header kiểu app — hàng 1 = nút Quay lại + tên màn; hàng 2 = nút Trang chủ
+// (trái) và chuông + avatar (phải). Link về trang chủ giống logo ở sidebar-app.php.
+$__hd_home_url = function_exists('nav_url') ? nav_url('home', 'index', 'index') : '?mod=home&controllers=index&action=index';
 ?>
 <?php if ($__hd_mod === 'report' && $__hd_ctl === 'report' && $__hd_act === 'daily_dashboard'): ?>
 <!-- Header riêng cho daily_dashboard: logo/brand trái, tìm kiếm+tiện ích giữa, chuông+chat phải, avatar ngoài cùng.
      Không đổi behavior của header-widgets/*.php, chỉ đổi cách gom nhóm — xem [[daily-dashboard-report]]. -->
 <header class="app-header dd2-app-header">
+    <?php /* Chỉ hiện trên mobile (CSS ≤768px trong daily_dashboard.css): mũi tên quay lại + tên màn
+             (hàng 1) và nút Trang chủ (hàng 2) thay cho cụm logo/tiện ích của desktop. */ ?>
+    <button type="button" class="app-header-back" id="app-header-back" aria-label="Quay lại">
+        <i class="fa-solid fa-arrow-left"></i>
+    </button>
+    <h1 class="app-header-title dd2-m-title"><?php echo htmlspecialchars((string) $page_title, ENT_QUOTES, 'UTF-8'); ?></h1>
+    <a href="<?php echo htmlspecialchars($__hd_home_url, ENT_QUOTES, 'UTF-8'); ?>" class="app-header-home" aria-label="Trang chủ">
+        <i class="fa-solid fa-house"></i>
+    </a>
     <div class="dd2-hdr-brand">
         <!-- Chỉ bọc LOGO bằng link về trang chủ (không bọc cả cụm): chữ bên cạnh là contenteditable
              sửa-tại-chỗ, bọc chung sẽ biến mỗi lần bấm sửa tên thành một cú điều hướng. -->
@@ -69,7 +82,15 @@ if (!isset($page_title) || $page_title === '') {
         <button type="button" class="app-header-burger" id="app-header-burger" aria-label="Mở menu">
             <i class="fa-solid fa-bars"></i>
         </button>
+        <?php /* Chỉ hiện trên mobile (app_shell.css ≤768px): mũi tên quay lại thay cho ☰,
+                 nút Trang chủ nằm hàng dưới. Desktop ẩn cả hai. */ ?>
+        <button type="button" class="app-header-back" id="app-header-back" aria-label="Quay lại">
+            <i class="fa-solid fa-arrow-left"></i>
+        </button>
         <h1 class="app-header-title"><?php echo htmlspecialchars((string) $page_title, ENT_QUOTES, 'UTF-8'); ?></h1>
+        <a href="<?php echo htmlspecialchars($__hd_home_url, ENT_QUOTES, 'UTF-8'); ?>" class="app-header-home" aria-label="Trang chủ">
+            <i class="fa-solid fa-house"></i>
+        </a>
     </div>
 
     <div class="app-header-right">

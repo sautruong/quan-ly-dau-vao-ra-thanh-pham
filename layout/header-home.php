@@ -84,6 +84,12 @@ foreach ($__hn_groups as $gkey => $items) {
 }
 ?>
 <header class="home-header" id="home-header">
+    <?php /* MOBILE (≤768px): nút mở sidebar (menu đầy đủ) nằm TRƯỚC logo, hàng trên cùng.
+             Dùng đúng id #app-header-burger để app_shell.js (mục 3) tự gắn sự kiện mở/đóng
+             sidebar — không cần JS riêng. Desktop: CSS ẩn nút này. */ ?>
+    <button type="button" class="home-m-burger" id="app-header-burger" aria-label="Mở menu">
+        <i class="fa-solid fa-bars"></i>
+    </button>
     <div class="home-header-left">
         <a href="?mod=home&controllers=index&action=index" class="home-logo-ring" title="Về trang chủ">
             <span class="home-logo-ring-inner">
@@ -94,7 +100,12 @@ foreach ($__hn_groups as $gkey => $items) {
             <span class="home-brand-line1">VUA AN TOÀN</span>
             <span class="home-brand-line2">SAFEKING CO,.LTD</span>
         </div>
+        <span class="home-m-brand">Safe King</span>
     </div>
+    <?php /* MOBILE: nút "Trang chủ" (đang ở view này nên tô màu nhấn) — hàng dưới, đầu trái. */ ?>
+    <a href="?mod=home&controllers=index&action=index" class="home-m-home" aria-label="Trang chủ" aria-current="page">
+        <i class="fa-solid fa-house"></i>
+    </a>
 
     <nav class="home-nav-wrap" id="home-nav-wrap" aria-label="Menu chính">
         <div class="home-nav" id="home-nav">
@@ -134,9 +145,8 @@ foreach ($__hn_groups as $gkey => $items) {
                 <i class="fa-solid fa-grip"></i>
             </button>
             <div class="app-tools-menu" id="app-tools-menu">
-                <button type="button" class="app-tools-item" data-tools-target="home-search-btn">
-                    <i class="fa-solid fa-magnifying-glass"></i> Tìm menu
-                </button>
+                <?php /* "Tìm menu" và "Sáng / Tối chữ" đã có nút riêng trên header mobile
+                         (tìm kiếm ở hàng trên, sáng/tối chữ ở hàng dưới) nên không lặp lại ở đây. */ ?>
                 <?php if ($__hd_cal_visible): ?>
                     <button type="button" class="app-tools-item" data-tools-target="app-cal-btn">
                         <i class="fa-solid fa-calendar-days"></i> Lịch
@@ -152,11 +162,13 @@ foreach ($__hn_groups as $gkey => $items) {
                         <i class="fa-solid fa-thumbtack"></i> Điểm nhắc
                     </button>
                 <?php endif; ?>
-                <button type="button" class="app-tools-item" data-tools-target="home-text-theme-btn">
-                    <i class="fa-solid fa-circle-half-stroke"></i> Sáng / Tối chữ
-                </button>
                 <button type="button" class="app-tools-item" data-tools-target="home-bgset-btn">
                     <i class="fa-solid fa-image"></i> Cài đặt hình nền
+                </button>
+                <?php /* Bóng chat nổi bị ẩn ở ≤900px (app_shell.css) và các màn chi tiết trên mobile
+                         không còn nút gom tiện ích → chat mở từ ĐÂY (click #chat-launcher ẩn). */ ?>
+                <button type="button" class="app-tools-item" data-tools-target="chat-launcher">
+                    <i class="fa-solid fa-comment-dots"></i> Tin nhắn
                 </button>
             </div>
         </div>
@@ -190,6 +202,8 @@ $__hn_js_v  = is_file($__hn_js)  ? filemtime($__hn_js)  : time();
         var header = document.getElementById('home-header');
         if (header && localStorage.getItem('home_header_text_mode') === 'light') {
             header.classList.add('is-light-text');
+            // Lưới nút trên mobile (layout/home-launcher.php) đi theo cùng công tắc sáng/tối chữ.
+            document.body.classList.add('home-light-text');
         }
     } catch (e) {}
 })();

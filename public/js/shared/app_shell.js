@@ -495,6 +495,21 @@
             if (sb && !sb.contains(e.target)) body.classList.remove('app-sidebar-mobile-open');
         });
 
+        /* ---- 3a. Mobile: nút "Quay lại" (mũi tên) trên header màn chi tiết ----
+           Quay về màn trước đó (thường là trang chủ khi vào từ lưới nút). Chỉ dùng history.back()
+           khi màn trước CÙNG nguồn gốc (same-origin) với trang này — mở thẳng từ bookmark/link bên
+           ngoài thì history.back() sẽ văng ra ngoài ứng dụng, nên rơi về trang chủ. */
+        var backBtn = document.getElementById('app-header-back');
+        if (backBtn) {
+            backBtn.addEventListener('click', function () {
+                var sameOrigin = false;
+                try { sameOrigin = !!document.referrer && new URL(document.referrer).origin === window.location.origin; } catch (e) {}
+                if (sameOrigin && window.history.length > 1) { window.history.back(); return; }
+                var homeLink = document.querySelector('.app-header-home');
+                window.location.href = homeLink ? homeLink.getAttribute('href') : '?mod=home&controllers=index&action=index';
+            });
+        }
+
         /* ---- 3b. Mobile: nút gom công cụ (Lịch/Điểm nhắc/Việc/Sáng-Tối) ----
            Bấm 1 mục -> mở đúng công cụ tương ứng (dropdown đã được CSS canh giữa
            màn hình trên mobile). Dùng setTimeout(...,0) để lượt click hiện tại kết

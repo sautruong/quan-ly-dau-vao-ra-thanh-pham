@@ -138,6 +138,12 @@
     display: none;
 }
 
+/* Tên màn (h1) của header kiểu app — CHỈ mobile (bật ở @media 768px bên dưới). Nút Quay lại /
+   Trang chủ đã tự ẩn ở desktop bằng app_shell.css (.app-header-back/.app-header-home). */
+.dd2-app-header .dd2-m-title {
+    display: none;
+}
+
 /* ===== TIÊU ĐỀ TRANG (chỉ còn cụm ngày, tiêu đề + nút chụp đã chuyển vào header/sidebar) ===== */
 .dd2-page-head {
     display: flex;
@@ -2798,32 +2804,30 @@
        (6 mục -> 3 dòng) để pin + tên không bị bóp. */
     .dd2-sw-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
-    /* ---- HEADER 2 DÒNG ----
-       Dòng 1: logo (về trang chủ) --- chuông + chat + avatar dạt phải.
-       Dòng 2: cụm tiện ích (tìm kiếm/sáng-tối/lịch/nhắc/việc) chiếm trọn bề ngang, canh giữa.
-       Làm bằng flex-wrap + order thay vì đổi markup, nên desktop giữ nguyên 1 dòng như cũ. */
+    /* ---- HEADER KIỂU APP (cùng mẫu với header màn chi tiết thường — app_shell.css) ----
+       Hàng 1: [← Quay lại] Tên màn.
+       Hàng 2: [Trang chủ] ··········· [chuông] [avatar].
+       Cụm logo (đổi tên tại chỗ) + cụm tiện ích giữa (tìm kiếm/sáng-tối/lịch/nhắc/việc) của desktop
+       ẩn hẳn trên mobile — các tiện ích đó nằm ở nút "nhóm tiện ích" của TRANG CHỦ.
+       Vẫn là flex-wrap + order trên đúng markup desktop (không đổi DOM) nên desktop giữ 1 dòng. */
     .dd2-app-header {
         flex-wrap: wrap;
-        row-gap: 8px;
-        padding: 8px 12px;
+        row-gap: 2px; column-gap: 6px;
+        padding: 6px 12px;
         border-radius: 22px;
     }
-    /* max-width là thứ QUYẾT ĐỊNH giữ được 3 khối trên 1 dòng: container đang flex-wrap nên khi
-       chật trình duyệt XUỐNG DÒNG chứ không co item lại (flex-shrink chỉ tác dụng trong phạm vi
-       một dòng đã chia xong) -> không chặn bề rộng cụm logo thì avatar bị đẩy xuống dòng riêng.
-       165px = chỗ dành cho chat + chuông + avatar + các khoảng cách. */
-    .dd2-hdr-brand   { order: 1; flex: 1 1 auto; min-width: 0; max-width: calc(100% - 165px); }
-    .dd2-hdr-actions { order: 2; flex: 0 0 auto; }
-    .dd2-hdr-avatar  { order: 3; flex: 0 0 auto; margin-left: 8px; }
-    .dd2-hdr-middle  { order: 4; flex: 1 0 100%; margin: 0; justify-content: center; }
-    /* Tên thương hiệu dài không được đẩy avatar rớt xuống dòng riêng. Chữ đang white-space:nowrap
-       nên bề rộng tối thiểu của nó = trọn câu; phải min-width:0 + overflow:hidden thì flex mới co
-       được (đặt trên CẢ .dd2-hdr-brand lẫn chính thẻ chữ vì nó là flex item lồng nhau). */
-    .dd2-hdr-brand-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
-    /* Bút sửa tên chỉ hiện khi hover -> vô dụng trên cảm ứng, ẩn đi lấy chỗ (desktop giữ nguyên) */
-    .dd2-hdr-brand-edit { display: none; }
-    /* Thu nhỏ 3 nút tròn để dòng 1 đủ chỗ cho cả tên thương hiệu (chat/chuông 42->36,
-       avatar 55->40 nhờ bỏ padding phải vốn chừa cho tên user đã bị ẩn ở header này). */
+    .dd2-app-header .dd2-hdr-brand,
+    .dd2-app-header .dd2-hdr-middle { display: none; }
+    .dd2-app-header .app-header-back  { order: -3; }
+    .dd2-app-header .dd2-m-title {
+        display: block;
+        order: -2; flex: 1 1 calc(100% - 54px); min-width: 0;
+        text-align: left; font-size: 18px;
+    }
+    .dd2-app-header .app-header-home  { order: -1; }
+    .dd2-hdr-actions { order: 2; flex: 0 0 auto; margin-left: auto; }
+    .dd2-hdr-avatar  { order: 3; flex: 0 0 auto; margin-left: 4px; }
+    /* Chuông 42->36, avatar nhỏ lại cho vừa hàng 2 */
     .dd2-hdr-actions .app-bell-btn,
     .dd2-hdr-actions .app-chat-dock-btn { width: 36px; height: 36px; }
     .dd2-hdr-avatar .app-user-btn { padding: 3px; }

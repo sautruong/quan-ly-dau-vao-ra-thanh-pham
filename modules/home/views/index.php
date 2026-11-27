@@ -35,6 +35,17 @@ $bg_slides    = isset($bg_slides) && is_array($bg_slides) ? $bg_slides : [];
 
     <?php require LAYOUTPATH . DIRECTORY_SEPARATOR . 'header-home.php'; ?>
 
+    <?php
+    // MOBILE (≤768px): nút ☰ trên header mở sidebar menu đầy đủ (cùng sidebar của các màn chi tiết).
+    // Cờ này báo cho sidebar-app.php biết đang ở TRANG CHỦ: không gắn app-has-sidebar / thu gọn /
+    // dark-mode nội dung (filter đảo màu của dark-mode sẽ làm cả trang chủ bị âm bản). Desktop:
+    // header_home.css ẩn hẳn sidebar này (>768px) nên giao diện cũ không đổi.
+    $GLOBALS['__app_sidebar_for_home'] = true;
+    require LAYOUTPATH . DIRECTORY_SEPARATOR . 'sidebar-app.php';
+    // Lưới nút icon + tên theo từng nhóm — chỉ hiện trên mobile (thay thanh menu cha ngang).
+    require LAYOUTPATH . DIRECTORY_SEPARATOR . 'home-launcher.php';
+    ?>
+
     <?php if (empty($menu_groups)): ?>
         <div id="content-home">
             <div class="home-welcome-empty">Bạn chưa được cấp quyền truy cập chức năng nào. Vui lòng liên hệ quản trị viên.</div>
