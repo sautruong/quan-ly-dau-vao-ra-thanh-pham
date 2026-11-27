@@ -29,6 +29,16 @@
 
     function pad2(n) { return String(n).padStart(2, '0'); }
 
+    /* ---- MOBILE (≤768px) ----
+       Ô "Ngày giờ ghi" mặc định ẨN; 1 icon đồng hồ trên header (cạnh chat/database/chuông) bật/tắt thanh
+       [giờ | ngày] nằm ngay dưới header. Bấm "giờ" hoặc "ngày" mở MODAL RIÊNG (chọn giờ / chọn ngày) —
+       cùng 1 popover của desktop nhưng ở chế độ data-mode="time" | "date" (CSS ẩn phần còn lại).
+       Desktop không đổi gì. Xem khối MOBILE cuối datetime_picker.css. */
+    var MOBILE_Q = window.matchMedia ? window.matchMedia('(max-width: 768px)') : { matches: false };
+    function isMobile() { return !!MOBILE_Q.matches; }
+    function fmtTime(st) { return pad2(st.h) + ':' + pad2(st.mi) + ':' + pad2(st.s); }
+    function fmtDate(st) { return pad2(st.d) + '/' + pad2(st.mo) + '/' + st.y; }
+
     /* Parse "YYYY-MM-DDTHH:MM[:SS]" -> {y,mo,d,h,mi,s} (mo: 1-12). null nếu sai. */
     function parseValue(v) {
         var m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(String(v || ''));
@@ -108,9 +118,16 @@
             inp.setAttribute('data-key', sg.key);
             inp.setAttribute('aria-label', sg.label);
             inp.placeholder = sg.ph;
+            // Nhóm ngày / giờ: modal mobile chỉ hiện nhóm đúng chế độ (CSS theo data-grp).
+            var grp = (sg.key === 'h' || sg.key === 'mi' || sg.key === 's') ? 'time' : 'date';
+            inp.setAttribute('data-grp', grp);
             segBox.appendChild(inp);
             segEls[sg.key] = inp;
-            if (sg.sep) segBox.appendChild(el('span', 'gdtp-seg-sep', sg.sep));
+            if (sg.sep) {
+                var sepEl = el('span', 'gdtp-seg-sep', sg.sep);
+                sepEl.setAttribute('data-grp', grp);
+                segBox.appendChild(sepEl);
+            }
         });
         manualRow.appendChild(segBox);
         var segOrder = SEG_DEFS.map(function (s) { return s.key; });
@@ -162,17 +179,47 @@
         footer.appendChild(btnNow);
         footer.appendChild(btnDone);
 
+        // -- MOBILE: thanh tiêu đề modal ("Chọn giờ" / "Chọn ngày" + nút ×) và lớp nền mờ. Desktop ẩn (CSS). --
+        var mTitle = el('div', 'gdtp-m-title');
+        var mTitleText = el('span', 'gdtp-m-title-text', 'Chọn ngày giờ');
+        var mClose = el('button', 'gdtp-m-close', '<i class="fa-solid fa-xmark"></i>');
+        mClose.type = 'button';
+        mClose.setAttribute('aria-label', 'Đóng');
+        mTitle.appendChild(mTitleText);
+        mTitle.appendChild(mClose);
+        var mOverlay = el('div', 'gdtp-m-overlay');
+
+        pop.appendChild(mTitle);
         pop.appendChild(manualRow);
         pop.appendChild(cal);
         pop.appendChild(timeBox);
         pop.appendChild(footer);
+        document.body.appendChild(mOverlay);
         document.body.appendChild(pop);
 
         /* ---------- Render helpers ---------- */
+        // Chữ trên 2 nút "giờ" / "ngày" của thanh mobile (chưa dựng thì bỏ qua). Khai báo biến ở đây, dựng ở cuối enhance().
+        var chipTime = null, chipDate = null, chipTimeTxt = null, chipDateTxt = null;
+        function renderChips() {
+            if (!chipTime) return;
+            if (parseValue(input.value)) {
+                chipTimeTxt.textContent = fmtTime(st);
+                chipDateTxt.textContent = fmtDate(st);
+                chipTime.classList.remove('is-empty');
+                chipDate.classList.remove('is-empty');
+            } else {
+                chipTimeTxt.textContent = 'Chọn giờ';
+                chipDateTxt.textContent = 'Chọn ngày';
+                chipTime.classList.add('is-empty');
+                chipDate.classList.add('is-empty');
+            }
+        }
+
         function syncToInput(fireEvents) {
             input.value = stateToValue(st);
             txt.textContent = formatDisplay(st);
             txt.classList.remove('is-empty');
+            renderChips();
             renderManual();
             if (fireEvents) {
                 input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -220,12 +267,17 @@
                         st.d = c.d; st.mo = view.mo; st.y = view.y;
                         renderDays();
                         syncToInput(true);
+                        // Modal "Chọn ngày" (mobile): chọn được ngày là đóng luôn, khỏi bấm "Xong".
+                        if (isModalMode()) close();
                     });
                 }
                 daysGrid.appendChild(b);
             });
         }
 
+        // true ngay sau khi mở modal "Chọn giờ" trên mobile: đặt mục đang chọn vào GIỮA cột (danh sách 60 mục
+        // dài, để 'nearest' thì mục chọn dính mép dưới). Chỉ áp 1 lần lúc mở — bấm chọn xong không nhảy lại.
+        var centerTime = false;
         function renderTime() {
             var map = { hour: st.h, minute: st.mi, second: st.s };
             timeCols.querySelectorAll('.gdtp-time-list').forEach(function (ul) {
@@ -234,9 +286,16 @@
                 ul.querySelectorAll('li').forEach(function (li) {
                     var on = (+li.getAttribute('data-val') === sel);
                     li.classList.toggle('is-selected', on);
-                    if (on) li.scrollIntoView({ block: 'nearest' });
+                    if (!on) return;
+                    if (centerTime) {
+                        // .gdtp-time-list là position:relative ở chế độ modal nên offsetTop tính theo chính ul
+                        ul.scrollTop = Math.max(0, li.offsetTop - (ul.clientHeight - li.offsetHeight) / 2);
+                    } else {
+                        li.scrollIntoView({ block: 'nearest' });
+                    }
                 });
             });
+            centerTime = false;
         }
 
         function segByKey(k) {
@@ -342,7 +401,12 @@
         selYear.addEventListener('change', function () { view.y = +selYear.value; renderAll(); });
 
         btnNow.addEventListener('click', function () {
-            st = nowState();
+            var n = nowState();
+            var mode = pop.getAttribute('data-mode');
+            // Modal mobile: "Hôm nay" chỉ đổi NGÀY, "Bây giờ" chỉ đổi GIỜ (giữ nguyên phần kia). Desktop: đổi cả hai như cũ.
+            if (mode === 'date') { st.y = n.y; st.mo = n.mo; st.d = n.d; }
+            else if (mode === 'time') { st.h = n.h; st.mi = n.mi; st.s = n.s; }
+            else { st = n; }
             view.y = st.y; view.mo = st.mo;
             renderAll();
             syncToInput(true);
@@ -408,7 +472,10 @@
         });
 
         /* ---------- Open / close ---------- */
+        function isModalMode() { var m = pop.getAttribute('data-mode'); return m === 'time' || m === 'date'; }
         function position() {
+            // Modal mobile canh giữa màn hình bằng CSS (position:fixed) — không tính toạ độ ở đây.
+            if (isModalMode()) return;
             var r = trigger.getBoundingClientRect();
             var top = window.scrollY + r.bottom + 6;
             var left = window.scrollX + r.left;
@@ -418,27 +485,45 @@
             pop.style.top = top + 'px';
             pop.style.left = left + 'px';
         }
-        function open() {
+        // mode: 'time' | 'date' = modal riêng trên mobile; bỏ trống = popover đầy đủ như desktop.
+        function open(mode) {
             // luôn đọc lại value mới nhất trước khi mở
             var fresh = parseValue(input.value);
             if (fresh) { st = fresh; }
             view.y = st.y; view.mo = st.mo;
+            var modal = isMobile() && (mode === 'time' || mode === 'date');
+            pop.setAttribute('data-mode', modal ? mode : 'all');
+            if (modal) {
+                mTitleText.textContent = mode === 'date' ? 'Chọn ngày' : 'Chọn giờ';
+                btnNow.innerHTML = mode === 'date'
+                    ? '<i class="fa-regular fa-calendar-check"></i> Hôm nay'
+                    : '<i class="fa-solid fa-clock-rotate-left"></i> Bây giờ';
+                mOverlay.classList.add('is-open');
+                centerTime = (mode === 'time');
+            } else {
+                btnNow.innerHTML = '<i class="fa-solid fa-clock-rotate-left"></i> Bây giờ';
+            }
             pop.classList.add('is-open');
             trigger.classList.add('is-open');
             renderAll();
+            centerTime = false;
             position();
         }
         function close() {
             pop.classList.remove('is-open');
             trigger.classList.remove('is-open');
+            mOverlay.classList.remove('is-open');
         }
         function isOpen() { return pop.classList.contains('is-open'); }
 
         trigger.addEventListener('click', function () { isOpen() ? close() : open(); });
+        mClose.addEventListener('click', close);
         document.addEventListener('click', function (e) {
             if (!isOpen()) return;
             if (e.target.closest('.gdtp-popover') === pop) return;
             if (e.target === trigger || trigger.contains(e.target)) return;
+            // 2 nút "giờ" / "ngày" của thanh mobile tự lo đóng/mở — đừng đóng ngay sau khi vừa mở.
+            if (chipTime && (chipTime.contains(e.target) || chipDate.contains(e.target))) return;
             close();
         });
         document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && isOpen()) close(); });
@@ -459,6 +544,7 @@
                 txt.textContent = 'Chọn ngày giờ';
                 txt.classList.add('is-empty');
             }
+            renderChips();
         };
 
         // Tự bắt mọi lần code khác gán input.value = '...' (không bắn event) để
@@ -489,13 +575,93 @@
             txt.classList.add('is-empty');
         }
 
+        /* ---------- MOBILE: icon trên header + thanh [giờ | ngày] + 2 modal riêng ----------
+           Chỉ dựng khi trang có header chung (.app-header-right) và mới có 1 ô ngày giờ được gắn kiểu này
+           (trang chỉ có đúng 1 #record-datetime). Không có header -> giữ nguyên nút desktop, không ẩn gì. */
+        var mHdrBtn = null;
+        (function buildMobileUi() {
+            var hdrRight = document.querySelector('.app-header-right');
+            var header = hdrRight ? hdrRight.closest('.app-header') : null;
+            if (!hdrRight || !header || !header.parentNode || document.getElementById('gdtp-m-hdr-btn')) return;
+
+            // 1) Icon đồng hồ trên header — đứng cạnh các icon chat / database, ngay trước chuông.
+            mHdrBtn = el('button', 'app-gdtp-btn', '<i class="fa-solid fa-clock"></i>');
+            mHdrBtn.type = 'button';
+            mHdrBtn.id = 'gdtp-m-hdr-btn';
+            mHdrBtn.setAttribute('aria-label', 'Đổi ngày giờ ghi');
+            mHdrBtn.setAttribute('aria-expanded', 'false');
+            var bellEl = document.getElementById('app-bell');
+            hdrRight.insertBefore(mHdrBtn, (bellEl && bellEl.parentNode === hdrRight) ? bellEl : null);
+
+            // 2) Thanh [giờ | ngày]: GIỜ bên trái, NGÀY bên phải; nằm ngay dưới header, ẩn mặc định.
+            var bar = el('div', 'gdtp-m-bar');
+            bar.appendChild(el('span', 'gdtp-m-cap', 'Ngày giờ ghi'));
+            function makeChip(cls, iconHtml) {
+                var b = el('button', 'gdtp-m-chip ' + cls);
+                b.type = 'button';
+                b.appendChild(el('span', 'gdtp-m-chip-ic', iconHtml));
+                var t = el('span', 'gdtp-m-chip-txt');
+                b.appendChild(t);
+                return { btn: b, txt: t };
+            }
+            var ct = makeChip('gdtp-m-time', '<i class="fa-regular fa-clock"></i>');
+            var cd = makeChip('gdtp-m-date', '<i class="fa-solid fa-calendar-days"></i>');
+            chipTime = ct.btn; chipTimeTxt = ct.txt;
+            chipDate = cd.btn; chipDateTxt = cd.txt;
+            bar.appendChild(chipTime);
+            bar.appendChild(chipDate);
+            header.parentNode.insertBefore(bar, header.nextSibling);
+            renderChips();
+
+            // 3) Ẩn ô desktop trên mobile. Ẩn CẢ khung bọc (nhãn "Ngày giờ ghi" + nút) khi khung chỉ chứa
+            //    đúng nhãn + ô nhập + nút này; khung chứa thêm thứ khác thì chỉ ẩn nút.
+            var wrap = input.parentNode;
+            var lbl = input.id ? wrap.querySelector('label[for="' + input.id + '"]') : null;
+            var onlyMine = Array.prototype.every.call(wrap.children, function (c) {
+                return c === input || c === trigger || c === lbl || c.tagName === 'SCRIPT';
+            });
+            (onlyMine ? wrap : trigger).classList.add('gdtp-m-hide');
+            document.body.classList.add('gdtp-m-on');
+
+            function barToggle(open) {
+                var on = (typeof open === 'boolean') ? open : !bar.classList.contains('is-open');
+                bar.classList.toggle('is-open', on);
+                mHdrBtn.classList.toggle('is-active', on);
+                mHdrBtn.setAttribute('aria-expanded', on ? 'true' : 'false');
+                if (!on && isOpen()) close();
+            }
+            mHdrBtn.addEventListener('click', function () { barToggle(); });
+
+            function openMode(mode) {
+                // Bấm lại đúng nút đang mở = đóng modal.
+                if (isOpen() && pop.getAttribute('data-mode') === mode) { close(); return; }
+                open(mode);
+            }
+            chipTime.addEventListener('click', function () { openMode('time'); });
+            chipDate.addEventListener('click', function () { openMode('date'); });
+
+            // Bấm ra ngoài thanh (không phải icon, không phải modal/nền mờ) -> thu thanh lại.
+            document.addEventListener('click', function (e) {
+                if (!bar.classList.contains('is-open')) return;
+                var t = e.target;
+                // Ô ngày trong lịch bị VẼ LẠI ngay khi bấm (renderDays) -> lúc sự kiện nổi lên document thì phần tử
+                // đã rời khỏi DOM, closest() trả null và trông như "bấm ra ngoài". Đích đã tách khỏi DOM = bấm bên trong.
+                if (!t.isConnected) return;
+                if (bar.contains(t) || mHdrBtn.contains(t) || t === mOverlay || (t.closest && t.closest('.gdtp-popover') === pop)) return;
+                barToggle(false);
+            });
+        })();
+
         // Làm nổi bật khi vừa vào page (phóng to một xíu rồi trả lại kích thước cũ), tự tắt sau 4s.
         // Bắn sự kiện 'gdtp:highlight-end' khi hiệu ứng dừng để các thành phần khác (vd nút
         // xổ/thu bút toán kế toán) có thể nối tiếp hiệu ứng nổi bật của riêng chúng.
+        // Trên mobile ô desktop bị ẩn nên cho CHÍNH icon đồng hồ trên header nháy (chỉ cho người dùng biết nó nằm đó).
         if (input.classList.contains('js-green-datetime-highlight')) {
             trigger.classList.add('gdtp-highlight');
+            if (mHdrBtn) mHdrBtn.classList.add('gdtp-highlight');
             setTimeout(function () {
                 trigger.classList.remove('gdtp-highlight');
+                if (mHdrBtn) mHdrBtn.classList.remove('gdtp-highlight');
                 document.dispatchEvent(new CustomEvent('gdtp:highlight-end'));
             }, 4000);
         }

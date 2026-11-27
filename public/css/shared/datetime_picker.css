@@ -331,37 +331,158 @@ input.js-green-datetime.gdtp-bound {
     .gdtp-time-list { height: 132px; }
 }
 
+/* ---- Phần tử CHỈ dành cho mobile (≤768px): desktop ẩn hết, bố cục cũ giữ nguyên ---- */
+.app-gdtp-btn,
+.gdtp-m-bar,
+.gdtp-m-overlay,
+.gdtp-m-title { display: none; }
+
+/* Icon đồng hồ trên header nháy cùng nhịp với nút ngày giờ desktop khi vừa vào trang */
+.app-gdtp-btn.gdtp-highlight { animation: gdtp-pulse .8s ease-in-out 2; }
+
 /* =====================================================================
-   MOBILE (≤768px) — quy ước chung cho ô "Ngày giờ ghi" của MỌI view nhập liệu
-   (file này được nạp bởi đúng 10 view có #record-datetime, nên đặt ở đây là
-   chỗ dùng chung chuẩn nhất — không phải chép vào từng css của view).
-   - Bỏ nhãn chữ "Ngày giờ ghi", chỉ để lại ô lịch.
-   - Ô lịch canh PHẢI và nằm TRÊN ô tìm kiếm.
-   Dùng :has(> #record-datetime) để "nặng" hơn các rule cũ theo view
-   (.wp-toolbar > .wp-date-picker …) mà không phải rải !important, đồng thời
-   không đụng tới các .wp-date-picker khác không phải ô ngày giờ ghi.
+   MOBILE (≤768px) — "NGÀY GIỜ GHI" CỦA MỌI VIEW NHẬP LIỆU (27/11/2026, chủ yêu cầu)
+   File này được nạp bởi đúng 10 view có #record-datetime nên đặt ở đây là chỗ dùng chung chuẩn nhất.
+   - Ô ngày giờ MẶC ĐỊNH ẨN (nhãn + nút của desktop biến mất khỏi thân trang).
+   - 1 icon đồng hồ trên HEADER (cạnh chat / database, trước chuông) bật/tắt thanh [giờ | ngày]
+     nằm ngay dưới header — GIỜ bên trái, NGÀY bên phải.
+   - Bấm "giờ" hoặc "ngày" mở MỘT MODAL RIÊNG (Chọn giờ / Chọn ngày): chính popover của desktop nhưng
+     ở chế độ data-mode="time" | "date" — CSS chỉ hiện phần đúng chế độ.
+   JS dựng tất cả (public/js/shared/datetime_picker.js, buildMobileUi) và gắn body.gdtp-m-on; trang không
+   có header chung thì không gắn lớp này -> vẫn thấy nút desktop như cũ, không mất ô nhập.
    ===================================================================== */
 @media (max-width: 768px) {
-    .wp-date-picker:has(> #record-datetime) {
-        display: flex;
-        align-items: center;
-        justify-content: flex-end;
-        width: 100%;
-        margin: 0 0 10px;
-        /* gap: 0 — nhãn đã ẩn, chỉ còn input gốc (1px, ẩn) + nút .gdtp-trigger +
-           popover. Giữ gap của view sẽ chèn thêm khoảng trắng SAU nút, đẩy nút
-           thụt vào ~10px nên nhìn không sát mép phải. */
-        gap: 0;
-        /* Bỏ padding ngang riêng của từng view (vd .wp-date-picker padding:0 10px)
-           để mọi view đều dừng đúng một mép phải như nhau. */
-        padding-left: 0;
-        padding-right: 0;
-    }
-    .wp-date-picker > label[for="record-datetime"] { display: none; }
-    .wp-date-picker > #record-datetime { width: auto; max-width: 100%; }
+    /* ---- Ẩn ô desktop ---- */
+    body.gdtp-m-on .gdtp-m-hide { display: none !important; }
 
-    /* Ô ngày đứng SAU ô tìm kiếm trong cùng cha (các cha này đã xếp dọc ở
-       mobile) -> kéo lên trên bằng order, không phải đổi HTML của 10 view. */
-    .wp-search ~ .wp-date-picker,
-    .wp-search ~ .wp-date-col { order: -1; }
+    /* ---- Icon trên header ---- */
+    .app-gdtp-btn {
+        display: flex; align-items: center; justify-content: center; flex: 0 0 auto;
+        width: 42px; height: 42px; padding: 0;
+        border: 1px solid transparent; border-radius: 50%;
+        background: transparent; color: var(--app-gray-700, #374151);
+        font-size: 18px; cursor: pointer;
+        transition: background .15s ease, border-color .15s ease, color .15s ease;
+        -webkit-tap-highlight-color: transparent;
+    }
+    .app-gdtp-btn:active { background: var(--app-gray-100, #f3f4f6); }
+    .app-gdtp-btn.is-active {
+        background: var(--gdtp-green-light); border-color: var(--gdtp-green); color: var(--gdtp-green-dark);
+    }
+
+    /* ---- Thanh [giờ | ngày] ngay dưới header (ẩn mặc định, bật bằng .is-open) ---- */
+    .gdtp-m-bar.is-open { display: flex; }
+    .gdtp-m-bar {
+        flex-wrap: wrap; gap: 8px;
+        margin: 0 0 12px; padding: 10px 12px 12px;
+        background: #fff;
+        border: 1px solid var(--gdtp-border); border-radius: 14px;
+        box-shadow: 0 4px 14px rgba(16, 40, 24, .08);
+    }
+    .gdtp-m-cap {
+        flex: 0 0 100%;
+        font-size: 11px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase;
+        color: var(--gdtp-green-dark);
+    }
+    .gdtp-m-chip {
+        flex: 1 1 0; min-width: 0;
+        display: flex; align-items: center; gap: 8px;
+        padding: 8px 10px; margin: 0;
+        border: 1.5px solid var(--gdtp-border); border-radius: 12px;
+        background: #fff; color: var(--gdtp-text);
+        font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums;
+        cursor: pointer; -webkit-tap-highlight-color: transparent;
+    }
+    .gdtp-m-chip:active { border-color: var(--gdtp-green); background: var(--gdtp-green-soft); }
+    .gdtp-m-chip-ic {
+        display: inline-flex; align-items: center; justify-content: center;
+        width: 28px; height: 28px; flex: 0 0 28px;
+        border-radius: 9px; background: var(--gdtp-green-light); color: var(--gdtp-green-dark);
+    }
+    .gdtp-m-chip-txt { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .gdtp-m-chip.is-empty .gdtp-m-chip-txt { color: var(--gdtp-muted); font-weight: 500; }
+
+    /* ---- Nền mờ phía sau modal ---- */
+    .gdtp-m-overlay {
+        position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+        z-index: 3990; background: rgba(15, 23, 42, .5);
+        touch-action: none;                 /* kéo trên nền mờ không cuộn trang phía sau */
+    }
+    .gdtp-m-overlay.is-open { display: block; }
+    /* Dark-mode nội dung đảo màu MỌI con trực tiếp của body (app_shell.css) — nền mờ không được đảo */
+    body.app-view-dark > .gdtp-m-overlay { filter: none !important; }
+
+    /* ---- MODAL "Chọn giờ" / "Chọn ngày" = popover ở chế độ data-mode ----
+       top/left dùng !important vì desktop ghi toạ độ inline (position()) lên chính popover. */
+    body.gdtp-m-on .gdtp-popover[data-mode="time"],
+    body.gdtp-m-on .gdtp-popover[data-mode="date"] {
+        position: fixed;
+        top: 50% !important; left: 50% !important; right: auto; bottom: auto;
+        transform: translate(-50%, -50%);
+        width: min(92vw, 380px); max-width: none;
+        max-height: 88vh; max-height: 88dvh;
+        overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none;
+        padding: 0 16px 14px;
+        border-radius: 18px;
+        z-index: 4000;
+    }
+    body.gdtp-m-on .gdtp-popover[data-mode="time"]::-webkit-scrollbar,
+    body.gdtp-m-on .gdtp-popover[data-mode="date"]::-webkit-scrollbar { display: none; }
+    body.gdtp-m-on .gdtp-popover.is-open[data-mode="time"],
+    body.gdtp-m-on .gdtp-popover.is-open[data-mode="date"] {
+        display: flex; flex-direction: column; flex-wrap: nowrap; gap: 10px;
+    }
+
+    /* Thanh tiêu đề modal: "Chọn giờ" / "Chọn ngày" + nút × (dính đầu khi modal cuộn) */
+    body.gdtp-m-on .gdtp-popover[data-mode="time"] .gdtp-m-title,
+    body.gdtp-m-on .gdtp-popover[data-mode="date"] .gdtp-m-title {
+        display: flex; align-items: center; justify-content: space-between;
+        order: -2; position: sticky; top: 0; z-index: 2;
+        margin: 0 -16px; padding: 12px 12px 10px 16px;
+        background: #fff; border-bottom: 1px solid #eef1f4; border-radius: 18px 18px 0 0;
+    }
+    .gdtp-m-title-text { font-size: 17px; font-weight: 700; color: var(--gdtp-text); }
+    .gdtp-m-close {
+        display: flex; align-items: center; justify-content: center;
+        width: 36px; height: 36px; padding: 0;
+        border: 0; border-radius: 50%; background: transparent;
+        color: var(--gdtp-muted); font-size: 18px; cursor: pointer;
+    }
+    .gdtp-m-close:active { background: var(--gdtp-green-soft); color: var(--gdtp-green-dark); }
+
+    /* Mỗi modal chỉ hiện đúng phần của nó: Chọn ngày = lịch + ô nhập dd/mm/yyyy;
+       Chọn giờ = 3 cột giờ/phút/giây + ô nhập HH:MM:SS. */
+    .gdtp-popover[data-mode="date"] .gdtp-time,
+    .gdtp-popover[data-mode="time"] .gdtp-calendar { display: none; }
+    .gdtp-popover[data-mode="date"] [data-grp="time"],
+    .gdtp-popover[data-mode="time"] [data-grp="date"] { display: none; }
+
+    /* Ô nhập tay: chữ >= 16px (iOS tự phóng to trang khi focus ô nhập nhỏ hơn 16px) */
+    .gdtp-popover[data-mode] .gdtp-manual-row { margin: 0; }
+    .gdtp-popover[data-mode] .gdtp-seg-box { padding: 8px 12px; }
+    .gdtp-popover[data-mode] .gdtp-seg { font-size: 16px; padding: 3px 1px; }
+
+    /* Modal chọn GIỜ: 3 cột to, dễ chạm, vuốt cuộn (ẩn thanh cuộn) */
+    .gdtp-popover[data-mode="time"] .gdtp-time-title { display: none; }
+    .gdtp-popover[data-mode="time"] .gdtp-time-col-label { font-size: 11px; margin-bottom: 6px; }
+    .gdtp-popover[data-mode="time"] .gdtp-time-list {
+        position: relative;                 /* để JS tính offsetTop theo chính cột khi căn mục đang chọn vào giữa */
+        height: min(42vh, 280px); height: min(42dvh, 280px);
+        scrollbar-width: none; overscroll-behavior: contain;
+    }
+    .gdtp-popover[data-mode="time"] .gdtp-time-list::-webkit-scrollbar { display: none; }
+    .gdtp-popover[data-mode="time"] .gdtp-time-list li { padding: 10px 0; font-size: 16px; margin: 2px 4px; }
+
+    /* Modal chọn NGÀY: lịch to hơn cho ngón tay */
+    .gdtp-popover[data-mode="date"] .gdtp-nav { width: 40px; height: 40px; }
+    .gdtp-popover[data-mode="date"] .gdtp-cal-selects select { font-size: 16px; padding: 8px 28px 8px 12px; }
+    .gdtp-popover[data-mode="date"] .gdtp-weekdays span { font-size: 12px; }
+    .gdtp-popover[data-mode="date"] .gdtp-day { font-size: 16px; border-radius: 10px; }
+
+    /* Chân modal: [Hôm nay | Bây giờ] trái, [Xong] phải; dính đáy khi modal phải cuộn */
+    .gdtp-popover[data-mode="time"] .gdtp-footer,
+    .gdtp-popover[data-mode="date"] .gdtp-footer {
+        margin-top: 2px; position: sticky; bottom: 0; background: #fff; padding-bottom: 2px;
+    }
+    .gdtp-popover[data-mode] .gdtp-btn { padding: 10px 18px; font-size: 15px; }
 }
