@@ -224,6 +224,7 @@ function record_stockAction()
     $count        = 0;
     $first_si_id  = 0;
     $sum_total    = 0.0;
+    $recorded     = [];   // [product_id => tổng SL vừa ghi] — để báo chuông admin bên dưới
     foreach ($items as $it) {
         $pid    = (int) ($it['product_id'] ?? 0);
         $qty    = (float) ($it['quantity'] ?? 0);
@@ -232,6 +233,7 @@ function record_stockAction()
         $si_id = (int) im_record_import($pid, $qty, $interp, $ca, $type_import);
         if ($si_id > 0) {
             $count++;
+            $recorded[$pid] = ($recorded[$pid] ?? 0) + $qty;
             if ($first_si_id === 0) $first_si_id = $si_id;
             if ($type_import === 'other_receipt') {
                 $sum_total += $qty * im_compute_product_cost_per_unit($pid);
@@ -256,12 +258,69 @@ function record_stockAction()
     // Đặt SAU khi đã ghi xong sản lượng: hàm dựng lại giá vốn từ chính sản lượng vừa ghi.
     iac_after_production_change($type_import, [$created_at]);
 
+    // ĐẨY CHUÔNG CHO ADMIN khi có sản lượng sản xuất mới được ghi (chỉ luồng sản lượng,
+    // không áp cho other_receipt / hàng bán trả lại…). Đặt SAU khi đã ghi xong và KHÔNG được
+    // làm hỏng việc ghi nếu thông báo lỗi.
+    if ($type_import === 'fg_receipt_production' && $recorded) {
+        im_notify_admins_production_recorded($recorded, $ca, !empty($_POST['overwrite']));
+    }
+
     echo json_encode([
         'success' => true,
         'count'   => $count,
         'history' => im_get_recent_batches(im_history_limit($type_import), $type_import),
     ]);
     exit;
+}
+
+/**
+ * Báo chuông (+ push điện thoại, do notify_create lo) cho các tài khoản admin: ai vừa nhập
+ * sản lượng sản xuất gì, bao nhiêu. Bỏ qua chính người vừa nhập nếu họ cũng là admin.
+ *
+ * $recorded  [product_id => tổng số lượng vừa ghi]
+ * $created_at 'Y-m-d H:i:s' người dùng chọn ở ô "Ngày giờ ghi" (null = hôm nay)
+ * $overwrite  true khi bấm "Ghi đè" ở hộp cảnh báo trùng — nói rõ trong nội dung
+ */
+function im_notify_admins_production_recorded(array $recorded, $created_at = null, $overwrite = false)
+{
+    try {
+        require_once __DIR__ . '/../../../libraries/notifications.php';
+
+        $u     = function_exists('permission_current_user') ? permission_current_user() : [];
+        $actor = (int) ($u['id'] ?? 0);
+        $name  = trim((string) (($u['fullname'] ?? '') ?: ($u['username'] ?? '')));
+
+        // Tối đa 3 sản phẩm trong nội dung, phần còn lại gom "và N sản phẩm khác".
+        $parts = [];
+        foreach ($recorded as $pid => $qty) {
+            $p     = im_get_product((int) $pid);
+            $label = $p ? trim((string) $p['product_name']) : ('SP #' . (int) $pid);
+            $unit  = $p ? trim((string) ($p['unit'] ?? '')) : '';
+            $num   = rtrim(rtrim(number_format((float) $qty, 3, '.', ''), '0'), '.');
+            $parts[] = $label . ' × ' . $num . ($unit !== '' ? ' ' . $unit : '');
+        }
+        $total = count($parts);
+        $shown = array_slice($parts, 0, 3);
+        $list  = implode('; ', $shown) . ($total > 3 ? '; và ' . ($total - 3) . ' sản phẩm khác' : '');
+
+        // Ngày ghi khác hôm nay (ghi bù / ghi lùi) → nêu rõ để admin không tưởng là số hôm nay.
+        $when = '';
+        $ts   = $created_at ? strtotime((string) $created_at) : false;
+        if ($ts && date('Y-m-d', $ts) !== date('Y-m-d')) {
+            $when = ' (cho ngày ' . date('d/m/Y', $ts) . ')';
+        }
+
+        $msg = ($name !== '' ? $name : 'Có người') . ($overwrite ? ' vừa ghi đè' : ' vừa nhập')
+             . ' sản lượng sản xuất' . $when . ': ' . $list . '.';
+        $link = '?mod=inventory_management&controllers=inventory_management&action=dashboard';
+
+        foreach (notify_admin_ids() as $aid) {
+            if ($aid === $actor) continue;
+            notify_create($aid, 'Vừa nhập sản lượng sản xuất', $msg, $link, 'production_output', $actor);
+        }
+    } catch (\Throwable $e) {
+        // Im lặng: sản lượng đã ghi xong, thông báo hỏng không được làm vỡ phản hồi.
+    }
 }
 
 /**
