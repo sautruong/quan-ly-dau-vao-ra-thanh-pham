@@ -1074,6 +1074,49 @@ function formula_approveAction()
     exit;
 }
 
+/**
+ * JSON: admin ĐỒNG Ý đẩy chuông cho nhân viên sau khi vừa duyệt công thức (POST product_id, quantity).
+ * Người nhận = admin + mọi user được gán view "Kế hoạch sản xuất hằng ngày" (plan_for_staff), trừ chính
+ * người bấm. Chỉ đẩy khi SP đang được duyệt cho kế hoạch hiện hành (không đẩy cho công thức chưa duyệt).
+ * Không tự đẩy lúc duyệt: admin được hỏi trước ("Có đẩy chuông cho nhân viên hay không?").
+ */
+function formula_notifyAction()
+{
+    header('Content-Type: application/json; charset=utf-8');
+    permission_require_admin(true);
+    fmi_boot();
+    require_once __DIR__ . '/../../../libraries/notifications.php';
+
+    $user     = permission_current_user();
+    $actor    = $user ? (int) $user['id'] : 0;
+    $pid      = (int) ($_POST['product_id'] ?? 0);
+    $planDate = ltpn_current_plan_date();
+
+    if ($pid <= 0 || !in_array($pid, fmi_approved_pids($planDate), true)) {
+        echo json_encode(['ok' => false, 'message' => 'Công thức này chưa được duyệt nên chưa đẩy chuông được.'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    $p    = db_fetch_row("SELECT product_name FROM products WHERE id = $pid LIMIT 1");
+    $name = $p ? trim((string) $p['product_name']) : ('SP #' . $pid);
+    // Số lượng trong kế hoạch hiện hành (nếu có) để nhân viên biết đang nói tới công thức của mẻ nào.
+    $q   = db_fetch_row("SELECT quantity FROM production_plans WHERE product_id = $pid ORDER BY id ASC LIMIT 1");
+    $qty = $q ? (int) $q['quantity'] : (int) ($_POST['quantity'] ?? 0);
+
+    $msg  = 'Công thức ' . $name . ($qty > 0 ? ' (' . $qty . ')' : '') . ' đã được duyệt cho kế hoạch ngày '
+          . date('d/m/Y', strtotime($planDate)) . '. Mở để xem công thức.';
+    $link = 'production_staff/plan_for_staff';
+
+    $n = 0;
+    foreach (permission_user_ids_for_view('production_staff', 'production_staff', 'plan_for_staff') as $uid) {
+        $uid = (int) $uid;
+        if ($uid <= 0 || $uid === $actor) continue;
+        if (notify_create($uid, 'Công thức đã được duyệt', $msg, $link, 'formula_approved', $actor) > 0) $n++;
+    }
+    echo json_encode(['ok' => true, 'notified' => $n], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
 /** JSON: đối chiếu tồn NVL cho (product, qty) theo định mức lần SX gần nhất. Ai xem KH cũng gọi được. */
 function material_check_getAction()
 {

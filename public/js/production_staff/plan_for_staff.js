@@ -1548,10 +1548,44 @@
                             fxApprove.innerHTML = approveLabel(curApproved);
                             if (curApproved) rmDone[curPid] = true; else delete rmDone[curPid];   // cập nhật danh sách nhắc duyệt
                             toast(curApproved ? 'Đã duyệt cho nhân viên xem.' : 'Đã bỏ duyệt.');
+                            if (curApproved) askBell(curPid);   // vừa DUYỆT (không phải bỏ duyệt) → hỏi có đẩy chuông cho nhân viên không
                         } else toast((res && res.message) || 'Thao tác thất bại.');
                     }).catch(function () {});
             });
         }
+
+        /* ---- Sau khi DUYỆT công thức: hỏi admin "Có đẩy chuông cho nhân viên hay không?" (Để sau / Đồng ý) ----
+           Đồng ý → server đẩy chuông cho user được quyền ở view này (action formula_notify). Chỉ đóng bằng 2 nút
+           (chạm nền không đóng) để lỡ tay không mất cơ hội báo. */
+        var bqBackdrop = document.getElementById('pf-bq-backdrop');
+        var bqProd = document.getElementById('pf-bq-prod');
+        var bqOk = document.getElementById('pf-bq-ok');
+        var bqLater = document.getElementById('pf-bq-later');
+        var bqPid = 0;
+
+        function hideBell() { if (bqBackdrop) { bqBackdrop.classList.remove('is-open'); bqBackdrop.setAttribute('aria-hidden', 'true'); } }
+        function askBell(pid) {
+            if (!bqBackdrop || !pid) return;
+            bqPid = pid;
+            var q = cardQty(pid);
+            if (bqProd) bqProd.textContent = nameOf(pid) + (q ? ' (' + q + ')' : '');
+            if (bqOk) bqOk.disabled = false;
+            bqBackdrop.classList.add('is-open'); bqBackdrop.setAttribute('aria-hidden', 'false');
+        }
+        if (bqLater) bqLater.addEventListener('click', hideBell);
+        if (bqOk) bqOk.addEventListener('click', function () {
+            if (!bqPid || bqOk.disabled) return;
+            bqOk.disabled = true;   // chặn bấm đúp = đẩy 2 lần
+            var body = new URLSearchParams(); body.append('product_id', bqPid); body.append('quantity', cardQty(bqPid));
+            fetch(ACTF + 'formula_notify', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body.toString(), credentials: 'same-origin' })
+                .then(function (r) { return r.json(); })
+                .then(function (res) {
+                    hideBell();
+                    if (res && res.ok) toast(res.notified > 0 ? ('Đã đẩy chuông cho ' + res.notified + ' người.') : 'Không có ai khác để đẩy chuông.');
+                    else toast((res && res.message) || 'Đẩy chuông thất bại.');
+                })
+                .catch(function () { bqOk.disabled = false; toast('Lỗi kết nối, chưa đẩy được chuông.'); });
+        });
 
         /* ---- Nhắc admin duyệt công thức NỐI TIẾP sau "XUẤT KH" (dữ liệu do server nhúng ở data-items) ---- */
         var rmBackdrop = document.getElementById('pf-rm-backdrop');

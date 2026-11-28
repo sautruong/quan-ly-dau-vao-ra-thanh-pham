@@ -1392,6 +1392,14 @@ a img {
 .pf-rm-qty { color: #888; font-weight: 500; white-space: nowrap; }
 .pf-rm-go { flex: 0 0 auto; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--color-blue, #1a85cc); background: var(--color-blue, #1a85cc); color: #fff; font-weight: 600; font-size: 13px; cursor: pointer; }
 .pf-rm-foot { padding: 10px 16px 14px; display: flex; justify-content: flex-end; border-top: 1px solid #eee; }
+/* Hỏi "Có đẩy chuông cho nhân viên hay không?" sau khi duyệt công thức (nằm trên modal Công thức, z-index cao hơn) */
+.pf-bq-backdrop { z-index: 5100; }
+.pf-bq-modal { max-width: 380px; }
+.pf-bq-prod { padding: 0 16px 6px; font-size: 13.5px; font-weight: 600; color: #444; word-break: break-word; }
+.pf-bq-q { padding: 4px 16px 16px; font-size: 15px; color: #222; }
+.pf-bq-foot { gap: 10px; }
+.pf-bq-foot .pf-fx-act { flex: 1 1 0; justify-content: center; }
+.pf-bq-ok { background: #16a34a; border-color: #16a34a; color: #fff; }
 
 /* Lời nhắc công thức cho NV: hiện → ẩn dần → hình công thức */
 .pf-note-ov { position: fixed; inset: 0; background: rgba(0,0,0,.92); display: none; align-items: center; justify-content: center; z-index: 6500; padding: 20px; cursor: pointer; -webkit-tap-highlight-color: transparent; }

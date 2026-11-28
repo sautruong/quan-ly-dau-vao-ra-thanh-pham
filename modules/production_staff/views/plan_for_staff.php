@@ -416,6 +416,19 @@ $pf_fx_remind = (!empty($pf_is_admin) && isset($pf_fx_remind) && is_array($pf_fx
     </div>
     <?php endif; ?>
 
+    <!-- SAU KHI ADMIN BẤM "DUYỆT CHO NV XEM": hỏi có đẩy chuông cho nhân viên không (Để sau / Đồng ý) -->
+    <div class="pf-rm-backdrop pf-bq-backdrop" id="pf-bq-backdrop" aria-hidden="true">
+        <div class="pf-rm-modal pf-bq-modal" role="dialog" aria-modal="true" aria-labelledby="pf-bq-q">
+            <div class="pf-rm-head"><i class="fa-solid fa-bell"></i> Đã duyệt công thức</div>
+            <div class="pf-bq-prod" id="pf-bq-prod"></div>
+            <div class="pf-bq-q" id="pf-bq-q">Có đẩy chuông cho nhân viên hay không?</div>
+            <div class="pf-rm-foot pf-bq-foot">
+                <button type="button" class="pf-fx-act" id="pf-bq-later">Để sau</button>
+                <button type="button" class="pf-fx-act pf-bq-ok" id="pf-bq-ok">Đồng ý</button>
+            </div>
+        </div>
+    </div>
+
     <!-- LỜI NHẮC CÔNG THỨC cho nhân viên: hiện trước → ẩn dần → rồi mới tới hình công thức -->
     <div class="pf-note-ov" id="pf-note-ov" aria-hidden="true">
         <div class="pf-note-card" id="pf-note-card">
