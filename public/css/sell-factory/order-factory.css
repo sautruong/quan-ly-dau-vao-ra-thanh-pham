@@ -2307,6 +2307,27 @@ body.app-ov-open .of-cart-dropdown { display: none !important; }
 }
 .of-row-name { vertical-align: middle; }
 
+/* Cột # (số thứ tự dòng) bên trái bảng đơn — 2/12/2026. */
+#order-table .of-col-idx {
+    width: 40px; min-width: 40px; padding-left: 8px; padding-right: 8px;
+    text-align: center; font-variant-numeric: tabular-nums;
+}
+#order-table tbody .of-col-idx { color: var(--color-gray-500); font-size: 12.5px; }
+
+/* Nút xóa dòng = icon thùng rác đỏ; hover nền hồng + đỏ đậm + phóng nhẹ (trước đây là chữ ×). Chỉ trong #order-table để không ảnh hưởng
+   .btn-remove-row của các trang khác. */
+#order-table .btn-remove-row {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 30px; height: 30px; padding: 0;
+    border: 0; border-radius: 8px; background: transparent;
+    color: var(--color-red); font-size: 14px; font-weight: 400; line-height: 1; cursor: pointer;
+    transition: background .15s ease, color .15s ease, transform .15s ease;
+}
+#order-table .btn-remove-row:hover { background: #fee2e2; color: #b91c1c; transform: scale(1.12); }
+#order-table .btn-remove-row:active { transform: scale(.94); }
+#order-table .btn-remove-row:focus-visible { outline: 2px solid var(--color-red); outline-offset: 1px; }
+@media (max-width: 768px) { #order-table .btn-remove-row { width: 36px; height: 36px; } }   /* chạm bằng ngón tay */
+
 /* Số "đặt gần đây" gán tạm: xám cho tới khi bấm Đồng ý (hoặc user gõ đè). */
 .qt-input.is-suggested { color: var(--color-gray-500); font-style: italic; }
 

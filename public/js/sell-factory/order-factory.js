@@ -341,20 +341,27 @@
                + ' data-weight-kg="' + d.weight_kg + '"'
                + ' data-system-price="' + d.system_price + '"'
                + ' data-stock="' + stock + '">'
+               + '<td class="of-col-idx"></td>'   // số thứ tự dòng: renumberOrderRows() điền
                + '<td class="text-left">' + thumb + '<span class="of-row-name">' + escHtml(d.product_name) + nameSuffix + '</span></td>'
-               + '<td>' + escHtml(d.unit || '') + '</td>'
+               + '<td class="of-col-unit">' + escHtml(d.unit || '') + '</td>'
                + '<td><input type="text" inputmode="decimal" class="qt-input" value="' + (qtyVal != null ? qtyVal : '') + '"></td>'
                + '<td class="td-weight of-col-weight">' + (lineWeight != null ? fmtWeight(lineWeight) : '0') + '</td>'
                + '<td class="td-stock of-col-stock" title="' + escHtml(d.stock_text || '') + '">' + fmtWeight(stock) + '</td>'
-               + '<td class="text-center"><span class="btn-remove-row" title="Xóa">&times;</span></td>'
+               + '<td class="text-center"><button type="button" class="btn-remove-row" title="Xóa dòng" aria-label="Xóa dòng"><i class="fa-solid fa-trash-can"></i></button></td>'
                + '</tr>';
         var $tr = $(tr);
         $('#order-table tbody').append($tr);
+        renumberOrderRows();
         applyColVisibility($tr);
         markOverStock($tr);
         recalcTotal();
         updateCartCount();
         return $tr;
+    }
+
+    /** Cột # (số thứ tự dòng): đánh lại theo thứ tự hiện tại mỗi khi thêm / xóa dòng. */
+    function renumberOrderRows() {
+        $('#order-table tbody tr').each(function (i) { $(this).find('td.of-col-idx').text(i + 1); });
     }
 
     /** SL đặt vượt tồn nhà máy -> tô đỏ số để user chú ý (không chặn đặt). */
@@ -382,6 +389,7 @@
         $tr.addClass('is-vanishing');
         setTimeout(function () {
             $tr.remove();
+            renumberOrderRows();
             recalcTotal();
             updateCartCount();
             scheduleInvCheck();
@@ -643,8 +651,9 @@
                 product_id: pid != null ? pid : null,
                 material_id: mid != null ? mid : null,
                 type: mid != null ? 'material' : 'product',
-                product_name: $tr.find('td').eq(0).text(),
-                unit: $tr.find('td').eq(1).text(),
+                // Chọn ô theo class (không theo thứ tự cột): đã có thêm cột # ở đầu dòng.
+                product_name: $tr.find('td.text-left').text(),
+                unit: $tr.find('td.of-col-unit').text(),
                 qt_order: qty,
                 weight_kg: wkg,
                 system_price: price,

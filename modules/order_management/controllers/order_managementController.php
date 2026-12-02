@@ -231,16 +231,34 @@ function search_product_slipAction()
     echo json_encode(['ok' => true, 'data' => om_search_products($keyword)], JSON_UNESCAPED_UNICODE);
 }
 
+/** Quyền xem tồn ở view "Thêm đơn hàng thủ công": đã đăng nhập + có view "Đơn hàng từ chi nhánh". Không đủ quyền -> đã echo JSON lỗi, trả false. */
+function om_new_order_stock_allowed()
+{
+    $u = function_exists('permission_current_user') ? permission_current_user() : null;
+    if (!$u) { echo json_encode(['ok' => false, 'msg' => 'Chưa đăng nhập.']); return false; }
+    if (!in_array((int) $u['id'], permission_user_ids_for_view('order_management', 'order_management', 'branch_orders'), true)) {
+        echo json_encode(['ok' => false, 'msg' => 'Bạn không có quyền xem tồn kho ở đây.']); return false;
+    }
+    return true;
+}
+
 /* AJAX: tồn kho thành phẩm nhóm theo danh mục — cột trái của view "Thêm đơn hàng thủ công" (chỉ người có view Đơn hàng từ chi nhánh). */
 function new_order_stockAction()
 {
     header('Content-Type: application/json; charset=utf-8');
-    $u = function_exists('permission_current_user') ? permission_current_user() : null;
-    if (!$u) { echo json_encode(['ok' => false, 'msg' => 'Chưa đăng nhập.']); return; }
-    if (!in_array((int) $u['id'], permission_user_ids_for_view('order_management', 'order_management', 'branch_orders'), true)) {
-        echo json_encode(['ok' => false, 'msg' => 'Bạn không có quyền xem tồn kho ở đây.']); return;
-    }
+    if (!om_new_order_stock_allowed()) return;
     echo json_encode(['ok' => true, 'groups' => om_stock_groups_for_new_order()], JSON_UNESCAPED_UNICODE);
+}
+
+/* AJAX: SP ĐANG HẾT / TỒN ÂM khớp từ khoá — cột trái chỉ liệt kê SP còn tồn, nên khi gõ từ khoá ở ô tìm thì bù thêm nhóm này để vẫn bấm thêm
+ * vào đơn được (giống "Đang hết / tồn âm" ở order_factory). GET: keyword. Cùng quyền với new_order_stock. */
+function new_order_stock_outAction()
+{
+    header('Content-Type: application/json; charset=utf-8');
+    if (!om_new_order_stock_allowed()) return;
+    $keyword = isset($_GET['keyword']) ? trim((string) $_GET['keyword']) : '';
+    if ($keyword === '') { echo json_encode(['ok' => true, 'data' => []]); return; }
+    echo json_encode(['ok' => true, 'data' => om_search_out_of_stock($keyword)], JSON_UNESCAPED_UNICODE);
 }
 
 /* AJAX: đánh dấu / bỏ đánh dấu đã bốc. */
@@ -324,6 +342,11 @@ function update_quantitiesAction()
     if ($id <= 0) { echo json_encode(['ok' => false, 'msg' => 'Thiếu id']); return; }
     $meta = om_get_order_meta($id);
     $ok   = om_update_quantities($id, $qty_map, $additions, $removed);
+    // Đơn do NHÀ MÁY (admin) tự tạo thì sửa được ghi chú ngay trong view Xem đơn (gửi kèm lúc Lưu). Đơn của chi nhánh: bỏ qua, ghi chú không đổi
+    // (om_update_admin_order_note tự từ chối khi user_id > 0 nên không thể sửa lời chi nhánh dù có gửi lên).
+    if ($ok && is_array($payload) && array_key_exists('note', $payload) && is_string($payload['note'])) {
+        om_update_admin_order_note($id, $payload['note']);
+    }
     if ($ok) {
         om_notify_seller($meta, 'Nhà máy đã điều chỉnh đơn hàng',
             'Số lượng đơn "' . ($meta['customer_name'] ?? '') . '" đã được nhà máy chỉnh cho phù hợp quy cách.');

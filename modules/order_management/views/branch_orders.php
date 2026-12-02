@@ -117,6 +117,9 @@ if (!function_exists('om_money')) {
                     $payload = [
                         'id'       => (int) $o['id'],
                         'note'     => $order_note,
+                        // Đơn do NHÀ MÁY (admin) tự tạo ở "Thêm đơn hàng thủ công" (user_id rỗng): ghi chú là của chính nhà máy nên sửa được ở view Xem đơn.
+                        // Đơn chi nhánh đặt (user_id > 0): ghi chú chỉ xem.
+                        'admin_made' => ((int) ($o['user_id'] ?? 0) <= 0) ? 1 : 0,
                         'customer' => $cust_label, // ưu tiên tên viết tắt — dùng chung cho cả modal Xem đơn + Hàng thiếu
                         'sub'      => $sub ? (string) $sub['label'] : '', // khách con (nếu có) — modal Xem đơn ghi "Khách mẹ › Khách con"
                         'items'    => $modal_items,
@@ -285,10 +288,15 @@ if (!function_exists('om_money')) {
         </div>
 
         <div class="app-ov-body">
-            <!-- Ghi chú của chi nhánh (nếu có) — JS đổ vào khi mở đơn, ẩn khi đơn không có ghi chú. -->
+            <!-- Ghi chú — JS đổ vào khi mở đơn. Đơn CHI NHÁNH đặt: chỉ xem (hiện khi có ghi chú). Đơn do NHÀ MÁY (admin) tự tạo: luôn hiện + sửa được
+                 (ô nhập #om-order-note-edit), lưu cùng nút "Lưu & gửi bán hàng". -->
             <div class="om-order-note" id="om-order-note" hidden>
                 <i class="fa-regular fa-note-sticky"></i>
-                <div><b>Ghi chú của chi nhánh</b><span id="om-order-note-text"></span></div>
+                <div>
+                    <b id="om-order-note-label">Ghi chú của chi nhánh</b>
+                    <span id="om-order-note-text"></span>
+                    <textarea id="om-order-note-edit" rows="2" maxlength="1000" placeholder="Nhập ghi chú cho đơn..." hidden></textarea>
+                </div>
             </div>
             <div class="om-modal-warn" id="om-modal-warn" style="display:none;"></div>
             <div class="app-ov-scroll">
@@ -402,8 +410,15 @@ if (!function_exists('om_money')) {
                 <div class="om-no-stock-search">
                     <i class="fa-solid fa-magnifying-glass"></i>
                     <input type="text" id="om-no-stock-q" autocomplete="off" placeholder="Tìm sản phẩm trong kho...">
+                    <!-- Nút × chỉ hiện khi ô đang có từ khoá (CSS :placeholder-shown): bấm = xoá từ khoá + đưa con trỏ về ô để gõ từ khoá khác. -->
+                    <button type="button" class="om-input-clear" title="Xóa từ khóa" aria-label="Xóa từ khóa">&times;</button>
                 </div>
-                <div class="om-no-stock-list" id="om-no-stock-list"><p class="om-no-stock-empty">Đang tải tồn kho…</p></div>
+                <div class="om-no-stock-list" id="om-no-stock-list">
+                    <div id="om-no-stock-groups"><p class="om-no-stock-empty">Đang tải tồn kho…</p></div>
+                    <!-- SP ĐANG HẾT / TỒN ÂM: chỉ do JS đổ vào khi gõ từ khoá (bấm vẫn thêm vào đơn được). -->
+                    <div class="om-no-group om-no-out" id="om-no-stock-out" hidden></div>
+                    <p class="om-no-stock-empty" id="om-no-stock-empty" hidden>Không có sản phẩm phù hợp.</p>
+                </div>
             </aside>
 
             <div class="om-no-main">
@@ -434,11 +449,13 @@ if (!function_exists('om_money')) {
                     <table class="om-items om-no-table">
                         <thead>
                             <tr>
+                                <th class="om-c-idx" title="Số thứ tự dòng">#</th>
                                 <th class="text-left">Tên sản phẩm</th>
                                 <th>Số lượng</th>
                                 <th>Giá bán</th>
                                 <th>Giá trị</th>
                                 <th>Trạng thái</th>
+                                <th class="om-c-act" aria-label="Xóa dòng"></th>
                             </tr>
                         </thead>
                         <tbody id="om-new-modal-body"></tbody>
@@ -453,7 +470,10 @@ if (!function_exists('om_money')) {
         </div>
 
         <div class="app-ov-foot">
-            <div class="om-no-totals"><span>GTHH:</span> <b id="om-new-modal-value">0 đ</b></div>
+            <div class="om-no-totals">
+                <div class="om-no-total"><span>Tổng khối lượng:</span> <b id="om-new-modal-weight">0 kg</b></div>
+                <div class="om-no-total"><span>GTHH:</span> <b id="om-new-modal-value">0 đ</b></div>
+            </div>
             <button type="button" class="om-btn om-btn-primary" id="om-save-new-order"><i class="fa-solid fa-floppy-disk"></i> Tạo đơn hàng</button>
         </div>
     </div>

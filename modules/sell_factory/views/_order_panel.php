@@ -113,6 +113,7 @@ $hideStock    = in_array('stock', $hidden_cols, true);
                 <table id="order-table">
                     <thead>
                         <tr>
+                            <td class="of-col-idx" title="Số thứ tự dòng">#</td>
                             <td>Tên sản phẩm</td>
                             <td>Đơn vị</td>
                             <td>Số lượng đặt</td>

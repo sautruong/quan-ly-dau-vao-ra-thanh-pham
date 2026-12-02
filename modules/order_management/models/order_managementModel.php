@@ -157,7 +157,8 @@ function om_get_product_packaging($product_id)
                 ops.outer_packaging_short_name AS short_name,
                 COALESCE(fgi.quantity, 0)   AS stock,
                 COALESCE(pw.weight_kg, 0)   AS weight_kg,
-                COALESCE(pp.system_price,0) AS system_price
+                COALESCE(pp.system_price,0) AS system_price,
+                p.image_url                 AS image_url
             FROM products p
             LEFT JOIN product_info_basic pib ON pib.product_id = p.id
             LEFT JOIN outer_packaging_specifications ops ON ops.product_id = p.id
@@ -169,12 +170,23 @@ function om_get_product_packaging($product_id)
     return db_fetch_row($sql);
 }
 
+/**
+ * Đường dẫn ảnh sản phẩm dùng cho <img> (products.image_url lưu tương đối với public/images/) — cùng quy tắc với
+ * sf_product_image_src() của sell_factory ("Đơn hiện tại"). Trả '' nếu SP chưa có ảnh -> JS vẽ ô tròn xám thay thế.
+ */
+function om_product_image_src($image_url)
+{
+    $image_url = trim((string) $image_url);
+    return $image_url === '' ? '' : 'public/images/' . $image_url;
+}
+
 /** Thông tin SP cho 1 dòng phiếu soạn nhập tay (gồm quy đổi kiện). */
 function om_get_product_for_slip($product_id)
 {
     $row = om_get_product_packaging($product_id);
     if (!$row) return null;
     $row['item_type'] = 'product';
+    $row['image_url'] = om_product_image_src($row['image_url'] ?? '');   // ảnh bên trái tên SP ở "Thêm đơn hàng thủ công"
     $row['ops_qty']    = (int) $row['ops_qty'];
     $row['stock']      = (float) $row['stock'];
     $row['weight_kg']  = (float) ($row['weight_kg'] ?? 0);
@@ -218,6 +230,7 @@ function om_get_material_for_slip($material_id)
     );
     if (!$row) return null;
     $row['item_type']    = 'material';
+    $row['image_url']    = '';   // NVL không có ảnh -> ô tròn xám như "Đơn hiện tại"
     $row['ops_qty']      = 0;
     $row['short_name']   = '';
     $row['letter']       = '';
@@ -515,6 +528,37 @@ function om_stock_groups_for_new_order()
     return array_values($groups);
 }
 
+/**
+ * Sản phẩm ĐANG HẾT (tồn = 0 / chưa có dòng tồn) và TỒN ÂM (tồn < 0) khớp từ khoá — cột trái "Thêm đơn hàng thủ công" vốn chỉ liệt kê
+ * SP còn tồn > 0 nên gõ từ khoá thì bù thêm nhóm này để vẫn bấm thêm vào đơn được (giống sf_search_out_of_stock của order_factory).
+ * Khớp cả tên thường gọi (tên hiển thị ở cột trái). qt_fgi < 0 -> nhãn "Tồn âm", = 0 -> "Đang hết".
+ */
+function om_search_out_of_stock($keyword)
+{
+    $keyword = escape_string($keyword);
+    $rows = db_fetch_array(
+        "SELECT p.id AS product_id,
+                COALESCE(NULLIF(p.common_product_name, ''), p.product_name) AS product_name,
+                COALESCE(NULLIF(p.unit, ''), pib.unit) AS unit,
+                COALESCE(fgi.quantity, 0) AS qt_fgi
+         FROM products p
+         LEFT JOIN product_info_basic pib ON pib.product_id = p.id
+         LEFT JOIN finished_goods_inventory fgi ON fgi.product_id = p.id
+         WHERE (p.product_name LIKE '%$keyword%'
+                OR p.common_product_name LIKE '%$keyword%'
+                OR p.product_code LIKE '%$keyword%')
+           AND COALESCE(fgi.quantity, 0) <= 0
+         ORDER BY p.product_name ASC
+         LIMIT 20"
+    ) ?: [];
+    foreach ($rows as &$r) {
+        $r['product_id'] = (int) $r['product_id'];
+        $r['qt_fgi']     = (int) $r['qt_fgi'];
+    }
+    unset($r);
+    return $rows;
+}
+
 /* =====================================================================
  *  ĐƠN HÀNG TỪ CHI NHÁNH
  * ===================================================================== */
@@ -754,6 +798,27 @@ function om_create_manual_order($customer_id, $items, $order_date = '', $note = 
         $row['created_at'] = $order_date . ' ' . date('H:i:s');
     }
     return db_insert('factory_order_sales_history', $row);
+}
+
+/**
+ * Sửa GHI CHÚ của đơn do NHÀ MÁY (admin) tự tạo ở "Thêm đơn hàng thủ công" (user_id rỗng). Đơn do chi nhánh đặt (user_id > 0) KHÔNG sửa
+ * được ghi chú — đó là lời của chi nhánh (nhà máy chỉ phản hồi qua emoji/tin ở libraries/order_feedback.php).
+ * Ghi chú xoá trống -> trả về câu mặc định hệ thống như lúc tạo đơn (om_create_manual_order) để phiếu soạn/giao diện xử lý như cũ.
+ * Phiếu soạn đã gửi kho là bản chụp nên GIỮ ghi chú cũ; gửi phiếu mới sẽ lấy ghi chú mới.
+ *
+ * @return bool true nếu đơn thuộc nhà máy và đã cập nhật; false nếu không tìm thấy / là đơn của chi nhánh.
+ */
+function om_update_admin_order_note($id, $note)
+{
+    $id = (int) $id;
+    if ($id <= 0) return false;
+    $row = db_fetch_row("SELECT user_id FROM factory_order_sales_history WHERE id = $id LIMIT 1");
+    if (!$row || (int) ($row['user_id'] ?? 0) > 0) return false;
+    $note = trim((string) $note);
+    $note = function_exists('mb_substr') ? mb_substr($note, 0, 1000, 'UTF-8') : substr($note, 0, 1000);
+    $default = defined('OFB_NOTE_DEFAULT') ? OFB_NOTE_DEFAULT : 'Đơn thủ công (nhà máy tự nhập)';
+    db_update('factory_order_sales_history', ['note' => $note !== '' ? $note : $default], "id = $id");
+    return true;
 }
 
 /* =====================================================================
