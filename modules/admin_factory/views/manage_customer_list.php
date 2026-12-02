@@ -534,8 +534,9 @@ foreach ($customers as $c) {
             setHash(isBranch ? '#branch' : '');
             window.dispatchEvent(new Event('resize'));   // sticky_table.js đo lại chiều cao các cụm ghim theo tab đang hiện
         }
-        /* Trang có <base href> nên KHÔNG được truyền '#branch' trần cho replaceState (bị dịch thành "/#branch", mất ?mod=...&action=...):
-           luôn ghép đủ đường dẫn + query. */
+        /* Trang có thẻ base-href (do libraries/nav.php tự chèn) nên KHÔNG được truyền '#branch' trần cho replaceState (bị dịch thành "/#branch",
+           mất đường dẫn + query): luôn ghép đủ pathname + search. CẤM viết chuỗi mở thẻ base (dấu nhỏ hơn + chữ base) vào view, kể cả trong
+           chú thích: nav_inject_base_tag() thấy chuỗi đó là bỏ chèn thẻ thật -> mất sạch CSS/JS. */
         function setHash(h) {
             try { history.replaceState(null, '', location.pathname + location.search + h); } catch (e) {}
         }
