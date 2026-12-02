@@ -66,6 +66,10 @@ $accent = $slip && !empty($slip['accent']) ? (string) $slip['accent'] : '#16a34a
                             }
                         ?></b></div>
                         <div class="wpk-info-row"><span>Địa chỉ:</span><b id="wpk-address"><?php echo $slip ? wpk_esc($slip['address']) : ''; ?></b></div>
+                        <!-- Phiếu của KHÁCH CON (vd Khách A của PLHCM): tên/người nhận/địa chỉ ở trên là điểm đến của khách con; dòng này
+                             ghi khách mẹ để kho biết xuất kho + doanh số vẫn tính cho khách đó. Phiếu thường: ẩn. -->
+                        <?php $wpk_parent = $slip ? trim((string) ($slip['parent_customer_name'] ?? '')) : ''; ?>
+                        <div class="wpk-info-row wpk-info-parent" id="wpk-parent-row"<?php echo $wpk_parent === '' ? ' hidden' : ''; ?>><span>Thuộc khách:</span><b id="wpk-parent"><?php echo wpk_esc($wpk_parent); ?></b></div>
                     </div>
 
                     <div class="wpk-toolbar" id="wpk-toolbar">
@@ -208,6 +212,7 @@ $accent = $slip && !empty($slip['accent']) ? (string) $slip['accent'] : '#16a34a
             <div class="wpk-cust-field"><span>Khách hàng</span><b id="wpk-cm-cust"></b></div>
             <div class="wpk-cust-field"><span>Người nhận</span><b id="wpk-cm-receiver"></b></div>
             <div class="wpk-cust-field"><span>Địa chỉ</span><b id="wpk-cm-address"></b></div>
+            <div class="wpk-cust-field" id="wpk-cm-parent-row" hidden><span>Thuộc khách</span><b id="wpk-cm-parent"></b></div>
         </div>
     </div>
 

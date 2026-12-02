@@ -3,6 +3,12 @@
 /** @var array $data */
 $data = isset($data) ? $data : ['rows' => [], 'total_pages' => 0, 'page' => 1, 'customers' => []];
 if (!isset($data['customers']) || !is_array($data['customers'])) $data['customers'] = [];
+if (!isset($data['branch_customers']) || !is_array($data['branch_customers'])) $data['branch_customers'] = [];   // [khách mẹ id => [khách con...]]
+// Danh sách khách mẹ cho drawer "+ Thêm" (khách con) — id/tên/màu.
+$bc_parents = [];
+foreach ($data['customers'] as $c) {
+    $bc_parents[] = ['id' => (int) $c['id'], 'name' => (string) $c['name'], 'short' => (string) ($c['short_name'] ?? ''), 'color' => (string) ($c['secondary_color'] ?? '')];
+}
 if (!isset($data['auto_delete_days'])) $data['auto_delete_days'] = 0;
 if (!isset($data['slip_map']) || !is_array($data['slip_map'])) $data['slip_map'] = [];
 
@@ -24,6 +30,7 @@ if (!function_exists('om_money')) {
     <link rel="stylesheet" href="<?php echo asset_ver('public/css/global.css'); ?>">
     <link rel="stylesheet" href="<?php echo asset_ver('public/css/order_management/order_management.css'); ?>">
     <link rel="stylesheet" href="<?php echo asset_ver('public/css/shared/app_shell.css'); ?>">
+    <link rel="stylesheet" href="<?php echo asset_ver('public/css/shared/branch_customer_drawer.css'); ?>">
     <script src="<?php echo asset_ver('public/js/jquery-4.0.0.js'); ?>"></script>
 </head>
 
@@ -56,6 +63,10 @@ if (!function_exists('om_money')) {
             <div class="om-cards">
                 <?php foreach ($data['rows'] as $o):
                     $color   = !empty($o['secondary_color']) ? $o['secondary_color'] : '#16a34a';
+                    // Đơn gắn KHÁCH CON của chi nhánh (Khách A của PLHCM): màu + người nhận + điểm đến theo khách con; tên lớn vẫn là khách mẹ
+                    // (doanh số / xuất kho tính cho khách mẹ). Đơn thường: $sub = null, mọi thứ như cũ.
+                    $sub     = !empty($o['sub']) ? $o['sub'] : null;
+                    if ($sub) $color = (string) $sub['color'];
                     $stats   = $o['stats'];
                     $picked  = !empty($o['picked']);
                     $locked  = !empty($o['locked']);
@@ -107,6 +118,7 @@ if (!function_exists('om_money')) {
                         'id'       => (int) $o['id'],
                         'note'     => $order_note,
                         'customer' => $cust_label, // ưu tiên tên viết tắt — dùng chung cho cả modal Xem đơn + Hàng thiếu
+                        'sub'      => $sub ? (string) $sub['label'] : '', // khách con (nếu có) — modal Xem đơn ghi "Khách mẹ › Khách con"
                         'items'    => $modal_items,
                         'weight'   => (float) $stats['weight_total'],
                         'value'    => (float) $stats['value_total'],
@@ -138,10 +150,24 @@ if (!function_exists('om_money')) {
                             </div>
                         <?php endif; ?>
 
+                        <?php if ($sub): ?>
+                            <!-- Khách con của đơn: nhà máy nhìn là biết đơn này giao cho ai / ở đâu (kho cũng thấy đúng tên + điểm đến này ở phiếu soạn). -->
+                            <div class="om-card-sub" title="Khách con của chi nhánh — xuất kho &amp; doanh số vẫn tính cho <?= htmlspecialchars($cust_full, ENT_QUOTES, 'UTF-8') ?>">
+                                <i class="fa-solid fa-diagram-project"></i>
+                                <span><b><?= htmlspecialchars((string) $sub['name'], ENT_QUOTES, 'UTF-8') ?></b><?php if ($sub['address'] !== ''): ?> · <?= htmlspecialchars((string) $sub['address'], ENT_QUOTES, 'UTF-8') ?><?php endif; ?></span>
+                            </div>
+                        <?php endif; ?>
+
                         <div class="om-card-rows">
                             <div class="om-card-row"><i class="fa-regular fa-clock"></i> <?= htmlspecialchars($rel, ENT_QUOTES, 'UTF-8') ?></div>
-                            <?php if (!empty($o['receiver'])): ?>
-                                <div class="om-card-row"><i class="fa-solid fa-user"></i> <?= htmlspecialchars((string) $o['receiver'], ENT_QUOTES, 'UTF-8') ?></div>
+                            <?php
+                            // Người nhận: đơn có khách con thì là liên hệ của khách con (không mượn của khách mẹ).
+                            $card_recv = $sub
+                                ? trim((string) $sub['receiver'] . ((string) $sub['phone'] !== '' ? ' - ' . $sub['phone'] : ''), ' -')
+                                : (string) ($o['receiver'] ?? '');
+                            ?>
+                            <?php if ($card_recv !== ''): ?>
+                                <div class="om-card-row"><i class="fa-solid fa-user"></i> <?= htmlspecialchars($card_recv, ENT_QUOTES, 'UTF-8') ?></div>
                             <?php endif; ?>
                         </div>
 
@@ -382,12 +408,24 @@ if (!function_exists('om_money')) {
 
             <div class="om-no-main">
                 <div class="om-no-fields">
-                    <select id="om-new-customer">
-                        <option value="">— Chọn chi nhánh —</option>
-                        <?php foreach ($data['customers'] as $c): ?>
-                            <option value="<?= (int) $c['id'] ?>"><?= htmlspecialchars((string) $c['name'], ENT_QUOTES, 'UTF-8') ?></option>
-                        <?php endforeach; ?>
-                    </select>
+                    <!-- Chọn khách: khách mẹ (value "c<id>") và KHÁCH CON của chi nhánh xếp ngay dưới khách mẹ (value "s<id>", data-parent = id khách mẹ).
+                         Chọn khách con -> đơn ghi điểm đến + liên hệ của khách con, còn doanh số / xuất kho vẫn tính cho khách mẹ.
+                         Nút "+ Thêm" mở drawer thêm nhanh khách con (cùng sổ với Quản lý khách hàng › Danh sách khách của chi nhánh). -->
+                    <div class="om-no-cust">
+                        <select id="om-new-customer">
+                            <option value="">— Chọn chi nhánh —</option>
+                            <?php foreach ($data['customers'] as $c): $cid = (int) $c['id']; ?>
+                                <option value="c<?= $cid ?>" data-parent="<?= $cid ?>"><?= htmlspecialchars((string) $c['name'], ENT_QUOTES, 'UTF-8') ?></option>
+                                <?php foreach (($data['branch_customers'][$cid] ?? []) as $b): ?>
+                                    <option value="s<?= (int) $b['id'] ?>" class="om-opt-sub" data-parent="<?= $cid ?>"
+                                            title="<?= htmlspecialchars((string) $b['address'], ENT_QUOTES, 'UTF-8') ?>">&nbsp;&nbsp;&nbsp;└ <?= htmlspecialchars((string) $b['name'], ENT_QUOTES, 'UTF-8') ?></option>
+                                <?php endforeach; ?>
+                            <?php endforeach; ?>
+                        </select>
+                        <button type="button" class="om-btn om-btn-ghost om-btn-sm om-no-cust-add" id="om-new-bc-add" title="Thêm nhanh khách con của chi nhánh">
+                            <i class="fa-solid fa-plus"></i> Thêm
+                        </button>
+                    </div>
                     <input type="date" id="om-new-order-date" title="Ngày tạo đơn" value="<?= date('Y-m-d') ?>">
                     <input type="text" id="om-new-order-note" placeholder="Nhập ghi chú..." autocomplete="off">
                 </div>
@@ -498,6 +536,11 @@ if (!function_exists('om_money')) {
     </div>
 
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <!-- Drawer "Thêm khách con của chi nhánh" (dùng chung với Quản lý khách hàng) — branch_orders.js gọi BranchCustomerDrawer.open(). -->
+    <script>
+        window.OM_BC_PARENTS = <?= json_encode($bc_parents, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?>;
+    </script>
+    <script src="<?php echo asset_ver('public/js/shared/branch_customer_drawer.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/order_management/branch_orders.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/shared/app_shell.js'); ?>"></script>
 </body>

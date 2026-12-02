@@ -49,6 +49,9 @@ function branch_ordersAction()
     $page = isset($_GET['page']) ? (int) $_GET['page'] : 1;
     $data = om_get_branch_orders($page, 10);
     $data['customers'] = om_get_customers();
+    // Khách con của chi nhánh (2/12/2026): ô chọn khách ở "Thêm đơn hàng thủ công" xếp khách con ngay dưới khách mẹ.
+    bc_ensure_tables();
+    $data['branch_customers'] = om_get_branch_customers_by_parent();
     $data['auto_delete_days'] = om_get_auto_delete_days();
     // Trạng thái phiếu soạn của từng đơn (1 truy vấn cho cả trang) -> nút "Gửi phiếu soạn"
     // biết mình đang ở trạng thái nào: chưa gửi / đang soạn / đã soạn xong.
@@ -171,11 +174,37 @@ function create_manual_orderAction()
     $items       = isset($_POST['items']) ? json_decode($_POST['items'], true) : [];
     $order_date  = isset($_POST['order_date']) ? trim((string) $_POST['order_date']) : '';
     $note        = isset($_POST['note']) ? trim((string) $_POST['note']) : '';
+    // Khách con của chi nhánh (0 = đặt thẳng cho khách mẹ). customer_id luôn là KHÁCH MẸ — xem libraries/branch_customers.php.
+    $bc_id       = isset($_POST['branch_customer_id']) ? (int) $_POST['branch_customer_id'] : 0;
     if ($customer_id <= 0) { echo json_encode(['ok' => false, 'msg' => 'Chưa chọn chi nhánh']); return; }
     if (!is_array($items) || !$items) { echo json_encode(['ok' => false, 'msg' => 'Chưa có sản phẩm']); return; }
-    $id = om_create_manual_order($customer_id, $items, $order_date, $note);
+    if ($bc_id > 0) {
+        $bc = bc_get($bc_id);
+        if (!$bc || !$bc['active'] || (int) $bc['parent_id'] !== $customer_id) {
+            echo json_encode(['ok' => false, 'msg' => 'Khách con không thuộc khách đã chọn (hoặc đã bị ẩn). Chọn lại khách.'], JSON_UNESCAPED_UNICODE);
+            return;
+        }
+    }
+    $id = om_create_manual_order($customer_id, $items, $order_date, $note, $bc_id);
     if (!$id) { echo json_encode(['ok' => false, 'msg' => 'Không tạo được đơn']); return; }
     echo json_encode(['ok' => true, 'id' => $id], JSON_UNESCAPED_UNICODE);
+}
+
+/* AJAX: THÊM NHANH khách con của chi nhánh ngay ở màn "Thêm đơn hàng thủ công" (nút "+ Thêm" cạnh ô chọn khách -> drawer).
+ * Cùng sổ với tab "Danh sách khách của chi nhánh" ở Quản lý khách hàng. Quyền: người có view "Đơn hàng từ chi nhánh" VÀ được sửa
+ * (không phải chỉ xem). POST: parent_customer_id, name, short_name, address, receiver, phone, secondary_color. */
+function create_branch_customerAction()
+{
+    header('Content-Type: application/json; charset=utf-8');
+    $u = function_exists('permission_current_user') ? permission_current_user() : null;
+    if (!$u) { echo json_encode(['ok' => false, 'msg' => 'Chưa đăng nhập.'], JSON_UNESCAPED_UNICODE); return; }
+    if (!in_array((int) $u['id'], permission_user_ids_for_view('order_management', 'order_management', 'branch_orders'), true)) {
+        echo json_encode(['ok' => false, 'msg' => 'Bạn không có quyền thêm khách ở đây.'], JSON_UNESCAPED_UNICODE); return;
+    }
+    permission_require_can_edit('order_management', 'order_management', 'branch_orders', 'ok');
+    $r = bc_create($_POST, (int) $u['id']);
+    if (empty($r['ok'])) { echo json_encode(['ok' => false, 'msg' => (string) ($r['message'] ?? 'Không lưu được.')], JSON_UNESCAPED_UNICODE); return; }
+    echo json_encode(['ok' => true, 'row' => $r['row']], JSON_UNESCAPED_UNICODE);
 }
 
 /* ------------------------------------------------------------------
@@ -375,7 +404,8 @@ function send_picking_slipAction()
     if (empty($r['ok'])) { echo json_encode($r, JSON_UNESCAPED_UNICODE); return; }
 
     $meta  = om_get_order_meta($order_id);
-    $label = (string) ($meta['customer_name'] ?? '');
+    // Tên khách trên chuông/phiếu soạn: ƯU TIÊN KHÁCH CON nếu đơn có (wh_create_slip_from_order trả đúng tên đã ghi vào phiếu), không thì khách mẹ.
+    $label = (string) (($r['customer_name'] ?? '') !== '' ? $r['customer_name'] : ($meta['customer_name'] ?? ''));
     $link  = '?mod=warehouse&controllers=warehouse&action=picking_task&slip_id=' . (int) $r['id'];
     $seen  = [];
     foreach (om_picking_receiver_ids() as $uid) {

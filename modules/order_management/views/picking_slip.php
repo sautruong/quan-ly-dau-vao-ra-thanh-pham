@@ -18,6 +18,18 @@ $cust_name  = $cust_short !== '' ? $cust_short : $cust_full;
 $receiver  = $is_manual ? '' : (string) ($order['receiver'] ?? '');
 $note      = $is_manual ? '' : (string) ($order['note'] ?? '');
 
+// ĐƠN CÓ KHÁCH CON (2/12/2026): phiếu ghi tên/người nhận/màu của KHÁCH CON + điểm đến, kèm dòng "Thuộc khách" (khách mẹ — xuất kho
+// và doanh số vẫn tính cho khách đó). Giống phiếu soạn gửi kho (wh_create_slip_from_order).
+$sub_dest = ''; $sub_parent = '';
+if (!$is_manual && !empty($order['sub'])) {
+    $sub        = $order['sub'];
+    $accent     = (string) $sub['color'];
+    $cust_name  = (string) $sub['label'];
+    $receiver   = trim((string) $sub['receiver'] . ((string) $sub['phone'] !== '' ? ' - ' . $sub['phone'] : ''), ' -');
+    $sub_dest   = (string) $sub['address'];
+    $sub_parent = $cust_short !== '' ? $cust_short : $cust_full;
+}
+
 // Ngày in (tiếng Việt).
 $today_d = date('j'); $today_m = date('n'); $today_y = date('Y');
 
@@ -122,6 +134,8 @@ if (!$is_manual && !empty($order['kien_sum'])) {
                     <div class="om-slip-info">
                         <div>Tên khách hàng: <b id="ps-cust"><?= htmlspecialchars($cust_name, ENT_QUOTES, 'UTF-8') ?></b></div>
                         <div>Người nhận: <b id="ps-receiver"><?= htmlspecialchars($receiver, ENT_QUOTES, 'UTF-8') ?></b></div>
+                        <?php if ($sub_dest !== ''): ?><div>Điểm đến: <b><?= htmlspecialchars($sub_dest, ENT_QUOTES, 'UTF-8') ?></b></div><?php endif; ?>
+                        <?php if ($sub_parent !== ''): ?><div>Thuộc khách: <b><?= htmlspecialchars($sub_parent, ENT_QUOTES, 'UTF-8') ?></b></div><?php endif; ?>
                     </div>
                 </div>
 

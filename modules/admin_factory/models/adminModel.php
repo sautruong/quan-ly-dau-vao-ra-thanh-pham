@@ -1474,6 +1474,10 @@ function admin_delete_material($id)
 function admin_delete_customer($id)
 {
     $id = (int) $id;
+    // Khách mẹ còn khách con trong "Danh sách khách của chi nhánh" -> chặn, không để khách con (và đơn/phiếu soạn của nó) mồ côi.
+    if (function_exists('bc_parent_has_children') && bc_parent_has_children($id)) {
+        return ['ok' => false, 'message' => 'Không thể xoá khách hàng — còn khách con trong "Danh sách khách của chi nhánh". Xoá các khách con trước.'];
+    }
     $r  = admin_safe_query("DELETE FROM customers WHERE id = {$id}");
     if (!$r['ok']) {
         return ['ok' => false, 'message' => 'Không thể xoá khách hàng — đang được sử dụng ở phiếu bán hàng / xuất kho.'];

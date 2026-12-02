@@ -114,7 +114,8 @@
         curId = data.id;
         curItems = data.items || [];
         curRemoved = [];
-        $('#om-modal-cust').text(data.customer || '');
+        // Đơn gắn khách con: "PLHCM › Khách A" (khách mẹ trước) — chữ này cũng là tiêu đề ảnh "Chụp" và modal Hàng thiếu.
+        $('#om-modal-cust').text((data.customer || '') + (data.sub ? ' › ' + data.sub : ''));
         // Ghi chú chi nhánh gõ lúc đặt hàng: có thì hiện khối vàng phía trên bảng, không có thì ẩn hẳn.
         var noteTxt = String(data.note || '').trim();
         $('#om-order-note-text').text(noteTxt);
@@ -1085,8 +1086,40 @@
         $('#om-new-modal-value').text(money(val) + ' đ');
     }
 
+    /* ---- Ô chọn khách: khách mẹ (value "c<id>") hoặc KHÁCH CON của chi nhánh (value "s<id>", data-parent = id khách mẹ) ----
+       Đơn luôn lưu khách MẸ làm khách chính (doanh số / xuất kho); khách con chỉ gắn thêm để soạn hàng + giao đúng điểm đến. */
+    function readNewCustomer() {
+        var v = String($('#om-new-customer').val() || '');
+        if (!v) return { parent: 0, sub: 0 };
+        var parent = Number($('#om-new-customer option:selected').attr('data-parent')) || 0;
+        return { parent: parent, sub: v.charAt(0) === 's' ? (Number(v.slice(1)) || 0) : 0 };
+    }
+
+    /* Nút "+ Thêm" cạnh ô chọn khách -> drawer thêm nhanh khách con; lưu xong chèn vào ô chọn (ngay dưới khách mẹ) và chọn luôn. */
+    $(document).on('click', '#om-new-bc-add', function () {
+        if (!window.BranchCustomerDrawer) { alert('Chưa tải được ô thêm khách. Tải lại trang rồi thử lại.'); return; }
+        window.BranchCustomerDrawer.open({
+            url: BASE + 'create_branch_customer',
+            parents: window.OM_BC_PARENTS || [],
+            parentId: readNewCustomer().parent,
+            onSaved: function (row) {
+                if (!row) return;
+                var $sel = $('#om-new-customer');
+                var $opt = $('<option class="om-opt-sub"></option>')
+                    .val('s' + row.id)
+                    .attr('data-parent', row.parent_id)
+                    .attr('title', row.address || '')
+                    .text('   └ ' + row.name);
+                var $last = $sel.find('option[data-parent="' + row.parent_id + '"]').last();   // cuối nhóm của khách mẹ đó
+                if ($last.length) $last.after($opt); else $sel.append($opt);
+                $sel.val('s' + row.id).trigger('change');
+            }
+        });
+    });
+
     $(document).on('click', '#om-save-new-order', function () {
-        var customerId = Number($('#om-new-customer').val()) || 0;
+        var pick = readNewCustomer();
+        var customerId = pick.parent;
         if (!customerId) { alert('Chọn chi nhánh trước.'); return; }
         var items = [];
         $('#om-new-modal-body tr').each(function () {
@@ -1107,7 +1140,7 @@
         var orderDate = $('#om-new-order-date').val() || '';
         var note = $('#om-new-order-note').val().trim();
         var $btn = $(this).prop('disabled', true);
-        $.post(BASE + 'create_manual_order', { customer_id: customerId, items: JSON.stringify(items), order_date: orderDate, note: note }, function (res) {
+        $.post(BASE + 'create_manual_order', { customer_id: customerId, branch_customer_id: pick.sub, items: JSON.stringify(items), order_date: orderDate, note: note }, function (res) {
             if (res && res.ok) {
                 // Không hỏi xác nhận -> ghi nhớ id đơn vừa tạo để phóng to nhẹ card sau khi
                 // trang tải lại (xem flashNewOrderCard() cuối file).

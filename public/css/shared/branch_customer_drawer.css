@@ -1,0 +1,88 @@
+/* =====================================================================
+   DRAWER "THÊM KHÁCH CON CỦA CHI NHÁNH" (2/12/2026)
+   Dùng chung 2 nơi: màn "Thêm đơn hàng thủ công" (order_management) và tab "Danh sách khách của chi nhánh"
+   (Quản lý khách hàng). Dựng bởi public/js/shared/branch_customer_drawer.js — tiền tố bcd-.
+   Tự chứa (không phụ thuộc biến CSS của trang) để chèn vào trang nào cũng đúng.
+   Máy tính: trượt từ mép phải. Điện thoại (≤768px): sheet trượt từ đáy lên.
+   ===================================================================== */
+body.bcd-open { overflow: hidden; }
+body.bcd-open .chat-launcher { display: none !important; }   /* bong bóng chat nổi che nút Lưu ở góc phải dưới */
+
+.bcd-mask { position: fixed; inset: 0; z-index: 2400; background: rgba(17, 24, 39, .45); }
+.bcd-mask[hidden] { display: none; }
+
+.bcd-drawer {
+    position: fixed; top: 0; right: 0; bottom: 0; z-index: 2410;
+    width: min(440px, 100vw); display: flex; flex-direction: column;
+    background: #fff; box-shadow: -8px 0 28px rgba(0, 0, 0, .16);
+    font-family: inherit; color: #111827;
+    transform: translateX(105%); visibility: hidden;
+    transition: transform .22s ease, visibility 0s linear .22s;
+}
+.bcd-drawer.is-open { transform: none; visibility: visible; transition: transform .22s ease, visibility 0s; }
+.bcd-drawer.is-busy { opacity: .7; pointer-events: none; }
+
+.bcd-head {
+    flex: 0 0 auto; display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+    padding: 14px 18px; border-bottom: 1px solid #e5e7eb;
+}
+.bcd-title { margin: 0; font-size: 16px; font-weight: 700; color: #111827; }
+.bcd-title i { color: #16a34a; margin-right: 6px; }
+.bcd-sub { display: block; margin-top: 3px; font-size: 12.5px; font-weight: 400; color: #6b7280; line-height: 1.4; }
+.bcd-close {
+    flex: 0 0 auto; width: 32px; height: 32px; border: 0; border-radius: 8px; background: transparent;
+    font-size: 22px; line-height: 1; color: #6b7280; cursor: pointer;
+}
+.bcd-close:hover { background: #fee2e2; color: #dc2626; }
+
+.bcd-form { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.bcd-body {
+    flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+    padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; background: #f9fafb;
+}
+.bcd-field { display: flex; flex-direction: column; gap: 5px; }
+.bcd-field > label { font-size: 12.5px; font-weight: 600; color: #374151; }
+.bcd-field > label em { color: #dc2626; font-style: normal; margin-left: 2px; }
+.bcd-field input[type="text"], .bcd-field input[type="tel"], .bcd-field select, .bcd-field textarea {
+    width: 100%; box-sizing: border-box; padding: 9px 11px; font: inherit; font-size: 14px;
+    border: 1px solid #d1d5db; border-radius: 9px; background: #fff; color: #111827; outline: none;
+}
+.bcd-field textarea { resize: vertical; min-height: 58px; }
+.bcd-field input:focus, .bcd-field select:focus, .bcd-field textarea:focus { border-color: #16a34a; box-shadow: 0 0 0 3px rgba(22, 163, 74, .14); }
+
+.bcd-color { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bcd-color-pick {
+    position: relative; display: inline-flex; align-items: center; gap: 8px; cursor: pointer;
+    padding: 6px 12px; border: 1px solid #d1d5db; border-radius: 9px; background: #fff; font-size: 13px; color: #374151;
+}
+.bcd-color-pick:hover { border-color: #16a34a; }
+.bcd-color-sw { width: 20px; height: 20px; border-radius: 50%; border: 1px solid rgba(0, 0, 0, .15); flex: 0 0 auto; }
+.bcd-color-pick input[type="color"] { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.bcd-color-reset { border: 0; background: transparent; color: #2563eb; font: inherit; font-size: 12.5px; cursor: pointer; padding: 4px; }
+.bcd-color-reset:hover { text-decoration: underline; }
+.bcd-hint { font-size: 12px; color: #6b7280; line-height: 1.45; }
+
+.bcd-err { display: none; padding: 9px 12px; border-radius: 9px; background: #fee2e2; color: #b91c1c; font-size: 13px; line-height: 1.45; }
+.bcd-err.is-show { display: block; }
+
+.bcd-foot {
+    flex: 0 0 auto; display: flex; justify-content: flex-end; gap: 10px;
+    padding: 12px 18px; border-top: 1px solid #e5e7eb; background: #fff;
+}
+.bcd-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 40px; padding: 0 18px;
+    border-radius: 10px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+    border: 1px solid #d1d5db; background: #fff; color: #374151;
+}
+.bcd-btn:hover { background: #f3f4f6; }
+.bcd-btn-primary { border-color: #16a34a; background: #16a34a; color: #fff; }
+.bcd-btn-primary:hover { background: #15803d; }
+
+@media (max-width: 768px) {
+    .bcd-drawer {
+        top: auto; left: 0; right: 0; width: 100%; height: 90vh; max-height: 90vh;
+        border-radius: 18px 18px 0 0; box-shadow: 0 -8px 28px rgba(0, 0, 0, .18);
+        transform: translateY(105%);
+    }
+    .bcd-foot .bcd-btn { flex: 1 1 0; }
+}

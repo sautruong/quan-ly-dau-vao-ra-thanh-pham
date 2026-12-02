@@ -6,6 +6,9 @@
  * Quy ước ký hiệu kiện (bao bì ngoài): Bao -> B, Thùng -> T, còn lại -> K.
  */
 
+// Khách con của chi nhánh (2/12/2026) — chỉ dùng ở tạo đơn + gửi soạn hàng, xem libraries/branch_customers.php.
+require_once __DIR__ . '/../../../libraries/branch_customers.php';
+
 /** Nhắc "trước bốc hàng" theo chi nhánh (Điểm nhắc) — mảng note áp dụng cho $customer_id. */
 function om_get_branch_pickup_reminders($customer_id)
 {
@@ -283,9 +286,14 @@ function om_get_order_prefill($id)
             'unit_price'   => (float) $it['system_price'],
         ];
     }
+    // XUẤT KHO BÁN HÀNG LUÔN GHI KHÁCH MẸ (anh Sáu chốt 2/12/2026): đơn có thể gắn khách con (Khách A của PLHCM) để soạn hàng + giao
+    // đúng điểm đến, nhưng phiếu xuất kho / doanh số / khối lượng vẫn thuộc khách chính. Nên tên ở đây lấy thẳng từ bảng
+    // customers theo customer_id (khách mẹ) — không bao giờ lấy tên khách con từ đơn hay từ phiếu soạn.
+    $parent_name = trim((string) ($o['c_name'] ?? ''));
+    if ($parent_name === '') $parent_name = (string) ($o['customer_name'] ?? '');
     return [
         'customer_id'   => (int) ($o['customer_id'] ?? 0),
-        'customer_name' => (string) ($o['customer_name'] ?? ''),
+        'customer_name' => $parent_name,
         'items'         => $items,
     ];
 }
@@ -426,6 +434,43 @@ function om_get_customers()
 }
 
 /**
+ * Khách con của chi nhánh đang dùng, nhóm theo khách mẹ: [customer_id => [khách con, ...]] —
+ * ô chọn khách ở "Thêm đơn hàng thủ công" xếp khách con ngay dưới khách mẹ của nó.
+ */
+function om_get_branch_customers_by_parent()
+{
+    return bc_list_by_parent();
+}
+
+/**
+ * Tách khách con ra khỏi hàng đơn (các cột bc_* do JOIN branch_customers đổ vào) -> mảng gọn hoặc null.
+ * Màu: khách con có màu riêng thì dùng, không thì theo màu khách mẹ ($parent_color).
+ */
+function om_take_sub_customer(array &$r, $parent_color = '')
+{
+    $id   = (int) ($r['branch_customer_id'] ?? 0);
+    $name = trim((string) ($r['bc_name'] ?? ''));
+    $sub  = null;
+    if ($id > 0 && $name !== '') {
+        $short = trim((string) ($r['bc_short'] ?? ''));
+        $own   = bc_color($r['bc_color'] ?? '');
+        $par   = bc_color($parent_color);
+        $sub = [
+            'id'       => $id,
+            'name'     => $name,
+            'short'    => $short,
+            'label'    => bc_label($name, $short),
+            'address'  => trim((string) ($r['bc_address'] ?? '')),
+            'receiver' => trim((string) ($r['bc_receiver'] ?? '')),
+            'phone'    => trim((string) ($r['bc_phone'] ?? '')),
+            'color'    => $own !== '' ? $own : ($par !== '' ? $par : '#16a34a'),
+        ];
+    }
+    unset($r['bc_name'], $r['bc_short'], $r['bc_address'], $r['bc_receiver'], $r['bc_phone'], $r['bc_color']);
+    return $sub;
+}
+
+/**
  * Tồn kho thành phẩm nhóm theo danh mục — cột trái của view "Thêm đơn hàng thủ công" (giống cột tồn của "Đơn hiện tại" ở
  * sell_factory/order_factory: cùng nguồn finished_goods_inventory, cùng thứ tự hiển thị sf_product_display_order nếu có).
  * Chỉ SP còn tồn > 0. Trả [{category_id, category_name, products:[{product_id, name, unit, qty, inv}]}].
@@ -555,15 +600,21 @@ function om_kien_summary($items)
 function om_get_order($id)
 {
     $id = (int) $id;
+    om_ensure_order_flags();   // có cả cột branch_customer_id + bảng khách con cho phép JOIN bên dưới
     $row = db_fetch_row(
         "SELECT h.id, h.user_id, h.customer_id, h.customer_name, h.order_items,
-                h.weight_total, h.value_total, h.description, h.note, h.status, h.created_at,
-                c.secondary_color, c.receiver, c.short_name, c.name AS c_name
+                h.weight_total, h.value_total, h.description, h.note, h.status, h.created_at, h.branch_customer_id,
+                c.secondary_color, c.receiver, c.short_name, c.name AS c_name,
+                b.name AS bc_name, b.short_name AS bc_short, b.address AS bc_address,
+                b.receiver AS bc_receiver, b.phone AS bc_phone, b.secondary_color AS bc_color
          FROM factory_order_sales_history h
          LEFT JOIN customers c ON c.id = h.customer_id
+         LEFT JOIN branch_customers b ON b.id = h.branch_customer_id AND h.branch_customer_id > 0
          WHERE h.id = $id LIMIT 1"
     );
     if (!$row) return null;
+    // Khách con (nếu đơn gắn): điểm đến + liên hệ + màu dùng cho phiếu soạn; khách mẹ vẫn là customer_id/customer_name/c_name.
+    $row['sub'] = om_take_sub_customer($row, $row['secondary_color'] ?? '');
 
     $raw = !empty($row['order_items']) ? json_decode($row['order_items'], true) : [];
     $items = [];
@@ -597,10 +648,13 @@ function om_get_branch_orders($page = 1, $per_page = 10)
     $rows = db_fetch_array(
         "SELECT h.id, h.user_id, h.customer_id, h.customer_name, h.order_items,
                 h.weight_total, h.value_total, h.note, h.status, h.created_at,
-                h.picked, h.picked_at, h.pickup_time, h.locked, h.confirmed,
-                c.secondary_color, c.receiver, c.short_name AS cust_short
+                h.picked, h.picked_at, h.pickup_time, h.locked, h.confirmed, h.branch_customer_id,
+                c.secondary_color, c.receiver, c.short_name AS cust_short,
+                b.name AS bc_name, b.short_name AS bc_short, b.address AS bc_address,
+                b.receiver AS bc_receiver, b.phone AS bc_phone, b.secondary_color AS bc_color
          FROM factory_order_sales_history h
          LEFT JOIN customers c ON c.id = h.customer_id
+         LEFT JOIN branch_customers b ON b.id = h.branch_customer_id AND h.branch_customer_id > 0
          WHERE h.factory_hidden = 0
          ORDER BY h.picked ASC, h.created_at DESC, h.id DESC
          LIMIT $per_page OFFSET $offset"
@@ -608,6 +662,7 @@ function om_get_branch_orders($page = 1, $per_page = 10)
 
     $orders = [];
     foreach ($rows as $r) {
+        $r['sub'] = om_take_sub_customer($r, $r['secondary_color'] ?? '');   // khách con của đơn (null = đơn thường)
         $raw   = !empty($r['order_items']) ? json_decode($r['order_items'], true) : [];
         $items = [];
         foreach ((array) $raw as $it) $items[] = om_enrich_item($it);
@@ -632,14 +687,24 @@ function om_get_branch_orders($page = 1, $per_page = 10)
  * Nhà máy tự tạo 1 đơn hàng thủ công cho 1 chi nhánh (không qua bán hàng gửi lên).
  * $items: [{type:'product'|'material', product_id, product_name, unit, system_price, weight_kg, qty}, ...]
  * Dùng lại đúng cấu trúc order_items như om_update_quantities() để om_enrich_item() đọc được.
+ *
+ * $branch_customer_id (2/12/2026): khách con của chi nhánh (Khách A của PLHCM) — chỉ để soạn hàng/giao đúng điểm đến.
+ * customer_id/customer_name vẫn là KHÁCH MẸ nên doanh số, khối lượng, xuất kho bán hàng tính cho khách mẹ. Khách con
+ * phải thuộc đúng khách mẹ đang chọn, không thì từ chối (false) — controller kiểm trước để báo lỗi rõ.
  */
-function om_create_manual_order($customer_id, $items, $order_date = '', $note = '')
+function om_create_manual_order($customer_id, $items, $order_date = '', $note = '', $branch_customer_id = 0)
 {
     $customer_id = (int) $customer_id;
     if ($customer_id <= 0 || !is_array($items) || !$items) return false;
 
     $cust = db_fetch_row("SELECT name FROM customers WHERE id = $customer_id LIMIT 1");
     if (!$cust) return false;
+
+    $branch_customer_id = (int) $branch_customer_id;
+    if ($branch_customer_id > 0) {
+        $bc = bc_get($branch_customer_id);
+        if (!$bc || !$bc['active'] || (int) $bc['parent_id'] !== $customer_id) return false;
+    }
 
     $order_items = [];
     $wt = 0; $val = 0;
@@ -675,6 +740,7 @@ function om_create_manual_order($customer_id, $items, $order_date = '', $note = 
         'user_id'       => null,
         'customer_id'   => $customer_id,
         'customer_name' => $cust['name'],
+        'branch_customer_id' => $branch_customer_id,
         'order_items'   => json_encode($order_items, JSON_UNESCAPED_UNICODE),
         'weight_total'  => $wt,
         'value_total'   => $val,
@@ -709,6 +775,9 @@ function om_ensure_order_flags()
         db_query("ALTER TABLE factory_order_sales_history ADD seller_hidden TINYINT(1) NOT NULL DEFAULT 0");
     if (!db_fetch_row("SHOW COLUMNS FROM factory_order_sales_history LIKE 'confirmed'"))
         db_query("ALTER TABLE factory_order_sales_history ADD confirmed TINYINT(1) NOT NULL DEFAULT 0");
+    // Khách con của chi nhánh: bảng + cột gắn vào đơn (các truy vấn đơn hàng JOIN sang bảng này).
+    bc_ensure_tables();
+    bc_ensure_order_columns();
 }
 
 /** Meta tối thiểu của 1 đơn (cho kiểm tra/đẩy chuông). */

@@ -15,6 +15,7 @@ require_once __DIR__ . '/../../../libraries/notifications.php';  // đẩy thôn
 require_once __DIR__ . '/../../../libraries/user_lifecycle.php'; // "Rời hệ thống" — xóa dữ liệu cá nhân hóa
 require_once __DIR__ . '/../../supplier_debt/models/supplier_debtModel.php'; // ảnh thanh toán NCC (sd_*)
 require_once __DIR__ . '/../../../libraries/system_settings.php'; // Cài đặt hệ thống (sidebar, chỉ admin trưởng)
+require_once __DIR__ . '/../../../libraries/branch_customers.php'; // "Danh sách khách của chi nhánh" (khách con của khách mẹ)
 require_once __DIR__ . '/../../file_management/models/file_managementModel.php'; // Ưu tiên dung lượng theo user
 
 function construct()
@@ -142,8 +143,56 @@ function manage_customer_listAction()
 {
     $customers = admin_get_customer_list();
     load_view('manage_customer_list', [
-        'customers' => $customers,
+        'customers'        => $customers,
+        // Tab "Danh sách khách của chi nhánh" (2/12/2026): khách con của từng khách mẹ — sổ riêng, không đụng bảng customers.
+        'branch_customers' => bc_list(),
     ]);
+}
+
+/* ---------------------------------------------------------------------
+ * "DANH SÁCH KHÁCH CỦA CHI NHÁNH" (khách con) — 3 AJAX của tab thứ 2 ở Quản lý khách hàng.
+ * Chỉ người có view "Quản lý khách hàng" (và admin) + được sửa. Logic nằm ở libraries/branch_customers.php,
+ * dùng chung với nút "+ Thêm" ở màn Thêm đơn hàng thủ công (order_management).
+ * ------------------------------------------------------------------- */
+function admin_bc_guard_json()
+{
+    header('Content-Type: application/json; charset=utf-8');
+    $u = function_exists('permission_current_user') ? permission_current_user() : null;
+    if (!$u || !in_array((int) $u['id'], permission_user_ids_for_view('admin_factory', 'admin', 'manage_customer_list'), true)) {
+        echo json_encode(['ok' => false, 'message' => 'Bạn không có quyền quản lý khách hàng.'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    permission_require_can_edit('admin_factory', 'admin', 'manage_customer_list', 'ok');
+    return (int) $u['id'];
+}
+
+/** AJAX: thêm khách con. POST: parent_customer_id, name, short_name, address, receiver, phone, secondary_color. */
+function create_branch_customerAction()
+{
+    $uid = admin_bc_guard_json();
+    echo json_encode(bc_create($_POST, $uid), JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+/** AJAX: sửa 1 ô của khách con. POST: id, field, value. */
+function update_branch_customer_fieldAction()
+{
+    admin_bc_guard_json();
+    $id    = (int) ($_POST['id'] ?? 0);
+    $field = (string) ($_POST['field'] ?? '');
+    if ($id <= 0 || $field === '') { echo json_encode(['ok' => false, 'message' => 'Thiếu tham số.'], JSON_UNESCAPED_UNICODE); exit; }
+    echo json_encode(bc_update_field($id, $field, (string) ($_POST['value'] ?? '')), JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+/** AJAX: xoá khách con (đã có đơn / phiếu soạn dùng thì chỉ ẩn khỏi danh sách chọn). POST: id. */
+function delete_branch_customerAction()
+{
+    admin_bc_guard_json();
+    $id = (int) ($_POST['id'] ?? 0);
+    if ($id <= 0) { echo json_encode(['ok' => false, 'message' => 'Thiếu tham số.'], JSON_UNESCAPED_UNICODE); exit; }
+    echo json_encode(bc_delete($id), JSON_UNESCAPED_UNICODE);
+    exit;
 }
 
 function manage_user_listAction()

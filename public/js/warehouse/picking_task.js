@@ -673,6 +673,10 @@
         $('#wpk-cust').text((SLIP.customer_short && String(SLIP.customer_short).trim()) || SLIP.customer_name || '');
         $('#wpk-receiver').text([SLIP.receiver, SLIP.phone].filter(Boolean).join(' - '));
         $('#wpk-address').text(SLIP.address || '');
+        // Phiếu của khách con: hiện thêm "Thuộc khách: <khách mẹ>"; phiếu thường ẩn dòng này.
+        var me = String(SLIP.parent_customer_name || '').trim();
+        $('#wpk-parent').text(me);
+        $('#wpk-parent-row').prop('hidden', me === '');
         dungGhiChu();
         $('#wpk-slip').attr('data-slip-id', SLIP.id);
         var mau = SLIP.accent || '#16a34a';
@@ -716,6 +720,9 @@
         $('#wpk-cm-cust').text(ten || '—');
         $('#wpk-cm-receiver').text(nguoiNhan || '—');
         $('#wpk-cm-address').text(SLIP.address || '—');
+        var me = String(SLIP.parent_customer_name || '').trim();
+        $('#wpk-cm-parent').text(me);
+        $('#wpk-cm-parent-row').prop('hidden', me === '');
         $('#wpk-cust-modal').removeAttr('hidden');
     }
     $(document).on('click', '.wpk-chip', function () {
@@ -838,6 +845,7 @@
             id: d.id,
             customer_short: d.label, customer_name: d.label,
             receiver: d.receiver, phone: d.phone, address: d.address, note: d.note,
+            parent_customer_name: d.parent_name || '',
             accent: d.accent, status: 'done', synced: d.synced ? 1 : 0,
             kien_map: s.kien_map || {},
             summary: { text: s.kien || '', weight: s.weight || 0, groups: [], invalid: [] },
@@ -898,6 +906,7 @@
             '<div><span>Người soạn:</span><b>' + avatarsHtml(d.pickers) + '</b></div>' +
             '<div><span>Người nhận:</span><b>' + esc(d.receiver || '—') + '</b></div>' +
             '<div><span>Địa chỉ:</span><b>' + esc(d.address || '—') + '</b></div>' +
+            (d.parent_name ? '<div><span>Thuộc khách:</span><b>' + esc(d.parent_name) + '</b></div>' : '') +
             (d.note ? '<div><span>Ghi chú:</span><b>' + esc(d.note) + '</b></div>' : '')
         );
         $('#wpk-hist-items').html((s.items || []).map(function (it, idx) {

@@ -96,6 +96,15 @@ function wh_ensure_tables()
     if (!db_fetch_row("SHOW COLUMNS FROM wh_picking_items LIKE 'picked_by'")) {
         db_query("ALTER TABLE wh_picking_items ADD picked_by INT(11) NOT NULL DEFAULT 0");
     }
+    // KHÁCH CON của chi nhánh (2/12/2026): đơn gắn khách con (Khách A của PLHCM) thì phiếu soạn ghi tên/điểm đến/liên hệ của KHÁCH CON
+    // (customer_name/short/receiver/phone/address/accent ở trên), còn 2 cột này giữ dấu vết "thuộc khách mẹ nào" để kho biết
+    // xuất kho + doanh số vẫn tính cho khách mẹ. branch_customer_id = 0: phiếu thường.
+    if (!db_fetch_row("SHOW COLUMNS FROM wh_picking_slips LIKE 'branch_customer_id'")) {
+        db_query("ALTER TABLE wh_picking_slips ADD branch_customer_id INT(11) NOT NULL DEFAULT 0");
+    }
+    if (!db_fetch_row("SHOW COLUMNS FROM wh_picking_slips LIKE 'parent_customer_name'")) {
+        db_query("ALTER TABLE wh_picking_slips ADD parent_customer_name VARCHAR(255) DEFAULT NULL");
+    }
 
     // ẢNH của "hàng ngoài luồng" (1/12/2026): hàng kho tự ghi tên + chụp ảnh, KHÔNG thuộc đơn gốc. Mỗi dòng ngoài luồng là một
     // wh_picking_items có item_type = 'offflow'; ảnh đính kèm nằm ở bảng này (nhiều ảnh / dòng), file lưu ở public/uploads/picking_offflow.
@@ -155,15 +164,42 @@ function wh_create_slip_from_order($order_id, $sent_by = 0)
     $cust = db_fetch_row("SELECT name, short_name, receiver, phone, address, secondary_color
                           FROM customers WHERE id = " . (int) $o['customer_id'] . " LIMIT 1");
 
+    // Thông tin khách ghi lên phiếu: mặc định là KHÁCH MẸ (customer_id của đơn).
+    $slip_name   = (string) ($o['customer_name'] ?? '');
+    $slip_short  = (string) ($cust['short_name'] ?? '');
+    $slip_recv   = (string) ($cust['receiver'] ?? '');
+    $slip_phone  = (string) ($cust['phone'] ?? '');
+    $slip_addr   = (string) ($cust['address'] ?? '');
+    $slip_accent = (string) ($cust['secondary_color'] ?? '#16a34a');
+    $slip_bc     = 0;
+    $slip_parent = '';
+
+    // ĐƠN CÓ KHÁCH CON (Khách A của PLHCM): phiếu soạn lấy TÊN + ĐIỂM ĐẾN + LIÊN HỆ + MÀU của khách con. Không mượn địa chỉ/liên hệ của
+    // khách mẹ cho ô còn trống — hàng đi Cà Mau mà phiếu ghi địa chỉ HCM còn nguy hơn để trống. Khách mẹ ghi ở parent_customer_name để kho
+    // biết xuất kho/doanh số vẫn tính cho khách đó. Phiếu là bản chụp tại lúc gửi nên sửa khách con về sau không làm đổi phiếu cũ.
+    if (!empty($o['sub'])) {
+        $sub = $o['sub'];
+        $slip_name   = (string) $sub['name'];
+        $slip_short  = (string) $sub['short'];
+        $slip_recv   = (string) $sub['receiver'];
+        $slip_phone  = (string) $sub['phone'];
+        $slip_addr   = (string) $sub['address'];
+        $slip_accent = (string) $sub['color'];
+        $slip_bc     = (int) $sub['id'];
+        $slip_parent = trim((string) ($o['c_name'] ?? '')) !== '' ? (string) $o['c_name'] : (string) ($o['customer_name'] ?? '');
+    }
+
     $slip_id = db_insert('wh_picking_slips', [
         'order_id'       => $order_id,
         'customer_id'    => (int) $o['customer_id'],
-        'customer_name'  => (string) ($o['customer_name'] ?? ''),
-        'customer_short' => (string) ($cust['short_name'] ?? ''),
-        'receiver'       => (string) ($cust['receiver'] ?? ''),
-        'phone'          => (string) ($cust['phone'] ?? ''),
-        'address'        => (string) ($cust['address'] ?? ''),
-        'accent'         => (string) ($cust['secondary_color'] ?? '#16a34a'),
+        'customer_name'  => $slip_name,
+        'customer_short' => $slip_short,
+        'receiver'       => $slip_recv,
+        'phone'          => $slip_phone,
+        'address'        => $slip_addr,
+        'accent'         => $slip_accent,
+        'branch_customer_id'   => $slip_bc,
+        'parent_customer_name' => $slip_parent !== '' ? $slip_parent : null,
         'note'           => (string) ($o['note'] ?? ''),
         'kien_map'       => '{}',
         'status'         => 'new',
@@ -191,7 +227,8 @@ function wh_create_slip_from_order($order_id, $sent_by = 0)
         ]);
     }
 
-    return ['ok' => true, 'id' => (int) $slip_id];
+    // customer_name = tên ĐÃ GHI vào phiếu (khách con nếu có, không thì khách mẹ) — chuông "Có phiếu soạn mới" dùng đúng tên này.
+    return ['ok' => true, 'id' => (int) $slip_id, 'customer_name' => $slip_name];
 }
 
 /* =====================================================================
@@ -1153,6 +1190,7 @@ function wh_history_detail($slip_id, $for_guest = false)
         'label'     => trim((string) $slip['customer_short']) !== '' ? (string) $slip['customer_short'] : (string) $slip['customer_name'],
         'receiver'  => (string) $slip['receiver'],
         'address'   => (string) $slip['address'],
+        'parent_name' => (string) ($slip['parent_customer_name'] ?? ''),   // khách mẹ (chỉ có khi phiếu của khách con)
         'note'      => (string) $slip['note'],
         'done_at'   => (string) ($slip['done_at'] ?? ''),
         'pickers'   => wh_slip_pickers((int) $slip['id'], (int) ($slip['done_by'] ?? 0)),
