@@ -81,6 +81,7 @@ if (!function_exists('home_launcher_view_icon')) {
             'inventory_receiving.other_row_material_receiving' => 'truck-ramp-box',
             'inventory_receiving.row_material_receiving'       => 'cart-flatbed',
             'inventory_receiving.price_change_check'           => 'chart-line',
+            'purchase_photos.purchase_photos'                  => 'images',
             'warehouse_outbound.other_warehouse_outbound'      => 'truck-fast',
             'warehouse_outbound.sales_delivery_note'           => 'truck-fast',
             // Đơn hàng

@@ -68,7 +68,7 @@ function render_journal_entry_block($transaction_group, $variant = 'je-card', $m
             <div class="je-multi-head">
                 <div class="<?php echo $title_cls; ?>"></div>
                 <div class="je-multi-actions">
-                    <button type="button" class="btn-add-je">+ BÚT TOÁN KẾ TOÁN</button>
+                    <button type="button" class="btn-add-je"><i class="fa-solid fa-file-pen"></i><span class="btn-add-je-text"> BÚT TOÁN KẾ TOÁN</span></button>
                     <button type="button" class="btn-toggle-je" aria-expanded="<?php echo $expanded_attr; ?>" aria-label="Thu gọn / mở rộng bút toán" title="Thu gọn / mở rộng">
                         <i class="fa-solid fa-chevron-down"></i>
                     </button>

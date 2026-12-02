@@ -3,6 +3,7 @@
  * order_management controller — phía nhà máy: xem đơn từ chi nhánh + in phiếu soạn hàng.
  */
 require_once __DIR__ . '/../../../libraries/notifications.php';
+require_once __DIR__ . '/../../../libraries/order_feedback.php';
 
 function construct()
 {
@@ -56,9 +57,49 @@ function branch_ordersAction()
         static fn($r) => (int) $r['id'],
         $data['rows']
     ));
+    // Phản hồi (emoji + tin) của nhà máy vào ghi chú chi nhánh — chỉ đơn có ghi chú + có người đặt mới hiện khối này.
+    $data['feedback'] = ofb_load(array_map(static fn($r) => (int) $r['id'], $data['rows']), om_actor_id());
     load_view('branch_orders', [
         'data' => $data,
     ]);
+}
+
+/* ------------------------------------------------------------------
+ * PHẢN HỒI GHI CHÚ CỦA CHI NHÁNH: thả emoji + viết phản hồi (libraries/order_feedback.php)
+ * permission_guard() mở cho action không có trong tbl_views nên tự kiểm quyền ở đây:
+ * chỉ người có view "Đơn hàng từ chi nhánh" (và admin) mới phản hồi được.
+ * ------------------------------------------------------------------ */
+function om_feedback_guard_json()
+{
+    header('Content-Type: application/json; charset=utf-8');
+    $u = function_exists('permission_current_user') ? permission_current_user() : null;
+    if (!$u) { echo json_encode(['ok' => false, 'msg' => 'Chưa đăng nhập.'], JSON_UNESCAPED_UNICODE); exit; }
+    if (!in_array((int) $u['id'], permission_user_ids_for_view('order_management', 'order_management', 'branch_orders'), true)) {
+        echo json_encode(['ok' => false, 'msg' => 'Bạn không có quyền phản hồi đơn hàng.'], JSON_UNESCAPED_UNICODE); exit;
+    }
+    return (int) $u['id'];
+}
+
+/* AJAX: thả / đổi / bỏ emoji vào ghi chú của 1 đơn. POST order_id, emoji. Trả bản phản hồi mới của đơn. */
+function note_feedback_reactAction()
+{
+    $uid = om_feedback_guard_json();
+    $oid = isset($_POST['order_id']) ? (int) $_POST['order_id'] : 0;
+    $r   = ofb_react($oid, $uid, (string) ($_POST['emoji'] ?? ''));
+    if (empty($r['ok'])) { echo json_encode($r, JSON_UNESCAPED_UNICODE); return; }
+    $all = ofb_load([$oid], $uid);
+    echo json_encode(['ok' => true, 'action' => $r['action'], 'fb' => $all[$oid]], JSON_UNESCAPED_UNICODE);
+}
+
+/* AJAX: gửi phản hồi vào ghi chú của 1 đơn (báo chuông cho chi nhánh). POST order_id, text. */
+function note_feedback_replyAction()
+{
+    $uid = om_feedback_guard_json();
+    $oid = isset($_POST['order_id']) ? (int) $_POST['order_id'] : 0;
+    $r   = ofb_reply($oid, $uid, (string) ($_POST['text'] ?? ''));
+    if (empty($r['ok'])) { echo json_encode($r, JSON_UNESCAPED_UNICODE); return; }
+    $all = ofb_load([$oid], $uid);
+    echo json_encode(['ok' => true, 'fb' => $all[$oid]], JSON_UNESCAPED_UNICODE);
 }
 
 /* AJAX: "Xem hàng thiếu" (modal Xem đơn hàng) -> click ô Thiếu để đối chiếu công thức với tồn NVL. */
@@ -159,6 +200,18 @@ function search_product_slipAction()
     $keyword = isset($_GET['keyword']) ? trim($_GET['keyword']) : '';
     if ($keyword === '') { echo json_encode(['ok' => true, 'data' => []]); return; }
     echo json_encode(['ok' => true, 'data' => om_search_products($keyword)], JSON_UNESCAPED_UNICODE);
+}
+
+/* AJAX: tồn kho thành phẩm nhóm theo danh mục — cột trái của view "Thêm đơn hàng thủ công" (chỉ người có view Đơn hàng từ chi nhánh). */
+function new_order_stockAction()
+{
+    header('Content-Type: application/json; charset=utf-8');
+    $u = function_exists('permission_current_user') ? permission_current_user() : null;
+    if (!$u) { echo json_encode(['ok' => false, 'msg' => 'Chưa đăng nhập.']); return; }
+    if (!in_array((int) $u['id'], permission_user_ids_for_view('order_management', 'order_management', 'branch_orders'), true)) {
+        echo json_encode(['ok' => false, 'msg' => 'Bạn không có quyền xem tồn kho ở đây.']); return;
+    }
+    echo json_encode(['ok' => true, 'groups' => om_stock_groups_for_new_order()], JSON_UNESCAPED_UNICODE);
 }
 
 /* AJAX: đánh dấu / bỏ đánh dấu đã bốc. */
@@ -354,7 +407,11 @@ function picking_slip_reviewAction()
         $latest  = wh_latest_slip_for_order($order_id);
         $slip_id = $latest ? (int) $latest['id'] : 0;
     }
-    $slip = $slip_id > 0 ? wh_get_slip($slip_id) : null;
+    // Người KHÔNG thuộc phía nhà máy (không có view Đơn hàng từ chi nhánh) mà gọi endpoint này thì không được thấy hàng ngoài luồng
+    // của kho (không thuộc đơn của họ, kèm ảnh nội bộ) — giống chế độ chỉ xem của chi nhánh ở module Kho.
+    $cu = permission_current_user();
+    $is_factory = $cu && in_array((int) $cu['id'], permission_user_ids_for_view('order_management', 'order_management', 'branch_orders'), true);
+    $slip = $slip_id > 0 ? wh_get_slip($slip_id, !$is_factory) : null;
     if (!$slip) { echo json_encode(['ok' => false, 'msg' => 'Đơn này chưa có phiếu soạn.']); return; }
     echo json_encode(['ok' => true, 'slip' => $slip], JSON_UNESCAPED_UNICODE);
 }

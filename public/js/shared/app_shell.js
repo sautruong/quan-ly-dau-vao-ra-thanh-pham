@@ -481,18 +481,38 @@
             });
         }
 
-        /* ---- 3. Mobile: mở/đóng sidebar ---- */
-        var burger = document.getElementById('app-header-burger');
-        if (burger) {
-            burger.addEventListener('click', function (e) {
-                e.stopPropagation();
-                body.classList.toggle('app-sidebar-mobile-open');
-            });
+        /* ---- 3. Mobile: mở/đóng sidebar (ngăn kéo) ----
+           2 nút mở: ☰ (#app-header-burger: trang chủ + màn 769–900px) và nút Sidebar cạnh Trang chủ
+           (#app-header-sbtoggle, ≤768px, header-app.php) — cùng một ngăn kéo #app-sidebar.
+           Đóng: bấm nút mở lần nữa · bấm nền mờ/ra ngoài · nút × trong ngăn kéo · Esc · xoay/mở rộng màn >900px ·
+           quay lại từ bộ nhớ đệm trang (pageshow). Bấm 1 view trong menu thì để ngăn kéo MỞ cho tới khi trang mới tải xong
+           (đóng ngay sẽ lộ trang cũ trong lúc chờ, tưởng bấm không ăn). */
+        var sbToggles = document.querySelectorAll('#app-header-burger, #app-header-sbtoggle');
+        function setSbOpen(open) {
+            body.classList.toggle('app-sidebar-mobile-open', !!open);
+            Array.prototype.forEach.call(sbToggles, function (b) { b.setAttribute('aria-expanded', open ? 'true' : 'false'); });
         }
+        Array.prototype.forEach.call(sbToggles, function (btn) {
+            btn.addEventListener('click', function (e) {
+                e.stopPropagation();
+                setSbOpen(!body.classList.contains('app-sidebar-mobile-open'));
+            });
+        });
         document.addEventListener('click', function (e) {
             if (!body.classList.contains('app-sidebar-mobile-open')) return;
             var sb = document.getElementById('app-sidebar');
-            if (sb && !sb.contains(e.target)) body.classList.remove('app-sidebar-mobile-open');
+            if (sb && !sb.contains(e.target)) setSbOpen(false);
+        });
+        var sbCloseBtn = document.getElementById('app-sb-close');
+        if (sbCloseBtn) sbCloseBtn.addEventListener('click', function (e) { e.stopPropagation(); setSbOpen(false); });
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape' && body.classList.contains('app-sidebar-mobile-open')) setSbOpen(false);
+        });
+        window.addEventListener('resize', function () {
+            if (window.innerWidth > 900 && body.classList.contains('app-sidebar-mobile-open')) setSbOpen(false);
+        });
+        window.addEventListener('pageshow', function (e) {
+            if (e.persisted && body.classList.contains('app-sidebar-mobile-open')) setSbOpen(false);
         });
 
         /* ---- 3a. Mobile: nút "Quay lại" (mũi tên) trên header màn chi tiết ----
@@ -2124,6 +2144,191 @@
                 document.addEventListener('click', function (e) { if (!aWrap.contains(e.target)) aWrap.classList.remove('is-open'); });
             }
         }
+
+        /* ---- 5e. MOBILE: header chỉ giữ Trang chủ · Sidebar · chuông · avatar — nút phụ gom vào nút "…" ----
+           (2/12/2026, anh chốt: "các nút còn lại nếu có nhiều hơn 2 nút gom vào nút ...")
+           • Nút phụ = mọi nút còn lại trong .app-header-right ngoài chuông + avatar: icon đồng hồ ngày giờ (datetime_picker),
+             Database (5c), Reset, nút "Thêm …" của view đẩy lên ô #app-header-search…
+           • CÓ HƠN 2 NÚT -> ẩn hết, thay bằng 1 nút "…" (menu thả xuống). ≤ 2 nút -> để nguyên trên header.
+             Phòng hờ: dù chỉ 1–2 nút mà hàng 2 không đủ chỗ (máy hẹp / nút chữ dài như "Thêm nhân sự") cũng gom,
+             để cụm bên phải không bao giờ gãy thành 2 dòng với khoảng trống lớn (anh báo 2/12).
+           • KHÔNG dời/đổi nút gốc: chỉ ẩn bằng lớp app-more-hidden; mục menu là "bản trỏ" -> .click() vào nút gốc
+             (setTimeout 0: để lượt click hiện tại bubble xong, các handler "đóng khi bấm ra ngoài" chạy hết rồi mới mở).
+           • KHÔNG gom: khối có ô nhập (input/select — gom thì mất chỗ gõ), nhóm đã có menu "⋮" riêng (.app-actions),
+             chat dock (mang huy hiệu tin chưa đọc), và các tiện ích mà CSS đã ẩn sẵn trên mobile.
+           • Nút chèn muộn (datetime_picker, view…) -> MutationObserver tính lại; đổi bề rộng màn -> tính lại.
+           • Desktop (>768px): trả nguyên trạng. Header riêng của daily_dashboard (.dd2-app-header) không đụng. */
+        (function () {
+            var hdr = hdrRight ? hdrRight.closest('.app-header') : null;
+            if (!hdr || hdr.classList.contains('dd2-app-header')) return;
+            var mq = window.matchMedia('(max-width: 768px)');
+            var wrap = null, moreBtn = null, menu = null, busy = false, lastW = -1;
+            var BTN_SEL = 'button, a[href], [role="button"]';
+
+            function isFixed(el) {
+                return el === wrap || el.id === 'app-bell' || el.id === 'app-user' || el.id === 'app-chat-dock'
+                    || el.classList.contains('app-chat-dock') || el.classList.contains('app-modal')
+                    || el.classList.contains('app-ava-lightbox') || el.classList.contains('app-actions')
+                    || el.classList.contains('app-header-tools');
+            }
+            // Có hộp thật trên header? (display:none / absolute (lịch, điểm nhắc, việc đã rời flex) / fixed -> không)
+            function shown(el) {
+                var cs = getComputedStyle(el);
+                if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+                if (cs.position === 'absolute' || cs.position === 'fixed') return false;
+                if (cs.display === 'contents') return true;      // hộp rỗng (.cdb-actions): xét các nút con
+                var r = el.getBoundingClientRect();
+                return r.width > 1 && r.height > 1;
+            }
+            function collect() {
+                var out = [];
+                for (var i = 0; i < hdrRight.children.length; i++) {
+                    var el = hdrRight.children[i];
+                    if (isFixed(el) || !shown(el)) continue;
+                    if (el.querySelector('input, select, textarea')) continue;
+                    var btns = el.matches(BTN_SEL) ? [el] : Array.prototype.slice.call(el.querySelectorAll(BTN_SEL));
+                    btns = btns.filter(function (b) { return b === el || getComputedStyle(b).display !== 'none'; });
+                    if (btns.length) out.push({ el: el, btns: btns });
+                }
+                return out;
+            }
+            // Cụm bên phải có bị gãy thành 2 dòng không? (so TÂM dọc của các phần tử có hộp — cùng dòng thì tâm bằng nhau)
+            function wrapped() {
+                var mins = Infinity, maxs = -Infinity, n = 0;
+                for (var i = 0; i < hdrRight.children.length; i++) {
+                    var k = hdrRight.children[i];
+                    if (k === wrap) continue;
+                    var cs = getComputedStyle(k);
+                    if (cs.display === 'none' || cs.position === 'absolute' || cs.position === 'fixed') continue;
+                    var r = k.getBoundingClientRect();
+                    if (r.width < 2 || r.height < 2) continue;
+                    var c = r.top + r.height / 2;
+                    if (c < mins) mins = c;
+                    if (c > maxs) maxs = c;
+                    n++;
+                }
+                return n > 1 && (maxs - mins) > 14;
+            }
+            function labelOf(b) {
+                var t = b.getAttribute('aria-label') || b.getAttribute('data-app-tip') || b.getAttribute('title')
+                    || (b.textContent || '').replace(/\s+/g, ' ').trim();
+                return t || 'Tiện ích';
+            }
+            function setOpen(o) {
+                if (!wrap) return;
+                wrap.classList.toggle('is-open', !!o);
+                moreBtn.setAttribute('aria-expanded', o ? 'true' : 'false');
+            }
+            function ensureUi() {
+                if (wrap) return;
+                wrap = document.createElement('div');
+                wrap.className = 'app-header-more';
+                wrap.id = 'app-header-more';
+                moreBtn = document.createElement('button');
+                moreBtn.type = 'button';
+                moreBtn.className = 'app-more-btn';
+                moreBtn.id = 'app-more-btn';
+                moreBtn.setAttribute('aria-label', 'Thêm nút');
+                moreBtn.setAttribute('aria-haspopup', 'menu');
+                moreBtn.setAttribute('aria-expanded', 'false');
+                moreBtn.innerHTML = '<i class="fa-solid fa-ellipsis"></i>';
+                menu = document.createElement('div');
+                menu.className = 'app-more-menu';
+                menu.id = 'app-more-menu';
+                menu.setAttribute('role', 'menu');
+                wrap.appendChild(moreBtn);
+                wrap.appendChild(menu);
+                var bell = document.getElementById('app-bell');
+                hdrRight.insertBefore(wrap, (bell && bell.parentNode === hdrRight) ? bell : null);
+                moreBtn.addEventListener('click', function (e) {
+                    e.stopPropagation();
+                    setOpen(!wrap.classList.contains('is-open'));
+                });
+                document.addEventListener('click', function (e) { if (wrap && !wrap.contains(e.target)) setOpen(false); });
+                document.addEventListener('keydown', function (e) { if (e.key === 'Escape') setOpen(false); });
+            }
+            function buildMenu(extras) {
+                menu.innerHTML = '';
+                extras.forEach(function (x) {
+                    x.btns.forEach(function (b) {
+                        var item = document.createElement('button');
+                        item.type = 'button';
+                        item.className = 'app-more-item';
+                        item.setAttribute('role', 'menuitem');
+                        var ico = b.querySelector('i');
+                        item.innerHTML = ico ? ico.outerHTML : '<i class="fa-solid fa-circle-dot"></i>';
+                        var sp = document.createElement('span');
+                        sp.textContent = labelOf(b);
+                        item.appendChild(sp);
+                        item.addEventListener('click', function (e) {
+                            e.stopPropagation();
+                            setOpen(false);
+                            setTimeout(function () { b.click(); }, 0);
+                        });
+                        menu.appendChild(item);
+                    });
+                });
+            }
+            function turnOn(extras) {
+                ensureUi();
+                buildMenu(extras);
+                extras.forEach(function (x) { x.el.classList.add('app-more-hidden'); });
+                wrap.classList.add('is-on');
+            }
+            function turnOff() {
+                if (!wrap) return;
+                wrap.classList.remove('is-on');
+                setOpen(false);
+            }
+            function rebalance() {
+                if (busy) return;
+                busy = true;
+                try {
+                    // Luôn đo ở trạng thái "hiện hết" rồi mới chốt (đo + ẩn lại trong CÙNG một lượt chạy -> không có khung hình nháy)
+                    for (var i = 0; i < hdrRight.children.length; i++) hdrRight.children[i].classList.remove('app-more-hidden');
+                    if (wrap) wrap.classList.remove('is-on');
+                    if (!mq.matches) { turnOff(); return; }
+                    var extras = collect(), n = 0;
+                    extras.forEach(function (x) { n += x.btns.length; });
+                    if (n > 2 || (n > 0 && wrapped())) turnOn(extras); else turnOff();
+                } catch (err) {
+                    try { for (var j = 0; j < hdrRight.children.length; j++) hdrRight.children[j].classList.remove('app-more-hidden'); turnOff(); } catch (e2) { /* im lặng: header cứ hiện đủ như cũ */ }
+                } finally {
+                    busy = false;
+                }
+            }
+
+            if (window.MutationObserver) {
+                var mo = new MutationObserver(function (recs) {
+                    for (var i = 0; i < recs.length; i++) {
+                        var r = recs[i];
+                        if (wrap && (r.target === wrap || wrap.contains(r.target))) continue;     // thay đổi do chính mình
+                        var onlyMine = r.target === hdrRight
+                            && Array.prototype.every.call(r.addedNodes, function (nd) { return nd === wrap; })
+                            && Array.prototype.every.call(r.removedNodes, function (nd) { return nd === wrap; });
+                        if (onlyMine) continue;
+                        rebalance();
+                        return;
+                    }
+                });
+                mo.observe(hdrRight, { childList: true });
+                var searchSlot = document.getElementById('app-header-search');
+                if (searchSlot) mo.observe(searchSlot, { childList: true, subtree: true });
+            }
+            if (mq.addEventListener) mq.addEventListener('change', rebalance);
+            else if (mq.addListener) mq.addListener(rebalance);
+            window.addEventListener('resize', function () {
+                if (window.innerWidth === lastW) return;       // bàn phím ảo làm đổi chiều cao thôi -> bỏ qua
+                lastW = window.innerWidth;
+                rebalance();
+            });
+            window.addEventListener('load', rebalance);
+            // Font icon (FontAwesome) tải xong làm nút rộng ra mà DOM không đổi -> hàng có thể gãy SAU lần tính đầu: nghe cả hai tín hiệu.
+            if (document.fonts && document.fonts.ready && document.fonts.ready.then) document.fonts.ready.then(rebalance);
+            if (window.ResizeObserver) new ResizeObserver(function () { if (!busy) rebalance(); }).observe(hdrRight);
+            lastW = window.innerWidth;
+            rebalance();
+        })();
 
         /* ---- 6. Upload avatar ---- */
         var avatarInput = document.getElementById('app-avatar-input');

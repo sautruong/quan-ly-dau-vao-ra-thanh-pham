@@ -1,0 +1,383 @@
+/* purchase_photos.css — view "Hình ảnh mua hàng". Thiết kế cho ĐIỆN THOẠI trước (thẻ dọc, nút ≥40px, chữ ô nhập 16px để iOS không tự zoom);
+   khi cột lịch sử đủ rộng (container query) tự dàn thành bảng. Nền trang/ bố cục #wrapper .content dùng chung dashboard.css. */
+
+.content.pph { align-items: stretch; gap: 14px; padding-right: 4px; }
+.pph, .pph * { box-sizing: border-box; }
+
+/* ---------- 2 tab ---------- */
+.pph-tabs {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+    padding: 5px; border-radius: 14px; background: var(--color-gray-100, #f3f4f6);
+}
+.pph-tab {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    min-height: 46px; border: 0; border-radius: 10px;
+    background: transparent; color: var(--color-gray-500, #6b7280);
+    font-size: 15px; font-weight: 700; cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+.pph-tab.on { background: #fff; color: var(--color-green-dark, #15803d); box-shadow: 0 1px 4px rgba(0, 0, 0, .12); }
+
+.pph-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (min-width: 1100px) {
+    .content.pph { max-width: 1500px; width: 100%; margin: 0 auto; }
+    .pph-tabs { max-width: 420px; }
+    .pph-grid { grid-template-columns: 400px minmax(0, 1fr); gap: 22px; }
+    .pph-form { position: sticky; top: 0; }
+}
+
+/* ---------- thẻ + ô nhập ---------- */
+.pph-card {
+    background: #fff; border: 1px solid var(--color-gray-200, #e5e7eb); border-radius: 16px;
+    padding: 16px; box-shadow: 0 1px 4px rgba(0, 0, 0, .05);
+}
+.pph-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.pph-card-head h2, .pph-hist-head h2 { margin: 0; font-size: 17px; font-weight: 800; color: var(--color-gray-900, #111827); }
+.pph-link { border: 0; background: none; color: var(--color-red, #ef4444); font-size: 14px; font-weight: 700; cursor: pointer; padding: 6px 4px; }
+.pph-note {
+    margin: 0; padding: 10px 14px; border-radius: 12px;
+    background: #fffbeb; border: 1px solid #fcd34d; color: #92400e; font-size: 14px;
+}
+
+.pph-field { position: relative; margin-bottom: 12px; }
+.pph-field > label { display: block; margin-bottom: 5px !important; font-size: 13px; font-weight: 700; color: var(--color-gray-700, #374151); }
+.pph-field label small, .pph-hint small { font-weight: 500; color: var(--color-gray-500, #6b7280); }
+.pph-input {
+    width: 100%; min-height: 46px; padding: 10px 12px;
+    border: 1.5px solid var(--color-gray-300, #d1d5db); border-radius: 12px;
+    background: #fff; color: var(--color-gray-900, #111827);
+    font: inherit; font-size: 16px; outline: none;
+}
+.pph-input:focus { border-color: var(--color-green, #16a34a); box-shadow: 0 0 0 3px rgba(22, 163, 74, .14); }
+.pph-ta { min-height: 110px; resize: vertical; line-height: 1.5; }
+select.pph-input { cursor: pointer; }
+
+/* Ô "Ngày ghi" là bộ chọn ngày chung (gdtp-trigger): cho vừa khung form */
+.pph-field .gdtp-trigger { width: 100%; min-height: 46px; }
+
+/* ---------- combobox nhà cung cấp ---------- */
+.pph-combo { position: relative; }
+.pph-combo[hidden] { display: none; }
+.pph-combo .pph-input { padding-left: 38px; padding-right: 52px; text-overflow: ellipsis; }
+.pph-combo-ic { position: absolute; left: 14px; top: 15px; font-size: 14px; color: var(--color-gray-500, #6b7280); pointer-events: none; }
+.pph-combo-add {
+    position: absolute; right: 5px; top: 5px; width: 38px; height: 36px;
+    border: 0; border-radius: 9px; background: var(--color-green-soft, #dcfce7); color: var(--color-green-dark, #15803d);
+    font-size: 15px; cursor: pointer;
+}
+#pph-f-combo .pph-input { padding-right: 12px; }
+.pph-combo-list {
+    position: absolute; z-index: 40; left: 0; right: 0; top: calc(100% + 4px);
+    margin: 0; padding: 4px; list-style: none;
+    max-height: 300px; overflow-y: auto; -webkit-overflow-scrolling: touch;
+    background: #fff; border: 1px solid var(--color-gray-200, #e5e7eb); border-radius: 12px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, .16);
+}
+.pph-combo-list[hidden] { display: none; }
+.pph-opt { display: flex; flex-direction: column; justify-content: center; min-height: 46px; padding: 6px 12px; border-radius: 9px; cursor: pointer; }
+.pph-opt b { font-size: 15px; color: var(--color-gray-900, #111827); }
+.pph-opt small { font-size: 12px; color: var(--color-gray-500, #6b7280); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pph-opt:hover, .pph-opt.on { background: var(--color-green-soft, #dcfce7); }
+.pph-opt-add, .pph-opt-all { flex-direction: row; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; color: var(--color-green-dark, #15803d); }
+.pph-opt-add { border-top: 1px dashed var(--color-gray-200, #e5e7eb); border-radius: 0 0 9px 9px; margin-top: 2px; }
+.pph-opt-empty { padding: 12px; font-size: 13px; color: var(--color-gray-500, #6b7280); }
+
+.pph-chip {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    min-height: 46px; padding: 6px 8px 6px 14px;
+    border: 1.5px solid var(--color-green, #16a34a); border-radius: 12px; background: #f0fdf4;
+}
+.pph-chip[hidden] { display: none; }
+.pph-chip-main { display: flex; flex-direction: column; min-width: 0; }
+.pph-chip-main b { font-size: 15px; color: var(--color-green-dark, #15803d); }
+.pph-chip-main small { font-size: 12px; color: var(--color-gray-500, #6b7280); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pph-chip button { flex: 0 0 auto; width: 36px; height: 36px; border: 0; border-radius: 50%; background: #fff; color: #6b7280; font-size: 22px; cursor: pointer; }
+
+/* ---------- cảnh báo mềm + nhắc ngày ---------- */
+.pph-warn {
+    display: flex; gap: 10px; align-items: flex-start; margin: 0 0 12px; padding: 10px 12px;
+    border-radius: 12px; background: #fffbeb; border: 1px solid #fcd34d; color: #92400e; font-size: 13.5px; line-height: 1.45;
+}
+.pph-warn[hidden] { display: none; }
+.pph-warn i { margin-top: 2px; color: #d97706; }
+
+/* Điện thoại: ô Ngày ghi đã ẩn lên header nên khi ngày KHÁC hôm nay phải nhắc ngay trên nút Lưu. Máy tính có nút ngày xanh nên không cần. */
+.pph-date-note { display: none; }
+@media (max-width: 768px) {
+    .pph-date-note:not([hidden]) {
+        display: flex; align-items: center; gap: 8px; margin-top: 12px; padding: 9px 12px;
+        border-radius: 12px; background: #fff7ed; border: 1px solid #fdba74; color: #9a3412; font-size: 13.5px;
+    }
+    .pph-date-note span { flex: 1 1 auto; min-width: 0; }
+    .pph-date-note button {
+        flex: 0 0 auto; min-height: 32px; padding: 0 12px; border: 1px solid #fb923c; border-radius: 9px;
+        background: #fff; color: #c2410c; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer;
+    }
+}
+/* Chấm cam trên icon lịch ở header khi ngày ghi khác hôm nay */
+.app-gdtp-btn.pph-date-changed { position: relative; }
+.app-gdtp-btn.pph-date-changed::after {
+    content: ""; position: absolute; top: 4px; right: 4px; width: 10px; height: 10px;
+    border-radius: 50%; background: #f97316; border: 2px solid #fff;
+}
+
+/* ---------- ảnh đã lưu của phiếu đang sửa ---------- */
+.pph-existing { margin-bottom: 10px; }
+.pph-existing[hidden] { display: none; }
+.pph-sub { margin-bottom: 6px; font-size: 13px; font-weight: 700; color: var(--color-gray-700, #374151); }
+.pph-existing-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.pph-ex { position: relative; width: 72px; height: 72px; border-radius: 10px; overflow: hidden; background: #f3f4f6; border: 1px solid #e5e7eb; display: flex; align-items: center; justify-content: center; }
+.pph-ex img { width: 100%; height: 100%; object-fit: cover; display: block; cursor: pointer; }
+.pph-ex i { font-size: 28px; color: #b91c1c; }
+.pph-ex.is-gone img, .pph-ex.is-gone i { opacity: .25; filter: grayscale(1); }
+.pph-ex-x {
+    position: absolute; top: 3px; right: 3px; width: 24px; height: 24px; border: 0; border-radius: 50%;
+    background: rgba(239, 68, 68, .94); color: #fff; font-size: 16px; line-height: 24px; cursor: pointer; padding: 0;
+}
+.pph-ex.is-gone .pph-ex-x { background: #16a34a; }
+.pph-ex-tag { position: absolute; left: 3px; bottom: 3px; padding: 1px 5px; border-radius: 5px; background: rgba(17, 24, 39, .72); color: #fff; font-size: 9.5px; font-weight: 700; }
+
+/* ---------- vùng thả / chụp ảnh (dùng InvoiceDropzone + invoice_upload.css) ---------- */
+.pph-drop { margin: 4px 0 0; }
+.pph-drop .iu-dropzone { padding: 18px 14px; border-radius: 14px; }
+.pph-drop .iu-dropzone i { font-size: 30px; }
+.pph-drop-hint { margin: 0 0 12px !important; font-size: 13.5px !important; line-height: 1.45; }
+/* "Chọn tệp" + "Chụp" LUÔN cùng một hàng (không xuống dòng kể cả máy nhỏ 320px): chữ nhỏ + đệm mỏng, chia đều bề rộng */
+.pph-drop-btns { display: flex; flex-wrap: nowrap; justify-content: center; gap: 8px; width: 100%; }
+.pph-drop .iu-dropzone .pph-cam-btn i { display: inline; margin: 0; font-size: inherit; color: inherit; }
+.pph-drop .iu-btn-choose, .pph-cam-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    min-height: 38px; padding: 0 14px; border-radius: 10px; font-size: 13.5px; font-weight: 700; white-space: nowrap;
+}
+.pph-cam-btn { display: none; border: 0; cursor: pointer; background: var(--color-blue, #1a85cc); color: #fff; }
+@media (pointer: coarse), (max-width: 768px) {
+    .pph-cam-btn { display: inline-flex; }
+    .pph-drop-btns .iu-btn-choose, .pph-drop-btns .pph-cam-btn { flex: 1 1 0; min-width: 0; padding: 0 8px; font-size: 13px; }
+    .pph-drop-hint { display: none; }                    /* điện thoại không có Ctrl+V / kéo thả: bớt chữ cho gọn */
+    /* Điện thoại: bỏ khung nét đứt bọc quanh cụm "Chọn tệp" + "Chụp" (user 1/12/2026) — không có kéo thả nên khung vô nghĩa.
+       Máy tính vẫn giữ khung nét đứt vì đó là vùng thả ảnh. */
+    .pph-drop.wp-invoice-upload .iu-dropzone,
+    .pph-drop.wp-invoice-upload.iu-active .iu-dropzone { padding: 0; border: 0; background: transparent; }   /* .iu-active = vùng vừa được chạm: không cho nó tô nền xanh lại */
+    .pph-drop .iu-dropzone > i { display: none; }
+}
+.pph-drop .iu-preview { gap: 8px; }
+.pph-drop .iu-thumb { width: 76px; height: 76px; }
+.pph-drop .iu-thumb .iu-remove { width: 24px; height: 24px; line-height: 24px; font-size: 16px; }
+
+/* ---------- nút ---------- */
+.pph-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    min-height: 44px; padding: 0 16px; border: 1.5px solid var(--color-gray-300, #d1d5db); border-radius: 12px;
+    background: #fff; color: var(--color-gray-700, #374151);
+    font: inherit; font-size: 14.5px; font-weight: 700; cursor: pointer; white-space: nowrap;
+    -webkit-tap-highlight-color: transparent;
+}
+.pph-btn:hover { border-color: var(--color-green, #16a34a); color: var(--color-green-dark, #15803d); }
+.pph-btn:disabled { opacity: .55; cursor: not-allowed; }
+.pph-btn-primary { background: var(--color-green, #16a34a); border-color: var(--color-green, #16a34a); color: #fff; }
+.pph-btn-primary:hover { background: var(--color-green-dark, #15803d); border-color: var(--color-green-dark, #15803d); color: #fff; }
+.pph-btn-ghost { background: transparent; }
+.pph-btn-sm { min-height: 40px; padding: 0 12px; font-size: 13.5px; }
+/* "Share" — xanh dương để nhận ra ngay giữa các nút sao chép (chia sẻ sang MỌI ứng dụng, không riêng Zalo) */
+.pph-btn-share { background: var(--color-blue, #1a85cc); border-color: var(--color-blue, #1a85cc); color: #fff; }
+.pph-btn-share:hover { background: #166fa8; border-color: #166fa8; color: #fff; }
+.pph-form-foot { margin-top: 14px; }
+.pph-form-foot .pph-btn { width: 100%; min-height: 50px; font-size: 16px; }
+@media (max-width: 768px) {
+    .pph-form-foot { position: sticky; bottom: 0; z-index: 5; margin: 14px -16px -16px; padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); background: linear-gradient(to top, #fff 78%, rgba(255, 255, 255, 0)); border-radius: 0 0 16px 16px; }
+}
+
+/* ---------- lịch sử ---------- */
+.pph-hist-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+/* Icon nền tròn xanh nhạt bên trái tiêu đề; "N phiếu" nằm DƯỚI chữ "Lịch sử" (user 1/12/2026) */
+.pph-hist-ic {
+    flex: 0 0 auto; width: 40px; height: 40px; border-radius: 50%;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: var(--color-green-soft, #dcfce7); color: var(--color-green-dark, #15803d); font-size: 17px;
+}
+.pph-hist-title { display: flex; flex-direction: column; gap: 1px; margin-right: auto; min-width: 0; }
+.pph-hist-title h2 { line-height: 1.2; }
+.pph-count { font-size: 13px; line-height: 1.3; color: var(--color-gray-500, #6b7280); }
+.pph-count:empty { display: none; }
+.pph-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--color-orange, #f97316); }
+.pph-dot[hidden] { display: none; }
+
+.pph-filter {
+    display: none; grid-template-columns: 1fr 1fr; gap: 0 10px;
+    margin-bottom: 12px; padding: 12px; border: 1px solid var(--color-gray-200, #e5e7eb); border-radius: 14px; background: #fafbfc;
+}
+.pph-filter.open { display: grid; }
+.pph-filter .pph-field { grid-column: 1 / -1; margin-bottom: 10px; }
+.pph-filter .pph-field-half { grid-column: auto; }
+.pph-f-reset { grid-column: 1 / -1; width: 100%; }
+@media (min-width: 769px) {
+    #pph-filter-toggle { display: none; }
+    .pph-filter { display: grid; grid-template-columns: 1.3fr 1.3fr 1fr 1fr .6fr auto; align-items: end; gap: 0 10px; }
+    .pph-filter .pph-field, .pph-filter .pph-field-half { grid-column: auto; margin-bottom: 0; }
+    .pph-f-reset { grid-column: auto; width: auto; }
+}
+
+.pph-cols { display: none; }
+.pph-list { display: flex; flex-direction: column; gap: 12px; transition: opacity .15s ease; }
+.pph-list.is-loading { opacity: .45; pointer-events: none; }
+
+/* ---- thẻ một phiếu (điện thoại: xếp dọc) ----
+   [Ngày + "lập HH:MM"] ………… [Tên NCC viết tắt]      <- ngang hàng, tên NCC canh phải
+   mô tả + nhãn trạng thái
+   ảnh nhỏ
+   [sao chép ảnh] [Share] [sao chép mô tả]
+   [Xem | Sửa | Xóa] ……………… [avatar người lập]      <- chân thẻ: trái = thao tác, phải = chỉ avatar */
+.pph-item {
+    display: grid; gap: 8px 12px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "date sup" "desc desc" "thumbs thumbs" "foot foot" "bottom bottom";
+    padding: 14px; background: #fff; border: 1px solid var(--color-gray-200, #e5e7eb); border-radius: 16px;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, .05);
+}
+.pph-item.pph-flash { animation: pphFlash 2.2s ease; }
+@keyframes pphFlash { 0%, 55% { background: #dcfce7; border-color: #16a34a; } 100% { background: #fff; } }
+.pph-i-date { grid-area: date; display: flex; flex-direction: column; }
+.pph-i-date b { font-size: 16px; color: var(--color-gray-900, #111827); }
+.pph-i-date small { font-size: 12px; color: var(--color-gray-500, #6b7280); }
+.pph-i-sup { grid-area: sup; justify-self: end; align-self: start; min-width: 0; max-width: 100%; text-align: right; }
+.pph-sup-tag {
+    max-width: 100%; padding: 6px 14px; border: 0; border-radius: 999px;
+    background: var(--color-green-soft, #dcfce7); color: var(--color-green-dark, #15803d);
+    font: inherit; font-size: 14px; font-weight: 800; line-height: 1.2;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+.pph-sup-tag:hover { background: #bbf7d0; }
+.pph-i-desc { grid-area: desc; min-width: 0; }
+.pph-desc { font-size: 14.5px; line-height: 1.5; color: var(--color-gray-900, #111827); word-break: break-word; }
+.pph-desc-big { margin: 0 0 8px; font-size: 15.5px; font-weight: 600; }
+.pph-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+.pph-badge {
+    display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px;
+    background: #f3f4f6; color: #4b5563; font-size: 12px; font-weight: 700;
+}
+.pph-badge-ok { background: #dcfce7; color: #166534; }
+.pph-badge-wait { background: #fff7ed; color: #c2410c; }
+.pph-i-thumbs { grid-area: thumbs; display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; -webkit-overflow-scrolling: touch; }
+.pph-th {
+    flex: 0 0 auto; position: relative; width: 62px; height: 62px; padding: 0;
+    border: 1px solid #e5e7eb; border-radius: 10px; overflow: hidden; background: #f3f4f6; cursor: pointer;
+}
+.pph-th img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.pph-th-more { font-size: 15px; font-weight: 800; color: #4b5563; }
+/* Hàng 3 nút IMG · Share · Desc ở chân thẻ (giống hộp Xem): 3 cột đều nhau trên MỘT hàng. Nhãn ngắn/dài đổi theo .pph-vl-* ở dưới. */
+.pph-i-foot {
+    grid-area: foot; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
+    padding-top: 10px; border-top: 1px dashed var(--color-gray-200, #e5e7eb);
+}
+.pph-i-foot .pph-vbtn { width: 100%; min-width: 0; }
+.pph-i-bottom { grid-area: bottom; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.pph-i-act { display: flex; align-items: center; gap: 2px; white-space: nowrap; }
+.pph-i-act a { padding: 8px 6px; border-radius: 8px; font-size: 14px; font-weight: 700; color: var(--color-green, #16a34a); text-decoration: none; }
+.pph-i-act a:first-child { padding-left: 0; }
+.pph-i-act a.del { color: var(--color-red, #ef4444); }
+.pph-i-act a.lnk { color: var(--color-blue, #1a85cc); }
+@media (max-width: 360px) {
+    .pph-i-act a { padding: 8px 4px; font-size: 13px; }       /* "Xem | Sửa | Xóa | Liên kết" vẫn vừa một hàng ở màn 320px */
+}
+.pph-i-act .sep { color: var(--color-gray-300, #d1d5db); }
+.pph-i-by { display: flex; align-items: center; justify-content: flex-end; }
+.pph-by { display: inline-flex; align-items: center; }
+.pph-by-av { flex: 0 0 auto; width: 30px; height: 30px; border-radius: 50%; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; background: var(--color-green-soft, #dcfce7); color: var(--color-green-dark, #15803d); font-size: 12px; font-weight: 800; }
+.pph-by-av img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.pph-muted { color: var(--color-gray-500, #6b7280); font-size: 13px; }
+.pph-empty { padding: 36px 16px; text-align: center; color: var(--color-gray-500, #6b7280); }
+.pph-empty i { font-size: 38px; color: #cbd5e1; }
+.pph-empty p { margin: 8px 0 0; font-size: 14px; }
+
+/* Máy tính: khi CỘT LỊCH SỬ đủ rộng (>= 820px) thì mỗi phiếu là một dòng bảng — Ngày | Nhà cung cấp | Diễn giải | Thao tác;
+   ảnh + các nút nằm dòng dưới, avatar người lập ở góc phải dòng nút. Đo theo bề rộng của chính cột lịch sử (container query),
+   KHÔNG theo bề rộng màn hình: màn 1366px còn thanh menu trái + cột form nên cột lịch sử chỉ ~600px và phải giữ dạng thẻ.
+   Trình duyệt cũ không có container query -> luôn dạng thẻ. */
+.pph-hist { container-type: inline-size; container-name: pphh; min-width: 0; }
+@container pphh (min-width: 820px) {
+    .pph-cols {
+        display: grid; grid-template-columns: 140px 220px minmax(0, 1fr) 140px; gap: 12px;
+        padding: 10px 14px; margin-bottom: 8px; border-radius: 12px; background: var(--color-gray-50, #f9fafb);
+        border: 1px solid var(--color-gray-200, #e5e7eb);
+        font-size: 12px; font-weight: 800; letter-spacing: .4px; text-transform: uppercase; color: var(--color-gray-700, #374151);
+    }
+    .pph-cols span:last-child { text-align: center; }
+    .pph-item {
+        grid-template-columns: 140px 220px minmax(0, 1fr) 140px;
+        grid-template-areas: "date sup desc act" "thumbs thumbs thumbs thumbs" "foot foot foot by";
+        align-items: start;
+    }
+    .pph-i-bottom { display: contents; }
+    .pph-i-sup { justify-self: start; text-align: left; }
+    .pph-i-act { grid-area: act; justify-content: center; }
+    .pph-i-act a:first-child { padding-left: 6px; }
+    .pph-i-by { grid-area: by; justify-self: end; align-self: center; }
+    .pph-i-foot { display: flex; flex-wrap: wrap; align-items: center; }
+    .pph-i-foot .pph-vbtn { width: auto; }
+}
+
+/* ---------- popover tên nhà cung cấp đầy đủ ---------- */
+.pph-pop {
+    position: fixed; z-index: 9100; max-width: min(86vw, 340px);
+    padding: 9px 13px; border-radius: 10px; background: #111827; color: #fff;
+    font-size: 13.5px; font-weight: 600; line-height: 1.4; box-shadow: 0 10px 28px rgba(0, 0, 0, .3);
+    pointer-events: none; word-break: break-word;
+}
+.pph-pop::before {
+    content: ""; position: absolute; top: -6px; left: var(--arrow-x, 20px); margin-left: -6px;
+    border: 6px solid transparent; border-top: 0; border-bottom-color: #111827;
+}
+.pph-pop.is-up::before { top: auto; bottom: -6px; border: 6px solid transparent; border-bottom: 0; border-top-color: #111827; }
+
+/* ---------- phân trang ---------- */
+.pph-pager { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin: 14px 0 20px; }
+.pph-pg { min-width: 40px; height: 40px; padding: 0 10px; border: 1px solid var(--color-gray-200, #e5e7eb); border-radius: 10px; background: #fff; color: var(--color-gray-700, #374151); font-size: 14px; font-weight: 700; cursor: pointer; }
+.pph-pg.on { background: var(--color-green, #16a34a); border-color: var(--color-green-dark, #15803d); color: #fff; cursor: default; }
+.pph-pg:disabled { opacity: .4; cursor: not-allowed; }
+.pph-pg-gap { align-self: center; color: #9ca3af; }
+
+/* ---------- trong các hộp thoại ---------- */
+.pph-hint { margin: 0 0 10px; font-size: 13.5px; line-height: 1.5; color: var(--color-gray-700, #374151); }
+.pph-hint-warn { margin-top: 10px; padding: 9px 12px; border-radius: 10px; background: #fff7ed; color: #9a3412; }
+.pph-view-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; margin-top: 12px; }
+.pph-vg { position: relative; aspect-ratio: 1 / 1; padding: 0; border: 1px solid #e5e7eb; border-radius: 12px; overflow: hidden; background: #f3f4f6; cursor: pointer; }
+.pph-vg img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.pph-vg-file { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 8px; text-decoration: none; color: #4b5563; font-size: 11px; }
+.pph-vg-file i { font-size: 30px; color: #b91c1c; }
+
+/* Hộp XEM — chân hộp: 3 nút sao chép ảnh · Share · sao chép mô tả.
+   Điện thoại: 3 nút ICON + nhãn ngắn (IMG · Share · Desc) xếp MỘT HÀNG đều nhau; máy tính: nhãn dài đầy đủ. */
+.pph-v-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; width: 100%; }
+.pph-vbtn .pph-vl-short { display: none; }
+@media (max-width: 768px), (pointer: coarse) {
+    .pph-v-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    .pph-vbtn { padding: 0 6px; gap: 6px; min-height: 44px; font-size: 14px; }
+    .pph-vbtn .pph-vl-long { display: none; }
+    .pph-vbtn .pph-vl-short { display: inline; }
+}
+
+/* Hộp XEM TRƯỚC khi Share: hình + mô tả (có ô tick "Lấy mô tả") */
+.pph-sh-sec { margin-bottom: 14px; }
+.pph-sh-h { margin-bottom: 8px; font-size: 14px; font-weight: 800; color: var(--color-gray-900, #111827); }
+.pph-sh-h small { font-weight: 600; color: var(--color-gray-500, #6b7280); }
+.pph-sh-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+.pph-chk { display: flex; align-items: center; gap: 10px; min-height: 42px; margin: 0; font-size: 15px; font-weight: 700; color: var(--color-gray-900, #111827); cursor: pointer; }
+.pph-chk input[type="checkbox"] { flex: 0 0 auto; width: 22px; height: 22px; margin: 0; accent-color: var(--color-green, #16a34a); cursor: pointer; }
+.pph-sh-descbox { display: flex; flex-direction: column; gap: 8px; align-items: stretch; margin-top: 6px; }
+.pph-sh-descbox[hidden] { display: none; }
+.pph-sh-descbox .pph-btn { align-self: flex-start; }
+.pph-sh-hint { margin: 12px 0 0; padding: 10px 12px; border-radius: 10px; background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534; }
+.pph-sh-hint[hidden] { display: none; }
+
+.pph-lk-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; max-height: 52vh; overflow-y: auto; }
+.pph-lk {
+    display: flex; align-items: center; gap: 10px; width: 100%; min-height: 54px; padding: 8px 12px; text-align: left;
+    border: 1.5px solid #e5e7eb; border-radius: 12px; background: #fff; cursor: pointer; font: inherit;
+}
+.pph-lk:hover { border-color: var(--color-green, #16a34a); background: #f0fdf4; }
+.pph-lk.is-cur { border-color: var(--color-green, #16a34a); background: #f0fdf4; }
+.pph-lk-main { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
+.pph-lk-main b { font-size: 14px; color: #111827; overflow: hidden; text-overflow: ellipsis; }
+.pph-lk-main small { font-size: 12px; color: #6b7280; }
+.pph-lk-amt { flex: 0 0 auto; font-size: 14px; font-weight: 800; color: #b45309; }

@@ -89,6 +89,13 @@
         if (input._dtpRefresh) return; // đã gắn rồi
         input.classList.add('gdtp-bound');
 
+        // Chế độ CHỈ NGÀY (data-date-only="1", dùng cho view chỉ cần "Ngày ghi", vd Hình ảnh mua hàng): nút/ô chỉ hiện ngày,
+        // popover chỉ có lịch (bỏ cột giờ + 3 ô giờ/phút/giây), thanh mobile chỉ có chip ngày. Giá trị vẫn là datetime-local
+        // (phần giờ giữ nguyên) để dùng chung toàn bộ logic bên dưới. Không có cờ thì mọi thứ y như cũ.
+        var dateOnly = input.getAttribute('data-date-only') === '1';
+        function shown(s) { return dateOnly ? fmtDate(s) : formatDisplay(s); }
+        var emptyText = dateOnly ? 'Chọn ngày' : 'Chọn ngày giờ';
+
         // State hiện tại + tháng đang xem trên lịch.
         var st = parseValue(input.value) || nowState();
         var view = { y: st.y, mo: st.mo };
@@ -104,6 +111,7 @@
 
         /* ---------- Popover ---------- */
         var pop = el('div', 'gdtp-popover');
+        if (dateOnly) pop.classList.add('gdtp-date-only');
 
         // -- Nhập tay thủ công: 6 ô (ngày/tháng/năm giờ:phút:giây) tự nhảy ô --
         var manualRow = el('div', 'gdtp-manual-row');
@@ -201,23 +209,21 @@
         // Chữ trên 2 nút "giờ" / "ngày" của thanh mobile (chưa dựng thì bỏ qua). Khai báo biến ở đây, dựng ở cuối enhance().
         var chipTime = null, chipDate = null, chipTimeTxt = null, chipDateTxt = null;
         function renderChips() {
-            if (!chipTime) return;
+            if (!chipDate) return;
             if (parseValue(input.value)) {
-                chipTimeTxt.textContent = fmtTime(st);
+                if (chipTime) { chipTimeTxt.textContent = fmtTime(st); chipTime.classList.remove('is-empty'); }
                 chipDateTxt.textContent = fmtDate(st);
-                chipTime.classList.remove('is-empty');
                 chipDate.classList.remove('is-empty');
             } else {
-                chipTimeTxt.textContent = 'Chọn giờ';
+                if (chipTime) { chipTimeTxt.textContent = 'Chọn giờ'; chipTime.classList.add('is-empty'); }
                 chipDateTxt.textContent = 'Chọn ngày';
-                chipTime.classList.add('is-empty');
                 chipDate.classList.add('is-empty');
             }
         }
 
         function syncToInput(fireEvents) {
             input.value = stateToValue(st);
-            txt.textContent = formatDisplay(st);
+            txt.textContent = shown(st);
             txt.classList.remove('is-empty');
             renderChips();
             renderManual();
@@ -404,7 +410,8 @@
             var n = nowState();
             var mode = pop.getAttribute('data-mode');
             // Modal mobile: "Hôm nay" chỉ đổi NGÀY, "Bây giờ" chỉ đổi GIỜ (giữ nguyên phần kia). Desktop: đổi cả hai như cũ.
-            if (mode === 'date') { st.y = n.y; st.mo = n.mo; st.d = n.d; }
+            // Chế độ chỉ-ngày: luôn chỉ đổi NGÀY (không đụng phần giờ vì ô này không có giờ).
+            if (mode === 'date' || (dateOnly && mode !== 'time')) { st.y = n.y; st.mo = n.mo; st.d = n.d; }
             else if (mode === 'time') { st.h = n.h; st.mi = n.mi; st.s = n.s; }
             else { st = n; }
             view.y = st.y; view.mo = st.mo;
@@ -501,7 +508,9 @@
                 mOverlay.classList.add('is-open');
                 centerTime = (mode === 'time');
             } else {
-                btnNow.innerHTML = '<i class="fa-solid fa-clock-rotate-left"></i> Bây giờ';
+                btnNow.innerHTML = dateOnly
+                    ? '<i class="fa-regular fa-calendar-check"></i> Hôm nay'
+                    : '<i class="fa-solid fa-clock-rotate-left"></i> Bây giờ';
             }
             pop.classList.add('is-open');
             trigger.classList.add('is-open');
@@ -523,7 +532,7 @@
             if (e.target.closest('.gdtp-popover') === pop) return;
             if (e.target === trigger || trigger.contains(e.target)) return;
             // 2 nút "giờ" / "ngày" của thanh mobile tự lo đóng/mở — đừng đóng ngay sau khi vừa mở.
-            if (chipTime && (chipTime.contains(e.target) || chipDate.contains(e.target))) return;
+            if (chipDate && ((chipTime && chipTime.contains(e.target)) || chipDate.contains(e.target))) return;
             close();
         });
         document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && isOpen()) close(); });
@@ -537,11 +546,11 @@
             var fresh = parseValue(input.value);
             if (fresh) {
                 st = fresh;
-                txt.textContent = formatDisplay(st);
+                txt.textContent = shown(st);
                 txt.classList.remove('is-empty');
                 if (isOpen()) { view.y = st.y; view.mo = st.mo; renderAll(); }
             } else {
-                txt.textContent = 'Chọn ngày giờ';
+                txt.textContent = emptyText;
                 txt.classList.add('is-empty');
             }
             renderChips();
@@ -569,9 +578,9 @@
 
         // Khởi tạo hiển thị ban đầu.
         if (parseValue(input.value)) {
-            txt.textContent = formatDisplay(st);
+            txt.textContent = shown(st);
         } else {
-            txt.textContent = 'Chọn ngày giờ';
+            txt.textContent = emptyText;
             txt.classList.add('is-empty');
         }
 
@@ -585,17 +594,18 @@
             if (!hdrRight || !header || !header.parentNode || document.getElementById('gdtp-m-hdr-btn')) return;
 
             // 1) Icon đồng hồ trên header — đứng cạnh các icon chat / database, ngay trước chuông.
-            mHdrBtn = el('button', 'app-gdtp-btn', '<i class="fa-solid fa-clock"></i>');
+            //    Chế độ chỉ-ngày: icon LỊCH (không có giờ để chỉnh).
+            mHdrBtn = el('button', 'app-gdtp-btn', dateOnly ? '<i class="fa-solid fa-calendar-days"></i>' : '<i class="fa-solid fa-clock"></i>');
             mHdrBtn.type = 'button';
             mHdrBtn.id = 'gdtp-m-hdr-btn';
-            mHdrBtn.setAttribute('aria-label', 'Đổi ngày giờ ghi');
+            mHdrBtn.setAttribute('aria-label', dateOnly ? 'Đổi ngày ghi' : 'Đổi ngày giờ ghi');
             mHdrBtn.setAttribute('aria-expanded', 'false');
             var bellEl = document.getElementById('app-bell');
             hdrRight.insertBefore(mHdrBtn, (bellEl && bellEl.parentNode === hdrRight) ? bellEl : null);
 
             // 2) Thanh [giờ | ngày]: GIỜ bên trái, NGÀY bên phải; nằm ngay dưới header, ẩn mặc định.
             var bar = el('div', 'gdtp-m-bar');
-            bar.appendChild(el('span', 'gdtp-m-cap', 'Ngày giờ ghi'));
+            bar.appendChild(el('span', 'gdtp-m-cap', dateOnly ? 'Ngày ghi' : 'Ngày giờ ghi'));
             function makeChip(cls, iconHtml) {
                 var b = el('button', 'gdtp-m-chip ' + cls);
                 b.type = 'button';
@@ -604,11 +614,13 @@
                 b.appendChild(t);
                 return { btn: b, txt: t };
             }
-            var ct = makeChip('gdtp-m-time', '<i class="fa-regular fa-clock"></i>');
             var cd = makeChip('gdtp-m-date', '<i class="fa-solid fa-calendar-days"></i>');
-            chipTime = ct.btn; chipTimeTxt = ct.txt;
             chipDate = cd.btn; chipDateTxt = cd.txt;
-            bar.appendChild(chipTime);
+            if (!dateOnly) {                                   // chỉ-ngày: không có chip giờ
+                var ct = makeChip('gdtp-m-time', '<i class="fa-regular fa-clock"></i>');
+                chipTime = ct.btn; chipTimeTxt = ct.txt;
+                bar.appendChild(chipTime);
+            }
             bar.appendChild(chipDate);
             header.parentNode.insertBefore(bar, header.nextSibling);
             renderChips();
@@ -637,7 +649,7 @@
                 if (isOpen() && pop.getAttribute('data-mode') === mode) { close(); return; }
                 open(mode);
             }
-            chipTime.addEventListener('click', function () { openMode('time'); });
+            if (chipTime) chipTime.addEventListener('click', function () { openMode('time'); });
             chipDate.addEventListener('click', function () { openMode('date'); });
 
             // Bấm ra ngoài thanh (không phải icon, không phải modal/nền mờ) -> thu thanh lại.

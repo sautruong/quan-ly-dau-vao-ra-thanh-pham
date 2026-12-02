@@ -23,6 +23,7 @@
 
     const $cust          = document.getElementById('customer');
     const $custDropdown  = document.getElementById('customer-dropdown');
+    const $btnCustSelect = document.getElementById('btn-customer-select');
     const $address       = document.getElementById('address');
     const $receiver      = document.getElementById('receiver');
     const $dateTime      = document.getElementById('record-datetime');
@@ -292,6 +293,7 @@
         $custDropdown.classList.remove('active');
         $custDropdown.innerHTML = '';
         custActiveIdx = -1;
+        if ($btnCustSelect) $btnCustSelect.classList.remove('open');
     }
 
     function selectCustomerItem(el) {
@@ -362,6 +364,21 @@
         if (!li || li.classList.contains('empty')) return;
         selectCustomerItem(li);
     });
+
+    if ($btnCustSelect) {
+        $btnCustSelect.addEventListener('click', (e) => {
+            e.stopPropagation();
+            // Toggle: nếu dropdown đang mở từ nút select → đóng lại
+            if ($btnCustSelect.classList.contains('open')) {
+                hideCustomerDropdown();
+                return;
+            }
+            $btnCustSelect.classList.add('open');
+            postForm('get_all_customers', {}).then(res => {
+                renderCustomerDropdown(res.data || []);
+            });
+        });
+    }
 
     document.addEventListener('click', (e) => {
         if (!e.target.closest('.wp-customer')) hideCustomerDropdown();

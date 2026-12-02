@@ -33,7 +33,7 @@ function ct_get($id)
  * pr_item_id > 0 = dòng này đã được "Thêm DS đề nghị" (hạng mục đề nghị mua đồ) → nút đổi thành "Gỡ DS đề nghị".
  * $pr_map = [cash_id => item_id] dựng sẵn cho cả loạt (1 truy vấn); null → tra riêng từng dòng.
  */
-function ct_format_history_row($r, $pr_map = null)
+function ct_format_history_row($r, $pr_map = null, $photo_map = null)
 {
     require_once __DIR__ . '/../../../libraries/purchase_request.php';
     $hist_date = history_date_display($r['created_at'] ?? '');
@@ -43,7 +43,12 @@ function ct_format_history_row($r, $pr_map = null)
         pr_ensure_tables();                       // tra riêng 1 dòng (vd get_transaction) — bảng phải có trước
         $pr_item_id = pr_item_id_by_cash((int) $r['id']);
     }
+    // Ảnh đính kèm (view Hình ảnh mua hàng, tab Chi phí). Lỗi ở phần ảnh KHÔNG được làm hỏng lịch sử thu chi.
+    if ($photo_map === null) $photo_map = ct_photo_map([(int) $r['id']]);
+    $ph = $photo_map[(int) $r['id']] ?? null;
     return [
+        'photo_count'      => $ph ? (int) $ph['count'] : 0,
+        'photo_ticket_id'  => $ph ? (int) $ph['ticket_id'] : 0,
         'pr_item_id'       => $pr_item_id,
         'id'               => (int) $r['id'],
         'description'      => $r['description'],
@@ -68,8 +73,26 @@ function ct_get_history($limit = 100)
                             ORDER BY created_at DESC, id DESC
                             LIMIT $limit") ?: [];
     require_once __DIR__ . '/../../../libraries/purchase_request.php';
-    $pr_map = pr_item_ids_by_cash(array_map(static fn($r) => (int) $r['id'], $rows));
-    return array_map(static fn($r) => ct_format_history_row($r, $pr_map), $rows);
+    $ids = array_map(static fn($r) => (int) $r['id'], $rows);
+    $pr_map    = pr_item_ids_by_cash($ids);
+    $photo_map = ct_photo_map($ids);
+    return array_map(static fn($r) => ct_format_history_row($r, $pr_map, $photo_map), $rows);
+}
+
+/**
+ * Số ảnh đính kèm theo từng dòng thu chi -> [cash_id => ['count'=>, 'ticket_id'=>]].
+ * Nghiệp vụ ở libraries/purchase_photos.php. Mọi lỗi nuốt về mảng rỗng: lịch sử thu chi vẫn phải hiện đủ.
+ */
+function ct_photo_map(array $ids)
+{
+    try {
+        require_once __DIR__ . '/../../../libraries/purchase_photos.php';
+        pph_ensure_tables();
+        return pph_cash_counts($ids);
+    } catch (\Throwable $e) {
+        error_log('[cash_transactions] ct_photo_map: ' . $e->getMessage());
+        return [];
+    }
 }
 
 /**
@@ -372,5 +395,12 @@ function ct_delete($id)
     if ($id <= 0) return false;
     db_delete('transactions', "reference_type = 'cash_transactions' AND reference_id = $id");
     db_delete('cash_transactions', "id = $id");
+    // Phiếu ảnh chi phí đã nối với khoản này chỉ mất liên kết (ảnh còn nguyên, nối lại được ở view Hình ảnh mua hàng).
+    try {
+        require_once __DIR__ . '/../../../libraries/purchase_photos.php';
+        pph_unlink_cash($id);
+    } catch (\Throwable $e) {
+        error_log('[cash_transactions] pph_unlink_cash: ' . $e->getMessage());
+    }
     return true;
 }

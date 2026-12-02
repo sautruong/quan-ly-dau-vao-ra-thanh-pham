@@ -29,6 +29,7 @@ $accent = $slip && !empty($slip['accent']) ? (string) $slip['accent'] : '#16a34a
     <link rel="stylesheet" href="<?php echo asset_ver('public/css/global.css'); ?>">
     <link rel="stylesheet" href="<?php echo asset_ver('public/css/shared/app_shell.css'); ?>">
     <link rel="stylesheet" href="<?php echo asset_ver('public/css/shared/history_filter.css'); ?>">
+    <link rel="stylesheet" href="<?php echo asset_ver('public/css/shared/photo_tools.css'); ?>">
     <link rel="stylesheet" href="<?php echo asset_ver('public/css/warehouse/picking_task.css'); ?>">
     <script src="<?php echo asset_ver('public/js/jquery-4.0.0.js'); ?>"></script>
 </head>
@@ -81,6 +82,11 @@ $accent = $slip && !empty($slip['accent']) ? (string) $slip['accent'] : '#16a34a
 
                     <div class="wpk-list" id="wpk-list"></div>
 
+                    <!-- Hàng KHÔNG nằm trong đơn (kho tự thêm): tên + kiện số + ảnh chụp. Chỉ ghi ở phiếu soạn. JS ẩn khi phiếu khoá / xem lại. -->
+                    <div class="wpk-off-add" id="wpk-off-add">
+                        <button type="button" class="wpk-off-btn" id="wpk-off-open"><i class="fa-solid fa-plus"></i> Thêm hàng ngoài luồng</button>
+                    </div>
+
                     <div class="wpk-removed" id="wpk-removed" hidden>
                         <div class="wpk-removed-head"><i class="fa-solid fa-trash-can"></i> Đã gỡ khỏi phiếu <span id="wpk-removed-count"></span></div>
                         <div class="wpk-removed-list" id="wpk-removed-list"></div>
@@ -91,11 +97,15 @@ $accent = $slip && !empty($slip['accent']) ? (string) $slip['accent'] : '#16a34a
                     <div class="wpk-warn" id="wpk-warn" hidden></div>
 
                     <div class="wpk-foot">
-                        <div class="wpk-foot-note">
-                            <span>Ghi chú:</span>
-                            <input type="text" id="wpk-note" value="<?php echo $slip ? wpk_esc($slip['note']) : ''; ?>" placeholder="Nhập ghi chú...">
+                        <!-- Ghi chú CỦA CHI NHÁNH (gõ lúc đặt hàng): chỉ xem, không sửa ở phiếu soạn. Label trên, khung dưới tự cao theo độ dài chuỗi; không có ghi chú thì JS ẩn cả khối. -->
+                        <div class="wpk-foot-note" id="wpk-note-wrap" hidden>
+                            <label for="wpk-note">Ghi chú của chi nhánh</label>
+                            <textarea id="wpk-note" rows="1" readonly tabindex="-1"><?php echo $slip ? wpk_esc($slip['note']) : ''; ?></textarea>
                         </div>
-                        <div class="wpk-foot-sum">Số kiện dự kiến: <b id="wpk-sum"></b></div>
+                        <div class="wpk-foot-sum">
+                            <span class="wpk-foot-sum-lab">Số kiện dự kiến</span>
+                            <b class="wpk-foot-sum-val" id="wpk-sum"></b>
+                        </div>
                         <button type="button" class="wpk-btn wpk-btn-done" id="wpk-finish">
                             <i class="fa-solid fa-circle-check"></i> Soạn xong
                         </button>
@@ -105,7 +115,7 @@ $accent = $slip && !empty($slip['accent']) ? (string) $slip['accent'] : '#16a34a
             <!-- ===== LỊCH SỬ SOẠN HÀNG — dùng khối lọc ngày + phân trang chung ===== -->
             <div class="wpk-history">
                 <div class="history-bar">
-                    <div class="history"><p>Lịch sử soạn hàng</p></div>
+                    <div class="history"><p><span class="wpk-hist-ico" aria-hidden="true"><i class="fa-solid fa-clock-rotate-left"></i></span>Lịch sử soạn hàng</p></div>
                     <div class="history-filter" id="history-filter">
                         <div class="hf-group hf-daterange">
                             <span class="hf-cal-icon"><i class="fa-regular fa-calendar-days"></i></span>
@@ -189,11 +199,62 @@ $accent = $slip && !empty($slip['accent']) ? (string) $slip['accent'] : '#16a34a
     </div>
 
 
+    <!-- SHEET: thông tin khách hàng — điện thoại ẩn khối thông tin ở đầu phiếu, bấm tab khách (hàng chip) mới trượt từ chân màn hình lên.
+         Mỗi mục: label ở trên, thông tin ở dưới. JS đổ dữ liệu từ phiếu đang mở (xem moThongTinKhach trong picking_task.js). -->
+    <div class="wpk-modal-mask wpk-sheet-mask" id="wpk-cust-modal" hidden>
+        <div class="wpk-modal-box wpk-sheet" role="dialog" aria-labelledby="wpk-cust-title">
+            <button type="button" class="wpk-modal-close" data-wpk-close="wpk-cust-modal">&times;</button>
+            <h3 class="wpk-modal-title" id="wpk-cust-title"><i class="fa-solid fa-address-card"></i> Thông tin khách hàng</h3>
+            <div class="wpk-cust-field"><span>Khách hàng</span><b id="wpk-cm-cust"></b></div>
+            <div class="wpk-cust-field"><span>Người nhận</span><b id="wpk-cm-receiver"></b></div>
+            <div class="wpk-cust-field"><span>Địa chỉ</span><b id="wpk-cm-address"></b></div>
+        </div>
+    </div>
+
+    <!-- SHEET: thêm hàng ngoài luồng (điện thoại: trượt từ chân màn hình lên; máy tính: hộp giữa màn hình) -->
+    <div class="wpk-modal-mask wpk-sheet-mask" id="wpk-off-modal" hidden>
+        <div class="wpk-modal-box wpk-sheet" role="dialog" aria-labelledby="wpk-off-title">
+            <button type="button" class="wpk-modal-close" data-wpk-close="wpk-off-modal">&times;</button>
+            <h3 class="wpk-modal-title" id="wpk-off-title"><i class="fa-solid fa-boxes-packing"></i> Thêm hàng ngoài luồng</h3>
+            <p class="wpk-modal-sub">Hàng này chỉ ghi ở phiếu soạn — không cập nhật vào đơn hàng và không sang xuất kho bán hàng.</p>
+
+            <label class="wpk-off-lab" for="wpk-off-name">Tên hàng</label>
+            <input type="text" class="wpk-off-input" id="wpk-off-name" maxlength="255" autocomplete="off" placeholder="Tên tự nhập...">
+
+            <label class="wpk-off-lab" for="wpk-off-kien">Kiện số</label>
+            <input type="number" class="wpk-off-input" id="wpk-off-kien" min="1" step="1" inputmode="numeric" placeholder="Nhập kiện số...">
+
+            <div class="wpk-off-photobar">
+                <button type="button" class="wpk-off-cam" id="wpk-off-cam"><i class="fa-solid fa-camera"></i> Chụp</button>
+                <input type="file" id="wpk-off-file" accept="image/*" capture="environment" multiple hidden>
+            </div>
+            <div class="wpk-off-thumbs" id="wpk-off-thumbs"></div>
+
+            <div class="wpk-modal-foot is-center">
+                <button type="button" class="wpk-mbtn wpk-mbtn-ok wpk-mbtn-wide" id="wpk-off-save">Thêm</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- SHEET: xem ảnh của 1 hàng ngoài luồng (đang soạn: chụp thêm / xoá được; xem lại lịch sử: chỉ xem) -->
+    <div class="wpk-modal-mask wpk-sheet-mask" id="wpk-offph-modal" hidden>
+        <div class="wpk-modal-box wpk-sheet" role="dialog" aria-labelledby="wpk-offph-title">
+            <button type="button" class="wpk-modal-close" data-wpk-close="wpk-offph-modal">&times;</button>
+            <h3 class="wpk-modal-title" id="wpk-offph-title"><i class="fa-regular fa-images"></i> <span id="wpk-offph-name">Hình ảnh</span></h3>
+            <div class="wpk-offph-grid" id="wpk-offph-grid"></div>
+            <div class="wpk-modal-foot is-center" id="wpk-offph-foot">
+                <button type="button" class="wpk-off-cam" id="wpk-offph-cam"><i class="fa-solid fa-camera"></i> Chụp thêm</button>
+                <input type="file" id="wpk-offph-file" accept="image/*" capture="environment" multiple hidden>
+            </div>
+        </div>
+    </div>
+
     <script>
-        window.WPK_SLIP  = <?php echo $slip ? json_encode($slip, JSON_UNESCAPED_UNICODE) : 'null'; ?>;
+        window.WPK_SLIP  =<?php echo $slip ? json_encode($slip, JSON_UNESCAPED_UNICODE) : 'null'; ?>;
         window.WPK_SLIPS = <?php echo json_encode($slips, JSON_UNESCAPED_UNICODE); ?>;
         window.WPK_ME    = <?php echo json_encode(isset($me) ? $me : ['id' => 0], JSON_UNESCAPED_UNICODE); ?>;
     </script>
+    <script src="<?php echo asset_ver('public/js/shared/photo_tools.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/warehouse/picking_task.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/shared/app_shell.js'); ?>"></script>
 </body>

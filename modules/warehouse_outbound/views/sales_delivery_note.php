@@ -64,7 +64,12 @@
                 <div class="wp-custom-imfo">
                     <div class="wp-customer">
                         <label for="customer">Tên khách hàng:</label>
-                        <input type="text" id="customer" autocomplete="off" placeholder="Tìm theo tên khách hàng...">
+                        <div class="wp-customer-input-wrap">
+                            <input type="text" id="customer" autocomplete="off" placeholder="Tìm theo tên khách hàng...">
+                            <button type="button" class="btn-customer-select" id="btn-customer-select" title="Chọn từ danh sách khách hàng">
+                                <i class="fa-solid fa-chevron-down"></i>
+                            </button>
+                        </div>
                         <ul class="customer-dropdown" id="customer-dropdown"></ul>
                     </div>
                     <div class="wp-address">
@@ -84,14 +89,15 @@
                     <!-- Lời nhắc "trước bốc hàng" (Điểm nhắc) áp dụng cho khách hàng vừa chọn -->
                     <div class="wp-branch-reminder" id="wp-branch-reminder" style="display:none;"></div>
                 </div>
+                <div class="wp-journal-col">
+                    <?php render_journal_entry_block('sales_delivery_note', 'wp-journal-entry', true, 'all', 'auto', true); ?>
+                </div>
             </div>
 
             <div class="edit-batch-banner" id="edit-batch-banner" style="display:none;">
                 <span>Đang sửa nhóm: <strong id="edit-batch-label"></strong></span>
                 <a href="#" id="cancel-edit-batch">Hủy</a>
             </div>
-
-            <?php render_journal_entry_block('sales_delivery_note', 'wp-journal-entry', true, 'all', 'auto', true); ?>
 
             <div class="list-sale-product">
                 <table>

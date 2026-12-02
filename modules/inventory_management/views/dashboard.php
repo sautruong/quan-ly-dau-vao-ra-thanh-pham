@@ -103,7 +103,7 @@
             <div class="line"></div>
             <div class="history-bar">
                 <div class="history">
-                    <p>Lịch sử</p>
+                    <p><span class="history-icon"><i class="fa-solid fa-clock-rotate-left"></i></span>Lịch sử</p>
                 </div>
                 <div class="history-filter" id="history-filter">
                 <div class="hf-group hf-daterange">
@@ -158,7 +158,6 @@
             baseUrl: '?mod=inventory_management&controllers=inventory_management&action='
         };
         window.INVENTORY_DATA = {
-            items: <?php echo json_encode($items ?? [], JSON_UNESCAPED_UNICODE); ?>,
             planDate: <?php echo json_encode($plan_date ?? date('d/m/Y')); ?>,
             history: <?php echo json_encode($history ?? [], JSON_UNESCAPED_UNICODE); ?>,
             typeImport: <?php echo json_encode($type_import ?? 'fg_receipt_production'); ?>

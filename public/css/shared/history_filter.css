@@ -285,19 +285,6 @@
         vertical-align: baseline !important;
     }
 
-    /* Nhãn nhỏ phía trên nội dung từng dòng */
-    .history-table td:nth-child(1)::before { content: "Ngày"; }
-    .history-table td:nth-child(2)::before { content: "Diễn giải"; }
-    .history-table td:nth-child(1)::before,
-    .history-table td:nth-child(2)::before {
-        display: block;
-        font-size: 11px;
-        font-weight: 600;
-        text-transform: uppercase;
-        letter-spacing: .3px;
-        color: var(--color-gray-400, #9ca3af);
-        margin-bottom: 2px;
-    }
     .history-table td:nth-child(1) { font-size: 15px !important; font-weight: 700 !important; }
 
     /* Cụm "Thao tác" (Sửa / Xóa) thành hàng nút ở đáy card, CANH PHẢI —

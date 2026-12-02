@@ -13,6 +13,10 @@
 if (!empty($GLOBALS['__app_sidebar_rendered'])) { return; }
 $GLOBALS['__app_sidebar_rendered'] = true;
 
+// Chặn "cảnh trung gian" khi chuyển trang trên điện thoại: ẩn thân trang cho tới khi sẵn sàng (xem layout/app-boot.php).
+// Đặt ở ĐÂY vì sidebar-app.php là thứ ĐẦU TIÊN trong phần thân của mọi view dùng app shell (và cả trang chủ).
+require __DIR__ . '/app-boot.php';
+
 $__sb_user   = function_exists('permission_current_user') ? permission_current_user() : null;
 $__sb_groups = ($__sb_user && function_exists('permission_menu_for_user'))
     ? permission_menu_for_user($__sb_user) : [];
@@ -105,6 +109,8 @@ if ($__sb_admin || $__sb_is_deputy) {
         <a href="<?php echo function_exists('nav_url') ? nav_url('home', 'index', 'index') : '?mod=home&controllers=index&action=index'; ?>" class="app-sb-logo" title="Về trang chủ">
             <img src="public/images/logo/logo_vat_png.png" alt="VUA AN TOÀN">
         </a>
+        <!-- Chỉ hiện ở ngăn kéo điện thoại (CSS ≤900px): nút × đóng menu. Desktop ẩn. -->
+        <button type="button" class="app-sb-close" id="app-sb-close" aria-label="Đóng menu">&times;</button>
     </div>
 
     <div class="app-sb-search" id="app-sb-search">
@@ -169,7 +175,9 @@ if ($__sb_admin || $__sb_is_deputy) {
 <?php if (empty($GLOBALS['__app_sidebar_for_home'])): /* Trang chủ (mobile drawer): bỏ script này, xem modules/home/views/index.php */ ?>
 <script>document.body.classList.add('app-has-sidebar');
 (function(){try{
-    if(localStorage.getItem('app_sb_collapsed')==='1')document.body.classList.add('app-sidebar-collapsed');
+    /* Thu gọn chỉ có nghĩa ở màn rộng (>900px). Ở điện thoại sidebar là NGĂN KÉO đủ chữ — để lớp thu gọn lọt vào thì ngăn kéo
+       chỉ còn dải icon hẹp, không dùng được. */
+    if(localStorage.getItem('app_sb_collapsed')==='1'&&window.matchMedia('(min-width: 901px)').matches)document.body.classList.add('app-sidebar-collapsed');
     /* Dọn tồn dư của tính năng "Giao diện sidebar" đã gỡ — inline style cũ vẫn nằm trên
        <body> ở phiên trước sẽ đè lên bảng màu mới, nên phải xóa cả key lẫn biến. */
     ['app_sb_bg_color','app_sb_text_mode','app_sb_theme'].forEach(function(k){localStorage.removeItem(k);});

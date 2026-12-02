@@ -41,7 +41,8 @@ function ct_je_from_post()
 function cash_transactionsAction()
 {
     load_view('cash_transactions', [
-        'history' => ct_get_history(100),
+        'history'  => ct_get_history(100),
+        'can_edit' => permission_user_can_edit('cash_transactions', 'cash_transactions', 'cash_transactions'),
     ]);
 }
 
@@ -433,4 +434,116 @@ function pr_order_confirmAction()
     $res = pr_order_confirm($user, is_array($ids) ? $ids : [], is_array($adjust) ? $adjust : []);
     $res['counts'] = pr_counts((int) $user['id'], pr_is_approver($user));
     ct_json($res);
+}
+
+/* =====================================================================================
+ *  ẢNH ĐÍNH KÈM khoản thu chi + SỔ NHÀ CUNG CẤP CHI PHÍ — nghiệp vụ: libraries/purchase_photos.php (pph_*)
+ *
+ *  Ảnh đính kèm ở đây chính là "phiếu ảnh" tab Chi phí của view Hình ảnh mua hàng (nối bằng pph_tickets.cash_id), nên ảnh
+ *  thêm ở đây hiện bên đó và ngược lại. Quyền: xem = có view "Nhập thu chi"; ghi = view đó và KHÔNG ở chế độ chỉ xem.
+ * ===================================================================================== */
+
+function ct_pph_boot()
+{
+    require_once __DIR__ . '/../../../libraries/purchase_photos.php';
+    pph_ensure_tables();
+}
+
+/** Chốt chặn + bắt mọi lỗi thành JSON. $write = true: cần quyền ghi của view "Nhập thu chi". */
+function ct_pph_run($write, callable $fn)
+{
+    $user = permission_current_user();
+    if (!$user) ct_json(['ok' => false, 'message' => 'Chưa đăng nhập.']);
+    if (!permission_is_admin($user)) {
+        $view = permission_find_view('cash_transactions', 'cash_transactions', 'cash_transactions');
+        if (!$view || !permission_user_has_view((int) $user['id'], (int) $view['id'])) {
+            ct_json(['ok' => false, 'message' => 'Bạn chưa được cấp quyền dùng chức năng này.']);
+        }
+    }
+    if ($write && !permission_user_can_edit('cash_transactions', 'cash_transactions', 'cash_transactions')) {
+        ct_json(['ok' => false, 'message' => 'Bạn chỉ có quyền xem, không thể ghi/sửa dữ liệu.']);
+    }
+    try {
+        ct_pph_boot();
+        ct_json($fn($user));
+    } catch (\Throwable $e) {
+        error_log('[cash_transactions] ' . $e->getMessage());
+        ct_json(['ok' => false, 'message' => 'Lỗi máy chủ: ' . $e->getMessage()]);
+    }
+}
+
+/** POST: cash_id -> {ok, files[], count} ảnh đính kèm của 1 khoản thu chi. */
+function photos_listAction()
+{
+    ct_pph_run(false, function () {
+        $cid = (int) ($_POST['cash_id'] ?? 0);
+        $files = pph_cash_files($cid);
+        return ['ok' => true, 'files' => $files, 'count' => count($files)];
+    });
+}
+
+/** POST multipart: cash_id, files[] -> thêm ảnh vào khoản thu chi (tự tạo phiếu ảnh chi phí nếu chưa có). */
+function photos_uploadAction()
+{
+    ct_pph_run(true, function ($user) {
+        $cid = (int) ($_POST['cash_id'] ?? 0);
+        if ($cid <= 0 || !ct_get($cid)) return ['ok' => false, 'message' => 'Không tìm thấy phiếu thu chi.'];
+        if (empty($_FILES['files'])) return ['ok' => false, 'message' => 'Chưa có ảnh nào.'];
+        $res = pph_cash_attach($cid, $_FILES['files'], (int) $user['id']);
+        if (!$res['saved']) {
+            return ['ok' => false, 'message' => $res['errors'] ? implode("\n", $res['errors']) : 'Không lưu được ảnh.'];
+        }
+        $files = pph_cash_files($cid);
+        return ['ok' => true, 'saved' => count($res['saved']), 'errors' => $res['errors'],
+                'files' => $files, 'count' => count($files), 'history' => ct_get_history(100)];
+    });
+}
+
+/** POST: cash_id, src ('pph'|'wri'), id -> gỡ 1 ảnh khỏi khoản thu chi (chỉ ảnh thuộc phiếu ảnh đã nối với khoản này). */
+function photos_deleteAction()
+{
+    ct_pph_run(true, function () {
+        $cid = (int) ($_POST['cash_id'] ?? 0);
+        $src = ($_POST['src'] ?? '') === 'wri' ? 'wri' : 'pph';
+        $fid = (int) ($_POST['id'] ?? 0);
+        $mine = null;
+        foreach (pph_cash_files($cid) as $f) {
+            if ($f['src'] === $src && (int) $f['id'] === $fid) { $mine = $f; break; }
+        }
+        if (!$mine) return ['ok' => false, 'message' => 'Không tìm thấy ảnh này ở khoản thu chi.'];
+        pph_file_delete((int) $mine['ticket_id'], $src, $fid);
+        $files = pph_cash_files($cid);
+        return ['ok' => true, 'files' => $files, 'count' => count($files), 'history' => ct_get_history(100)];
+    });
+}
+
+/** GET/POST: toàn bộ sổ nhà cung cấp chi phí (kèm số phiếu ảnh đang dùng). */
+function exp_suppliersAction()
+{
+    ct_pph_run(false, function () {
+        return ['ok' => true, 'suppliers' => pph_expense_suppliers_all()];
+    });
+}
+
+/** POST: id (0 = thêm mới), name, short_name */
+function exp_supplier_saveAction()
+{
+    ct_pph_run(true, function ($user) {
+        $id = (int) ($_POST['id'] ?? 0);
+        $res = $id > 0
+            ? pph_expense_supplier_update($id, $_POST['name'] ?? '', $_POST['short_name'] ?? '')
+            : pph_supplier_create('expense', $_POST['name'] ?? '', $_POST['short_name'] ?? '', (int) $user['id']);
+        if (!empty($res['ok'])) $res['suppliers'] = pph_expense_suppliers_all();
+        return $res;
+    });
+}
+
+/** POST: id -> xoá (chỉ khi chưa có phiếu ảnh nào dùng). */
+function exp_supplier_deleteAction()
+{
+    ct_pph_run(true, function () {
+        $res = pph_expense_supplier_delete((int) ($_POST['id'] ?? 0));
+        if (!empty($res['ok'])) $res['suppliers'] = pph_expense_suppliers_all();
+        return $res;
+    });
 }

@@ -981,6 +981,22 @@
     font-weight: 700;
     color: var(--color-gray-900);
     letter-spacing: 0.3px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.history-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background-color: #d1fae5;
+    color: #15803d;
+    font-size: 13px;
+    flex-shrink: 0;
 }
 
 /* Banner khi đang sửa batch */
@@ -1185,7 +1201,7 @@ label {
     gap: 16px;
     width: 100%;
     flex-wrap: wrap;
-    margin-bottom: 12px;
+    margin-bottom: -12px; /* gap 24px − 12px = 12px tới history-table */
 }
 .history-bar .history { margin-bottom: 0; flex: 0 0 auto; }
 .history-bar .history-filter { margin: 0; }
@@ -1207,31 +1223,72 @@ label {
 .wp-search input { background-color: var(--color-gray-100); }
 .wp-search input:focus { background-color: var(--color-gray-50); }
 /* =====================================================================
-   NUT "DSSP theo ke hoach" (view dashboard) — 5/8/2026
-   .wp-toolbar dung justify-content: space-between. Truoc day chi co 2 con
-   (o tim kiem | chon ngay) nen dep; them nut thanh con thu 3 la 3 phan tu bi
-   DAN DEU va o chon ngay bi keo vao giua. margin-right:auto tren nut = day moi
-   thu PHIA SAU no sang phai -> [tim kiem][nut] ben trai, [ngay ghi] ben phai.
+   NGUOI NHAP o card lich su (30/11/2026) — avatar + ho ten, nam canh TRAI "Sua | Xoa".
+   Chi hien tren dien thoai (<=768px, luc bang lich su doi thanh danh sach card — xem history_filter.css);
+   man hinh rong thi an de cot "Thao tac" van gon. Phieu cu chua luu nguoi ghi thi JS khong tao phan tu nay.
    ===================================================================== */
-.btn-plan-products {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    margin-right: auto;
-    flex: 0 0 auto;
-    padding: 9px 14px;
-    border: 1px solid var(--color-gray-300, #cfd6dd);
-    border-radius: 6px;
-    background: #fff;
-    color: var(--color-gray-700, #33475b);
-    font-size: 13px;
-    font-weight: 600;
-    cursor: pointer;
-    white-space: nowrap;
+.history-table .hist-by { display: none; }
+
+@media (max-width: 768px) {
+    .history-table td.history-actions .hist-by {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        flex: 1 0 100%;              /* nguoi nhap chiem RIENG 1 dong; 2 nut Sua/Xoa nam o dong duoi (xem khoi "NUT SUA/XOA" ben duoi) */
+        margin-right: 0;
+        min-width: 0;
+        max-width: 100%;
+        color: var(--color-gray-600, #4b5563);
+        font-size: 13px;
+        font-weight: 600;
+        line-height: 1;
+    }
+    .history-table .hist-by-av {
+        flex: 0 0 auto;
+        width: 26px; height: 26px;
+        border-radius: 50%;
+        overflow: hidden;
+        display: inline-flex; align-items: center; justify-content: center;
+        background: var(--color-green-soft, #dcfce7);
+        color: var(--color-green-dark, #166534);
+        font-size: 12px; font-weight: 700;
+    }
+    .history-table .hist-by-av img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .history-table .hist-by-name {
+        min-width: 0;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
 }
-.btn-plan-products:hover { border-color: #096926; color: #096926; }
-.btn-plan-products:disabled { opacity: .55; cursor: not-allowed; }
-.btn-plan-products i { font-size: 13px; }
+
+/* =====================================================================
+   NUT SUA / XOA o card lich su (1/12/2026): dien thoai — xuong DONG RIENG o duoi nguoi nhap, moi nut la 1 "nut that"
+   ({icon} Sua · {icon} Xoa) co nen + bo goc, chia deu be ngang. May tinh giu nguyen dang chu "Sua | Xoa" trong bang
+   (icon an, dau | van hien).
+   ===================================================================== */
+.history-actions a i { display: none; }
+
+@media (max-width: 768px) {
+    .history-table td.history-actions { gap: 10px; }
+    .history-table td.history-actions .sep { display: none; }
+    .history-table td.history-actions a {
+        flex: 1 1 0;
+        display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+        min-height: 42px; padding: 0 12px;
+        border-radius: 10px;
+        border: 1px solid #bbf7d0;
+        background: var(--color-green-soft, #dcfce7);
+        color: var(--color-green-dark, #15803d);
+        font-size: 14px; font-weight: 700; text-decoration: none;
+        -webkit-tap-highlight-color: transparent;
+    }
+    .history-table td.history-actions a i { display: inline-block; font-size: 14px; }
+    .history-table td.history-actions a.delete-list-import {
+        border-color: #fecaca;
+        background: #fee2e2;
+        color: #b91c1c;
+    }
+    .history-table td.history-actions a:active { filter: brightness(.96); }
+}
 
 @media (max-width: 768px) {
     /* Search + date picker xếp dọc, mỗi mục full width */
@@ -1357,5 +1414,24 @@ label {
     .search-dropdown {
         max-height: 252px; /* 6 × ~42px */
         -webkit-overflow-scrolling: touch;
+    }
+}
+
+@media (max-width: 768px) {
+    /* Bỏ đường kẻ ngang giữa thanh tìm kiếm và danh sách sản phẩm */
+    .wp-toolbar {
+        border-bottom: none;
+        padding-bottom: 0;
+    }
+    /* Thu hẹp khoảng trống giữa nút Ghi/Sửa và khối Lịch sử:
+       ẩn .line để không chiếm thêm gap 24px; điều chỉnh margin-bottom wp-button
+       sao cho: padding-bottom(0) + margin-bottom(6px) + gap(24px) ≈ 30px */
+    .line {
+        display: none;
+    }
+    .wp-button {
+        margin-top: 4px;
+        padding-bottom: 0;
+        margin-bottom: 6px;
     }
 }

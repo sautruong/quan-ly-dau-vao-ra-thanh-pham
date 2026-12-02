@@ -21,6 +21,10 @@ $bg_slides    = isset($bg_slides) && is_array($bg_slides) ? $bg_slides : [];
     <link rel="stylesheet" href="<?php echo asset_ver('public/css/all.css'); ?>">
     <link rel="stylesheet" href="<?php echo asset_ver('public/css/global.css'); ?>">
     <link rel="stylesheet" href="<?php echo asset_ver('public/css/style_home.css'); ?>">
+    <?php /* Chặn "cảnh trung gian" khi chuyển trang (mobile): ở trang chủ sidebar-app.php nằm SAU header-home và cả mớ markup phía trên
+             (và app_shell.css cũng nạp muộn trong thân trang), mạng chậm thì trình duyệt vẽ nửa trang / khung đen trước khi tới đó
+             -> nhúng app-boot NGAY TRONG <head> (có cờ chống nhúng đôi nên lần gọi ở sidebar-app.php là vô hại). */
+          require LAYOUTPATH . DIRECTORY_SEPARATOR . 'app-boot.php'; ?>
 </head>
 
 <body class="home-body">

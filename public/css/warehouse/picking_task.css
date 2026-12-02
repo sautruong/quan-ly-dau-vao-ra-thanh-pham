@@ -437,27 +437,50 @@
     gap: 10px;
 }
 
+/* Ghi chú CỦA CHI NHÁNH (chỉ xem): label ở trên, khung dưới tự cao theo độ dài chuỗi (JS: tuCaoGhiChu). */
 .wpk-foot-note {
     display: flex;
-    align-items: center;
-    gap: 8px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
 }
+.wpk-foot-note[hidden] { display: none; }
 
-.wpk-foot-note span { font-size: 13px; color: #6b7280; flex: 0 0 auto; }
+.wpk-foot-note label { margin: 0; font-size: 13px; font-weight: 700; color: #6b7280; }
 
-.wpk-foot-note input {
-    flex: 1 1 auto;
-    min-width: 0;
+.wpk-foot-note textarea {
+    display: block;
+    width: 100%;
+    min-height: 38px;
+    box-sizing: border-box;
     border: 1px solid #e5e7eb;
     border-radius: 8px;
-    padding: 7px 10px;
+    padding: 8px 10px;
     font-size: 14px;
+    line-height: 1.45;
     font-family: inherit;
+    color: #111827;
+    background: #f9fafb;
+    resize: none;
+    overflow: hidden;
     outline: none;
+    cursor: default;
 }
 
-.wpk-foot-sum { font-size: 15px; }
-.wpk-foot-sum b { color: var(--wpk-accent); font-size: 17px; }
+/* Số kiện dự kiến: 2 dòng — label ở trên, số kiện ở dưới trong khung. */
+.wpk-foot-sum { display: flex; flex-direction: column; gap: 6px; }
+.wpk-foot-sum-lab { font-size: 13px; font-weight: 700; color: #6b7280; }
+.wpk-foot-sum-val {
+    display: block;
+    padding: 9px 12px;
+    border: 1px solid #d1d5db;
+    border-radius: 10px;
+    background: #fff;
+    color: var(--wpk-accent);
+    font-size: 17px;
+    font-weight: 800;
+    line-height: 1.35;
+}
 
 .wpk-btn {
     border: none;
@@ -962,3 +985,157 @@
 
 /* ---- Khối "Đã gỡ" khi chi nhánh xem nhờ: không có nút phục hồi, chỉ để biết ---- */
 .wpk-removed-item.is-readonly { color: #9ca3af; }
+
+/* =====================================================================
+   "THIẾU TỒN" dạng FAQ (1/12/2026): {chip} Thiếu tồn (N) + mũi tên. Điện thoại: mặc định GẬP, bấm tiêu đề mới xổ danh sách;
+   máy tính: luôn mở (tiêu đề không bấm được, ẩn mũi tên). Trạng thái mở nhớ bằng class .is-open do JS đặt (picking_task.js).
+   ===================================================================== */
+.wpk-warn { padding: 8px 12px; }
+.wpk-warn-toggle {
+    display: flex; align-items: center; gap: 10px; width: 100%;
+    padding: 0; border: 0; background: transparent;
+    font: inherit; color: inherit; text-align: left; cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+.wpk-warn-chip {
+    flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+    width: 30px; height: 30px; border-radius: 10px;
+    background: #fde68a; color: #b45309; font-size: 14px;
+}
+.wpk-warn-title { flex: 1 1 auto; min-width: 0; font-weight: 800; font-size: 14.5px; }
+.wpk-warn-chev { flex: 0 0 auto; color: #b45309; font-size: 13px; transition: transform .18s ease; }
+.wpk-warn.is-open .wpk-warn-chev { transform: rotate(180deg); }
+.wpk-warn-body { padding-top: 8px; }
+@media (max-width: 768px) {
+    .wpk-warn-body { display: none; }
+    .wpk-warn.is-open .wpk-warn-body { display: block; }
+}
+@media (min-width: 769px) {
+    .wpk-warn-toggle { cursor: default; pointer-events: none; }
+    .wpk-warn-chev { display: none; }
+}
+
+/* =====================================================================
+   HÀNG NGOÀI LUỒNG (1/12/2026)
+   ===================================================================== */
+/* Nút "+ Thêm hàng ngoài luồng": canh giữa ngay dưới danh sách hàng. Xanh cố định (màu khách có thể quá nhạt để đọc chữ). */
+.wpk-off-add { display: flex; justify-content: center; margin: 12px 0 4px; }
+.wpk-off-add[hidden] { display: none; }
+.wpk-off-btn {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 10px 20px; border-radius: 999px;
+    border: 1.5px dashed #4ade80; background: #f0fdf4; color: #15803d;
+    font: inherit; font-size: 14px; font-weight: 700; cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+.wpk-off-btn:active { transform: translateY(1px); }
+
+.wpk-tag-off { background: #fff7ed; color: #c2410c; }
+
+/* Nút máy ảnh + số hình ở cuối dòng hàng ngoài luồng (thay chỗ ô số lượng). Chưa có hình -> viền cam nhắc chụp. */
+.wpk-offph {
+    flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    min-width: 58px; padding: 6px 12px; border-radius: 999px;
+    border: 1px solid #bbf7d0; background: #f0fdf4; color: #15803d;
+    font: inherit; font-size: 13px; cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+.wpk-offph b { font-weight: 800; }
+.wpk-offph.is-empty { border-color: #fdba74; background: #fff7ed; color: #c2410c; }
+.wpk-offph.is-flash { animation: wpkOffShake .45s ease 3; }
+@keyframes wpkOffShake { 0%, 100% { transform: none; } 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+.wpk-row.is-newflash { animation: wpkNewRow 1.4s ease; }
+@keyframes wpkNewRow { 0%, 60% { background: #dcfce7; } 100% { background: transparent; } }
+.wpk-hist-items .wpk-offph { min-width: 0; padding: 3px 10px; }
+.wpk-hist-off td { background: #fffaf5; }
+
+/* SHEET (điện thoại: trượt từ chân màn hình lên; máy tính: hộp giữa màn hình) */
+.wpk-sheet { max-width: 440px; max-height: 90vh; overflow-y: auto; }
+@media (max-width: 768px) {
+    .wpk-sheet-mask { align-items: flex-end; padding: 0; }
+    .wpk-sheet {
+        max-width: none; width: 100%;
+        border-radius: 18px 18px 0 0;
+        padding: 18px 16px calc(18px + env(safe-area-inset-bottom, 0px));
+        animation: wpkSheetUp .22s ease-out;
+    }
+}
+@keyframes wpkSheetUp { from { transform: translateY(100%); } to { transform: none; } }
+
+.wpk-off-lab { display: block; margin: 12px 0 5px; font-size: 13px; font-weight: 700; color: #374151; }
+.wpk-off-input {
+    width: 100%; border: 1px solid #e5e7eb; border-radius: 10px; padding: 12px 14px;
+    font: inherit; font-size: 16px;          /* 16px: iOS không tự phóng to khi chạm ô nhập */
+    outline: none; background: #fff;
+}
+.wpk-off-input:focus { border-color: var(--wpk-accent); }
+.wpk-off-photobar { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 16px; }   /* nút Chụp canh giữa (không còn nhãn "Chưa có hình") */
+.wpk-off-cam {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    padding: 11px 20px; border: 0; border-radius: 10px;
+    background: #1a85cc; color: #fff; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+.wpk-off-cam:disabled { opacity: .6; cursor: wait; }
+.wpk-off-thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.wpk-off-thumbs:empty { display: none; }
+.wpk-off-th { position: relative; width: 66px; height: 66px; border-radius: 10px; overflow: hidden; border: 1px solid #e5e7eb; background: #f3f4f6; }
+.wpk-off-th img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.wpk-off-th-x, .wpk-offph-del {
+    position: absolute; top: 3px; right: 3px; width: 22px; height: 22px;
+    border: 0; border-radius: 50%; background: rgba(17, 24, 39, .72); color: #fff;
+    font-size: 15px; line-height: 1; cursor: pointer;
+}
+.wpk-offph-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; }
+.wpk-offph-item { position: relative; aspect-ratio: 1 / 1; border-radius: 12px; overflow: hidden; border: 1px solid #e5e7eb; background: #f3f4f6; cursor: pointer; }
+.wpk-offph-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.wpk-offph-empty { grid-column: 1 / -1; margin: 0; padding: 16px 0; text-align: center; color: #9ca3af; font-size: 14px; }
+#wpk-off-save:disabled { opacity: .65; cursor: wait; }
+
+/* =====================================================================
+   ĐỢT CHỈNH MOBILE 2/12/2026
+   ===================================================================== */
+
+/* ---- Sheet thông tin khách hàng: mỗi mục label ở trên, thông tin ở dưới ---- */
+.wpk-cust-field { padding: 11px 0; border-top: 1px solid #f1f2f4; }
+.wpk-cust-field span {
+    display: block; margin-bottom: 3px;
+    font-size: 12px; font-weight: 700; letter-spacing: .3px; text-transform: uppercase; color: #6b7280;
+}
+.wpk-cust-field b {
+    display: block; font-size: 15px; font-weight: 600; line-height: 1.45; color: #111827;
+    word-break: break-word; white-space: pre-wrap;
+}
+
+/* Icon "i" trên chip đang mở: chỉ điện thoại mới có hành vi bấm-để-xem-khách nên chỉ hiện ở đó. */
+.wpk-chip-info { display: none; font-size: 13px; opacity: .9; }
+
+/* ---- Tiêu đề "Lịch sử soạn hàng": icon tròn viền xanh nhạt ở bên trái (cùng kiểu .history-icon của Nhập sản lượng) ---- */
+.wpk-history .history p {
+    margin: 0; display: flex; align-items: center; gap: 10px;
+    font-size: 18px; font-weight: 700; color: #111827;
+}
+.wpk-hist-ico {
+    flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+    width: 32px; height: 32px; border-radius: 50%;
+    border: 1.5px solid #86efac; background: #d1fae5; color: #15803d; font-size: 14px;
+}
+
+/* ---- Thẻ lịch sử: avatar + họ tên người soạn ở bên phải avatar ---- */
+.wpk-hist-who { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.wpk-ava-name {
+    min-width: 0; font-size: 13px; font-weight: 600; color: #374151;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+@media (max-width: 768px) {
+    /* Khối "Khách hàng / Người nhận / Địa chỉ" ẩn mặc định — bấm tab khách (chip đang mở) mới hiện trong sheet. */
+    .wpk-info { display: none; }
+    .wpk-chip.is-open .wpk-chip-info { display: inline-block; }
+
+    /* Khoảng cách: header → hàng chip = 12px, hàng chip → ô tìm = 12px (đo bằng Edge ở 390px: header cách .wpk-page sẵn 12px
+       nên .wpk-page + .wpk-chips không thêm đệm trên; chip chừa 6px dưới + .wpk-slip margin-top 6px). */
+    .wpk-page { padding-top: 0; }
+    .wpk-chips { padding: 0 0 6px; }
+    .wpk-slip { margin-top: 6px; }
+}

@@ -13,7 +13,8 @@ $classifications      = isset($classifications) && is_array($classifications) ? 
 $deputies             = isset($deputies) && is_array($deputies) ? $deputies : [];
 $view_only_capable_ids = isset($view_only_capable_ids) && is_array($view_only_capable_ids) ? array_map('intval', $view_only_capable_ids) : [];
 $edit_today_capable_ids = isset($edit_today_capable_ids) && is_array($edit_today_capable_ids) ? array_map('intval', $edit_today_capable_ids) : [];
-$cur_admin_name  = trim((string) ($current_admin['fullname'] ?? '')) ?: (string) ($current_admin['username'] ?? '');
+$delete_today_capable_ids = isset($delete_today_capable_ids) && is_array($delete_today_capable_ids) ? array_map('intval', $delete_today_capable_ids) : [];
+$cur_admin_name = trim((string) ($current_admin['fullname'] ?? '')) ?: (string) ($current_admin['username'] ?? '');
 $cur_admin_uname = (string) ($current_admin['username'] ?? '');
 ?>
 <!DOCTYPE html>
@@ -81,6 +82,7 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
             background: #f0f3f7; padding: 8px 12px; border-bottom: 1px solid #d8dde3;
         }
         .group-head .gname { font-weight: 700; font-size: 13px; }
+        .group-head .gname .gname-menu { font-weight: 600; color: #6b7280; margin-left: 4px; }
         /* Checkbox + "Chọn cả nhóm" canh giữa theo chiều dọc (ngang bằng nhau). */
         .group-head label {
             display: inline-flex; align-items: center; gap: 6px; line-height: 1;
@@ -91,6 +93,11 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
         .view-item { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 13px; margin-bottom: 0; }
         .view-item input { width: 16px; height: 16px; cursor: pointer; }
         .view-item label { cursor: pointer; margin-bottom: 0; }
+        /* Dòng có "Sửa/Xóa trong ngày": các ô nằm trong .view-toggles — vừa thì ở cùng dòng với tên view (canh phải như cũ),
+           không vừa thì cả cụm xuống dòng dưới, và nếu cụm vẫn quá rộng thì từng ô tự xuống dòng (không bị cắt). */
+        .view-item.has-day { flex-wrap: wrap; row-gap: 2px; }
+        .view-item.has-day .view-toggles { margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px 10px; min-width: 0; }
+        .view-item.has-day .view-toggles .view-only-toggle { margin-left: 0; }
         .view-item .view-only-toggle { margin-left: auto; display: flex; align-items: center; gap: 4px; font-size: 12px; color: #b8860b; white-space: nowrap; }
         .view-item .view-only-toggle input {
             appearance: none; -webkit-appearance: none;
@@ -111,6 +118,10 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
         .view-item .edit-today-toggle { margin-left: 10px; color: #096926; }
         .view-item .edit-today-toggle input { border-color: #096926; }
         .view-item .edit-today-toggle input:checked { background: #096926; }
+        /* "Xóa trong ngày" (1/12/2026) — màu ĐỎ: hành động xóa, phải khác hẳn "Sửa trong ngày" (xanh lá) nằm sát bên. */
+        .view-item .delete-today-toggle { margin-left: 10px; color: #b91c1c; }
+        .view-item .delete-today-toggle input { border-color: #b91c1c; }
+        .view-item .delete-today-toggle input:checked { background: #b91c1c; }
         /* "Database" — màu xanh dương để phân biệt hẳn với 2 ô kia (vàng: chỉ xem, xanh lá: sửa trong ngày) */
         .view-item .check-db-toggle { margin-left: 10px; color: #2563eb; }
         .view-item .check-db-toggle input { border-color: #2563eb; }
@@ -351,10 +362,12 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
                     <?php endif; ?>
                     <?php foreach ($groups as $gname => $items):
                         $gname_esc = htmlspecialchars((string) $gname, ENT_QUOTES, 'UTF-8');
+                        // Menu bên trái đổi tên một số nhóm (vd NHẬP NGUYÊN VẬT LIỆU hiện là "MUA HÀNG") — ghi kèm để tìm view cho dễ.
+                        $gname_menu = permission_group_display_label((string) $gname);
                     ?>
                         <div class="group-card">
                             <div class="group-head">
-                                <span class="gname"><?php echo $gname_esc; ?></span>
+                                <span class="gname"><?php echo $gname_esc; ?><?php if ($gname_menu !== (string) $gname): ?> <small class="gname-menu">· menu: <?php echo htmlspecialchars($gname_menu, ENT_QUOTES, 'UTF-8'); ?></small><?php endif; ?></span>
                                 <label><input type="checkbox" class="group-check"> Chọn cả nhóm</label>
                             </div>
                             <div class="group-body">
@@ -363,10 +376,18 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
                                     $label = htmlspecialchars((string) $v['label'], ENT_QUOTES, 'UTF-8');
                                     $can_view_only = in_array($vid, $view_only_capable_ids, true);
                                     $can_edit_today = in_array($vid, $edit_today_capable_ids, true);
+                                    $can_delete_today = in_array($vid, $delete_today_capable_ids, true);
+                                    // Nút chuông "nhắc nhập sản lượng" chỉ của view Nhập sản lượng — không được lọt sang view khác có "Sửa trong ngày".
+                                    $is_output_view = (($v['module'] ?? '') === 'inventory_management' && ($v['action'] ?? '') === 'dashboard');
+                                    $is_photo_view  = (($v['module'] ?? '') === 'purchase_photos');
                                 ?>
-                                    <div class="view-item">
+                                    <?php /* Dòng có "Sửa/Xóa trong ngày" có tới 4-5 ô nên cột hẹp (màn 1366px) cắt mất ô cuối: gom các ô vào
+                                             một cụm cho phép xuống dòng thay vì tràn ra ngoài rồi bị che (.view-item.has-day ở CSS). */
+                                          $has_day = $can_edit_today || $can_delete_today; ?>
+                                    <div class="view-item<?php echo $has_day ? ' has-day' : ''; ?>">
                                         <input type="checkbox" class="view-check" id="v<?php echo $vid; ?>" value="<?php echo $vid; ?>">
                                         <label for="v<?php echo $vid; ?>"><?php echo $label; ?></label>
+                                        <?php if ($has_day): ?><span class="view-toggles"><?php endif; ?>
                                         <?php if ($can_view_only): ?>
                                         <label class="view-only-toggle">
                                             <input type="checkbox" class="view-only-check" data-view="<?php echo $vid; ?>"> Chỉ xem
@@ -392,10 +413,26 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
                                           không "Chỉ xem" thì user vốn đã sửa được mọi ngày.
                                         */ ?>
                                         <label class="view-only-toggle edit-today-toggle"
-                                               title="Chỉ dùng kèm &quot;Chỉ xem&quot;: cho nhập và sửa dữ liệu của NGÀY HÔM NAY, các ngày trước chỉ xem">
+                                               title="<?php echo $is_photo_view
+                                                   ? 'Chỉ dùng kèm &quot;Chỉ xem&quot;: cho tạo phiếu mới và sửa phiếu LẬP HÔM NAY; sang ngày hôm sau phiếu bị khoá, chỉ xem'
+                                                   : 'Chỉ dùng kèm &quot;Chỉ xem&quot;: cho nhập và sửa dữ liệu của NGÀY HÔM NAY, các ngày trước chỉ xem'; ?>">
                                             <input type="checkbox" class="edit-today-check" data-view="<?php echo $vid; ?>" disabled>
                                             Sửa trong ngày
                                         </label>
+                                        <?php endif; ?>
+                                        <?php if ($can_delete_today): ?>
+                                        <?php /*
+                                          "Xóa trong ngày" (1/12/2026) — cũng là CỬA HẸP từ "Chỉ xem", ĐỘC LẬP với "Sửa trong ngày":
+                                          cho xóa phiếu LẬP HÔM NAY, qua ngày là khoá. Máy chủ chặn theo ngày lập phiếu (pph_deny ở
+                                          purchase_photosController), không chỉ ẩn nút.
+                                        */ ?>
+                                        <label class="view-only-toggle delete-today-toggle"
+                                               title="Chỉ dùng kèm &quot;Chỉ xem&quot;: cho xóa phiếu LẬP HÔM NAY; sang ngày hôm sau phiếu bị khoá, không xóa được">
+                                            <input type="checkbox" class="delete-today-check" data-view="<?php echo $vid; ?>" disabled>
+                                            Xóa trong ngày
+                                        </label>
+                                        <?php endif; ?>
+                                        <?php if ($is_output_view): ?>
                                         <?php /*
                                           Nhắc nhở nhập sản lượng — cấu hình TOÀN HỆ THỐNG (giờ nhắc,
                                           chuông/chat), không phải quyền của riêng user đang chọn. Vì vậy
@@ -406,6 +443,7 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
                                             <i class="fa-solid fa-bell"></i>
                                         </button>
                                         <?php endif; ?>
+                                        <?php if ($has_day): ?></span><?php endif; ?>
                                     </div>
                                 <?php endforeach; ?>
                             </div>
@@ -835,6 +873,8 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
         var viewOnlyChecks = Array.prototype.slice.call(document.querySelectorAll('.view-only-check'));
         /* "Sửa trong ngày" (5/8/2026) — chỉ bật được KHI "Chỉ xem" đang bật. */
         var editTodayChecks = Array.prototype.slice.call(document.querySelectorAll('.edit-today-check'));
+        /* "Xóa trong ngày" (1/12/2026) — cũng chỉ bật được KHI "Chỉ xem" đang bật, độc lập với "Sửa trong ngày". */
+        var deleteTodayChecks = Array.prototype.slice.call(document.querySelectorAll('.delete-today-check'));
         /* "Database" (7/8/2026) — DOC LAP voi "Chi xem", chi khoa khi chua cap view. */
         var checkDbChecks = Array.prototype.slice.call(document.querySelectorAll('.check-db-check'));
 
@@ -851,6 +891,7 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
             viewChecks.forEach(function (c) { c.checked = on; });
             viewOnlyChecks.forEach(function (c) { c.checked = false; });
             editTodayChecks.forEach(function (c) { c.checked = false; });
+            deleteTodayChecks.forEach(function (c) { c.checked = false; });
             checkDbChecks.forEach(function (c) { c.checked = false; });
             syncGroupChecks();
         }
@@ -865,10 +906,14 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
         function checkDbCheckFor(viewId) {
             return checkDbChecks.filter(function (c) { return c.dataset.view === String(viewId); })[0];
         }
+        function deleteTodayCheckFor(viewId) {
+            return deleteTodayChecks.filter(function (c) { return c.dataset.view === String(viewId); })[0];
+        }
         function syncViewOnlyAvailability() {
             viewChecks.forEach(function (c) {
                 var voc = viewOnlyCheckFor(c.value);
                 var etc = editTodayCheckFor(c.value);
+                var dtc = deleteTodayCheckFor(c.value);
                 if (voc) {
                     if (!c.checked) { voc.checked = false; }
                     voc.disabled = !c.checked;
@@ -879,6 +924,12 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
                     var allow = c.checked && voc && voc.checked;
                     if (!allow) { etc.checked = false; }
                     etc.disabled = !allow;
+                }
+                /* "Xóa trong ngày": cùng điều kiện — cần view được cấp VÀ "Chỉ xem" đang bật. */
+                if (dtc) {
+                    var allowDel = c.checked && voc && voc.checked;
+                    if (!allowDel) { dtc.checked = false; }
+                    dtc.disabled = !allowDel;
                 }
                 /* "Database" KHÔNG phụ thuộc "Chỉ xem" — chỉ cần view được cấp là bật được. */
                 var cdc = checkDbCheckFor(c.value);
@@ -921,6 +972,10 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
         viewOnlyChecks.forEach(function (c) {
             c.addEventListener('change', function () { dirty = true; });
         });
+        /* Tick/bỏ "Sửa trong ngày" / "Xóa trong ngày" cũng là chỉnh dở: không để vòng đồng bộ 5 giây nạp đè lên. */
+        editTodayChecks.concat(deleteTodayChecks).forEach(function (c) {
+            c.addEventListener('change', function () { dirty = true; });
+        });
         syncViewOnlyAvailability();
 
         var adminOnlyCard = document.querySelector('.admin-only-group');
@@ -930,7 +985,7 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
             adminOnlyCard.style.display = isDep ? '' : 'none';
         }
 
-        function applyViewIds(ids, viewOnlyIds, editTodayIds, checkDbIds) {
+        function applyViewIds(ids, viewOnlyIds, editTodayIds, checkDbIds, deleteTodayIds) {
             var set = {};
             (ids || []).forEach(function (id) { set[String(id)] = true; });
             viewChecks.forEach(function (c) { c.checked = !!set[c.value]; });
@@ -940,6 +995,9 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
             var etSet = {};
             (editTodayIds || []).forEach(function (id) { etSet[String(id)] = true; });
             editTodayChecks.forEach(function (c) { c.checked = !!etSet[c.dataset.view]; });
+            var dtSet = {};
+            (deleteTodayIds || []).forEach(function (id) { dtSet[String(id)] = true; });
+            deleteTodayChecks.forEach(function (c) { c.checked = !!dtSet[c.dataset.view]; });
             var cdSet = {};
             (checkDbIds || []).forEach(function (id) { cdSet[String(id)] = true; });
             checkDbChecks.forEach(function (c) { c.checked = !!cdSet[c.dataset.view]; });
@@ -994,7 +1052,7 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
                 .then(function (r) { return r.json(); })
                 .then(function (res) {
                     if (!res || !res.ok) { showToast((res && res.message) || 'Không tải được quyền', true); return; }
-                    applyViewIds(res.view_ids || [], res.view_only_ids || [], res.edit_today_ids || [], res.check_db_ids || []);
+                    applyViewIds(res.view_ids || [], res.view_only_ids || [], res.edit_today_ids || [], res.check_db_ids || [], res.delete_today_ids || []);
                     permArea.classList.remove('disabled-area');
                     btnSave.disabled = false;
                     syncable = true;
@@ -1017,6 +1075,7 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
             viewChecks.forEach(function (c) { if (c.checked) fd.append('view_ids[]', c.value); });
             viewOnlyChecks.forEach(function (c) { if (c.checked && !c.disabled) fd.append('view_only_ids[]', c.dataset.view); });
             editTodayChecks.forEach(function (c) { if (c.checked && !c.disabled) fd.append('edit_today_ids[]', c.dataset.view); });
+            deleteTodayChecks.forEach(function (c) { if (c.checked && !c.disabled) fd.append('delete_today_ids[]', c.dataset.view); });
             checkDbChecks.forEach(function (c) { if (c.checked && !c.disabled) fd.append('check_db_ids[]', c.dataset.view); });
 
             btnSave.disabled = true;
@@ -1045,7 +1104,7 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
                     var remote = {};
                     (res.view_ids || []).forEach(function (id) { if (visibleIds[String(id)]) remote[String(id)] = true; });
                     if (setsDiffer(remote, baseline)) {
-                        applyViewIds(res.view_ids || [], res.view_only_ids || [], res.edit_today_ids || [], res.check_db_ids || []);
+                        applyViewIds(res.view_ids || [], res.view_only_ids || [], res.edit_today_ids || [], res.check_db_ids || [], res.delete_today_ids || []);
                         showToast('Đã đồng bộ thay đổi phân quyền từ người khác');
                     }
                 })

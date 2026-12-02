@@ -69,6 +69,7 @@
      *  5 nguyên vật liệu. Nhưng CHỈ chạy lúc mở phiếu — xem chú thích đầu tệp.
      * ===================================================================== */
     function rowGroup(it) {
+        if (it.item_type === 'offflow' || it.off_flow) return 6;     // hàng ngoài luồng luôn nằm CUỐI danh sách
         if (it.item_type === 'material') return 5;
         var ops = Number(it.ops_qty) || 0;
         var whole = Number(it.kien_whole) || 0;
@@ -108,8 +109,16 @@
      *  VẼ
      * ===================================================================== */
 
+    /** Nút "máy ảnh + số hình" của dòng hàng ngoài luồng: bấm để xem / chụp thêm. Chưa có hình -> viền cam nhắc chụp. */
+    function nutAnhHtml(it) {
+        var n = (it.photos || []).length;
+        return '<button type="button" class="wpk-offph' + (n ? '' : ' is-empty') + '" title="' + (n ? 'Xem hình đính kèm' : 'Chưa có hình — bấm để chụp') + '">' +
+            '<i class="fa-solid fa-camera"></i><b>' + n + '</b></button>';
+    }
+
     function rowHtml(it) {
         var locked = !!it.picked;
+        var isOff = (it.item_type === 'offflow') || !!it.off_flow;
         var qtyText = rawMode[it.id] ? num(it.qty_actual) : (it.kien_text || '');
         // KHACH: nhà máy vừa đổi số bốc thực tế -> hiện số CŨ (gạch, nhỏ) dưới số MỚI ~30s.
         var chg = (KHACH && qtyChangeMap[it.id]) ? qtyChangeMap[it.id] : null;
@@ -117,7 +126,8 @@
         if (it.pack_label) sub.push(esc(it.pack_label));
         if (it.inv_kien) sub.push('TK: ' + esc(it.inv_kien));
         if (it.item_type === 'material') sub.push('<span class="wpk-tag">NVL</span>');
-        if (it.added_by_staff) sub.push('<span class="wpk-tag wpk-tag-add">kho thêm</span>');
+        if (isOff) sub.push('<span class="wpk-tag wpk-tag-off">ngoài luồng</span>');
+        else if (it.added_by_staff) sub.push('<span class="wpk-tag wpk-tag-add">kho thêm</span>');
 
         var warn = it.is_short
             ? '<i class="fa-solid fa-triangle-exclamation wpk-short" title="Thiếu tồn: cần ' + num(it.qty_actual) + ', tồn ' + num(it.stock) + '"></i>'
@@ -143,7 +153,7 @@
                     '</div>' +
                     '<div class="wpk-qty-wrap">' +
                       '<label class="wpk-chk is-lock"><input type="checkbox" checked disabled><span></span></label>' +
-                      '<span class="wpk-qty">' + esc(qtyText) + '</span>' +
+                      (isOff ? nutAnhHtml(it) : '<span class="wpk-qty">' + esc(qtyText) + '</span>') +
                     '</div>' +
                   '</div>' +
                 '</div>';
@@ -162,7 +172,7 @@
                 '</div>' +
                 '<div class="wpk-qty-wrap">' +
                   '<label class="wpk-chk"><input type="checkbox" class="wpk-picked"' + (locked ? ' checked' : '') + '><span></span></label>' +
-                  (chg
+                  (isOff ? nutAnhHtml(it) : chg
                     ? '<span class="wpk-qty wpk-qty-changed' + (quyDoiDuoc(it) ? '' : ' is-plain') + '" title="Vừa được nhà máy điều chỉnh">' +
                         '<span class="wpk-qty-new">' + esc(qtyText) + '</span>' +
                         '<span class="wpk-qty-old">' + esc(chg.old) + '</span>' +
@@ -208,7 +218,8 @@
         $('#wpk-slip').toggleClass('is-locked', !editable()).toggleClass('is-readonly', CHIXEM || KHACH);
         // Xem lại phiếu cũ / chi nhánh xem nhờ: giấu ô thêm hàng, nút dưới đổi thành "Chi tiết".
         $('#wpk-toolbar').toggle(!CHIXEM && !KHACH);
-        $('#wpk-note').prop('readonly', CHIXEM || KHACH);
+        // Nút "+ Thêm hàng ngoài luồng" dưới danh sách: chỉ khi thao tác được (không xem lại lịch sử / không phải chi nhánh / phiếu chưa chốt hẳn).
+        $('#wpk-off-add').toggle(!CHIXEM && !KHACH && !Number(SLIP.synced));
         // Chi nhánh không có quyền CHỐT phiếu ("Soạn xong") nhưng VẪN được bấm "Chi tiết" khi
         // đang xem lại 1 phiếu trong lịch sử (CHIXEM) — nút chỉ thật sự ẩn khi KHACH ở màn "đang
         // soạn" hiện tại (không có gì để họ bấm chốt).
@@ -259,15 +270,29 @@
         var shorts = dongSong().filter(function (i) { return i.is_short; });
         var $w = $('#wpk-warn');
         if (!shorts.length || CHIXEM) { $w.attr('hidden', true).empty(); return; }
+        /* FAQ "{chip} Thiếu tồn (N)": trên điện thoại MẶC ĐỊNH GẬP, bấm tiêu đề mới xổ danh sách (CSS .wpk-warn.is-open); máy tính vẫn
+           luôn mở. Trạng thái gập/mở nhớ ở biến warnOpen vì renderSummary chạy lại sau mỗi lần tích / poll — không nhớ thì đang xổ lại bị gập. */
         // Mỗi mặt hàng MỘT DÒNG — gộp hết vào một dòng dài thì đứng bốc hàng không đọc nổi.
-        $w.removeAttr('hidden').html(
-            '<div class="wpk-warn-head"><i class="fa-solid fa-triangle-exclamation"></i> Thiếu tồn</div>' +
+        $w.removeAttr('hidden').toggleClass('is-open', warnOpen).html(
+            '<button type="button" class="wpk-warn-toggle" aria-expanded="' + (warnOpen ? 'true' : 'false') + '">' +
+                '<span class="wpk-warn-chip"><i class="fa-solid fa-triangle-exclamation"></i></span>' +
+                '<span class="wpk-warn-title">Thiếu tồn (' + shorts.length + ')</span>' +
+                '<i class="fa-solid fa-chevron-down wpk-warn-chev"></i>' +
+            '</button>' +
+            '<div class="wpk-warn-body">' +
             shorts.map(function (i) {
                 return '<div class="wpk-warn-line"><b>' + esc(i.product_name) + '</b>' +
                     '<span>tồn ' + num(i.stock) + ' ' + esc(i.unit || '') + '</span></div>';
-            }).join('')
+            }).join('') +
+            '</div>'
         );
     }
+    var warnOpen = false;
+    $(document).on('click', '.wpk-warn-toggle', function () {
+        warnOpen = !warnOpen;
+        $('#wpk-warn').toggleClass('is-open', warnOpen);
+        $(this).attr('aria-expanded', warnOpen ? 'true' : 'false');
+    });
 
     /* ---- Chip chọn phiếu: nhiều phiếu cùng lúc, bộ đếm cập nhật ngay khi tích ---- */
     function renderChips() {
@@ -289,6 +314,8 @@
                 '<span class="wpk-chip-name">' + esc(s.label) + '</span>' +
                 '<span class="wpk-chip-count">' + pk + '/' + tot + '</span>' +
                 (done ? '<i class="fa-solid fa-circle-check"></i>' : '') +
+                // Điện thoại: bấm lại chip đang mở -> xem thông tin khách (khối thông tin ở đầu phiếu đã ẩn). Icon chỉ hiện ở chip đang mở, trên điện thoại (CSS).
+                (mo ? '<i class="fa-solid fa-circle-info wpk-chip-info" title="Xem thông tin khách hàng"></i>' : '') +
                 (ME.is_admin ? '<span class="wpk-chip-del" title="Gỡ phiếu soạn này">&times;</span>' : '') +
                 '</button>';
         }).join(''));
@@ -528,15 +555,25 @@
         }, 2000);
     });
 
-    /* ----- Ghi chú ----- */
-    var noteTimer = null;
-    $(document).on('input', '#wpk-note', function () {
-        var v = $(this).val();
-        clearTimeout(noteTimer);
-        noteTimer = setTimeout(function () {
-            $.post(BASE + 'save_note', { slip_id: slipId(), note: v }, null, 'json');
-        }, 900);
-    });
+    /* ----- Ghi chú CỦA CHI NHÁNH (chỉ xem) -----
+       Ghi chú này là chuỗi chi nhánh gõ lúc đặt hàng, chép vào phiếu khi gửi xuống kho — kho chỉ ĐỌC, không sửa
+       (trước đây là ô nhập tự lưu, đã bỏ). Khung dưới label tự cao theo độ dài chuỗi; không có ghi chú thì ẩn cả khối.
+       Câu mặc định hệ thống gán cho đơn nhà máy tự nhập tay KHÔNG phải ghi chú của ai nên cũng ẩn (giống card đơn hàng). */
+    var GHI_CHU_MAC_DINH = 'Đơn thủ công (nhà máy tự nhập)';
+    function tuCaoGhiChu() {
+        var el = document.getElementById('wpk-note');
+        if (!el || el.offsetParent === null) return;       // đang ẩn (chưa có phiếu / khối ghi chú ẩn) -> không đo được
+        el.style.height = 'auto';
+        el.style.height = (el.scrollHeight + (el.offsetHeight - el.clientHeight)) + 'px';   // + phần viền
+    }
+    function dungGhiChu() {
+        var v = String((SLIP && SLIP.note) || '').trim();
+        if (v === GHI_CHU_MAC_DINH) v = '';
+        $('#wpk-note').val(v);
+        $('#wpk-note-wrap').prop('hidden', v === '');
+        if (v !== '') tuCaoGhiChu();
+    }
+    $(window).on('resize', tuCaoGhiChu);
 
     /* =====================================================================
      *  THÊM HÀNG VÀO PHIẾU — gõ ra gợi ý, mũi tên chọn, Enter/Tab xác nhận.
@@ -603,6 +640,15 @@
             alert('Còn ' + left.length + ' mặt hàng chưa tích bốc đủ. Tích hết mới gọi là soạn xong.');
             return;
         }
+        // HÀNG NGOÀI LUỒNG: có thì phải đính kèm ÍT NHẤT 1 hình (máy chủ cũng chặn lại — wh_finish_slip). Báo rõ để biết phải làm gì.
+        var offLive = dongSong().filter(function (i) { return i.off_flow || i.item_type === 'offflow'; });
+        if (offLive.length && !offLive.some(function (i) { return (i.photos || []).length > 0; })) {
+            alert('Phiếu có hàng ngoài luồng (' + offLive.slice(0, 5).map(function (i) { return i.product_name; }).join(', ') + (offLive.length > 5 ? '…' : '') +
+                  ') nhưng chưa có hình ảnh đính kèm.\n\nBấm vào biểu tượng máy ảnh ở dòng hàng ngoài luồng để chụp ít nhất 1 hình, rồi bấm "Soạn xong" lại.');
+            $('.wpk-offph.is-empty').addClass('is-flash');
+            setTimeout(function () { $('.wpk-offph').removeClass('is-flash'); }, 1600);
+            return;
+        }
         var $btn = $(this).prop('disabled', true);
         $.post(BASE + 'finish_slip', { slip_id: slipId() }, null, 'json')
             .done(function (res) {
@@ -627,7 +673,7 @@
         $('#wpk-cust').text((SLIP.customer_short && String(SLIP.customer_short).trim()) || SLIP.customer_name || '');
         $('#wpk-receiver').text([SLIP.receiver, SLIP.phone].filter(Boolean).join(' - '));
         $('#wpk-address').text(SLIP.address || '');
-        $('#wpk-note').val(SLIP.note || '');
+        dungGhiChu();
         $('#wpk-slip').attr('data-slip-id', SLIP.id);
         var mau = SLIP.accent || '#16a34a';
         var page = document.querySelector('.wpk-page');
@@ -647,6 +693,7 @@
             SLIP = res.slip;
             if (res.slips) SLIPS = res.slips;
             rawMode = {};
+            warnOpen = false;                   // mở phiếu mới: "Thiếu tồn" quay về trạng thái gập
             $('#wpk-kien').removeAttr('data-groups');
             $('#wpk-empty').attr('hidden', true);
             $('#wpk-slip').removeAttr('hidden');
@@ -656,8 +703,24 @@
             window.scrollTo({ top: 0, behavior: 'smooth' });
         });
     }
+    /* ----- Điện thoại: bấm tab khách hàng (chip của phiếu ĐANG HIỆN) -> sheet thông tin khách hàng -----
+       Khối "Khách hàng / Người nhận / Địa chỉ" ở đầu phiếu bị ẩn trên điện thoại (CSS) cho đỡ chật; muốn xem thì bấm chip.
+       Chip phiếu khác vẫn là chuyển phiếu như cũ. Máy tính: khối thông tin luôn hiện, chip không mở sheet. */
+    function laDienThoai() {
+        return !!(window.matchMedia && window.matchMedia('(max-width: 768px)').matches);
+    }
+    function moThongTinKhach() {
+        if (!SLIP) return;
+        var ten = (SLIP.customer_short && String(SLIP.customer_short).trim()) || SLIP.customer_name || '';
+        var nguoiNhan = [SLIP.receiver, SLIP.phone].filter(Boolean).join(' - ');
+        $('#wpk-cm-cust').text(ten || '—');
+        $('#wpk-cm-receiver').text(nguoiNhan || '—');
+        $('#wpk-cm-address').text(SLIP.address || '—');
+        $('#wpk-cust-modal').removeAttr('hidden');
+    }
     $(document).on('click', '.wpk-chip', function () {
         var id = Number($(this).data('slip-id')) || 0;
+        if (id && SLIP && id === slipId() && laDienThoai()) { moThongTinKhach(); return; }
         // Đang xem lịch sử thì bấm lại chính chip đó cũng phải quay về chế độ soạn.
         if (!id || (id === slipId() && !CHIXEM)) return;
         moPhieu(id);
@@ -691,6 +754,12 @@
         if (!list || !list.length) return '<span class="wpk-ava-none">—</span>';
         return '<span class="wpk-ava-group">' + list.map(function (u) { return avatarHtml(u); }).join('') + '</span>';
     }
+    /** Họ tên người soạn (cạnh phải avatar ở thẻ lịch sử); nhiều người thì nối bằng dấu phẩy. */
+    function tenNguoiSoanHtml(list) {
+        if (!list || !list.length) return '';
+        var ten = list.map(function (u) { return u.name || u.username || ''; }).filter(Boolean).join(', ');
+        return ten ? '<span class="wpk-ava-name" title="' + esc(ten) + '">' + esc(ten) + '</span>' : '';
+    }
 
     function loadHistory() {
         var $body = $('#wpk-hist-body');
@@ -722,7 +791,8 @@
                             '<span>' + r.lines + ' SP</span>' +
                             '<span><b>' + esc(chuoiKien({ text: r.kien, weight: r.weight })) + '</b></span>' +
                         '</div>' +
-                        '<div class="wpk-hist-bot">' + avatarsHtml(r.pickers) +
+                        '<div class="wpk-hist-bot">' +
+                            '<div class="wpk-hist-who">' + avatarsHtml(r.pickers) + tenNguoiSoanHtml(r.pickers) + '</div>' +
                             (ME.is_admin ? '<button type="button" class="wpk-hist-del" title="Xoá phiếu soạn"><i class="fa-solid fa-trash-can"></i></button>' : '') +
                         '</div>' +
                         '</div>';
@@ -779,7 +849,10 @@
                     qty_order: it.order, qty_actual: it.pick,
                     kien_text: it.kien, order_kien: '', kien_group: it.group,
                     picked: true, removed: false, added_by_staff: false,
-                    item_type: it.type || 'product',
+                    // Hàng ngoài luồng (bản chụp lúc báo xong): giữ cờ + ảnh để xem lại được từ lịch sử.
+                    off_flow: !!Number(it.off || 0),
+                    photos: (it.photos || []).map(function (u) { return { id: 0, url: u }; }),
+                    item_type: Number(it.off || 0) ? 'offflow' : (it.type || 'product'),
                     ops_qty: Number(it.ops) || 0,
                     kien_whole: Number(it.whole) || 0,
                     kien_rem: Number(it.rem) || 0,
@@ -803,6 +876,7 @@
             CHIXEM = true;
             SLIP = slipTuLichSu(res.data);
             rawMode = {};
+            warnOpen = false;
             $('#wpk-kien').removeAttr('data-groups');
             dungThongTinPhieu();
             $('#wpk-empty').attr('hidden', true);
@@ -826,8 +900,16 @@
             '<div><span>Địa chỉ:</span><b>' + esc(d.address || '—') + '</b></div>' +
             (d.note ? '<div><span>Ghi chú:</span><b>' + esc(d.note) + '</b></div>' : '')
         );
-        $('#wpk-hist-items').html((s.items || []).map(function (it) {
+        $('#wpk-hist-items').html((s.items || []).map(function (it, idx) {
             var lech = Number(it.pick) - Number(it.order);
+            // Hàng ngoài luồng: nhãn + nút xem hình (chỉ có tên + kiện, không có số lượng / chênh lệch).
+            if (Number(it.off || 0)) {
+                var np = (it.photos || []).length;
+                return '<tr class="wpk-hist-off">' +
+                    '<td>' + esc(it.name) + ' <span class="wpk-tag wpk-tag-off">ngoài luồng</span>' + (it.group != null ? ' <span class="wpk-grp-badge">' + it.group + '</span>' : '') + '</td>' +
+                    '<td colspan="3"><button type="button" class="wpk-offph' + (np ? '' : ' is-empty') + '" data-hist-idx="' + idx + '"><i class="fa-solid fa-camera"></i><b>' + np + '</b></button></td>' +
+                    '</tr>';
+            }
             return '<tr>' +
                 '<td>' + esc(it.name) + (it.group != null ? ' <span class="wpk-grp-badge">' + it.group + '</span>' : '') + '</td>' +
                 '<td>' + num(it.order) + '</td>' +
@@ -851,6 +933,168 @@
     $(document).on('click', '#wpk-hist-close', function () { $('#wpk-hist-modal').attr('hidden', true); });
     $(document).on('click', '#wpk-hist-modal', function (e) {
         if (e.target === this) $(this).attr('hidden', true);
+    });
+
+    /* =====================================================================
+     *  HÀNG NGOÀI LUỒNG (1/12/2026)
+     * ---------------------------------------------------------------------
+     *  Kho đóng thêm hàng KHÔNG nằm trong đơn: gõ tên + đánh kiện số + chụp ảnh (nhiều ảnh, bấm "Chụp" lặp lại trước khi "Thêm").
+     *  Dòng mới nằm chung danh sách (cuối cùng), chỉ ghi ở phiếu soạn; "Cập nhật đơn hàng" và xuất kho bán hàng KHÔNG lấy nó.
+     *  "Soạn xong" cần ít nhất 1 ảnh đính kèm. Ảnh xem lại được ở dòng hàng (máy ảnh + số hình) cả khi mở phiếu từ Lịch sử.
+     *  Ảnh phone chụp 3-8 MB nên thu nhỏ ở trình duyệt trước khi gửi (PhotoTools.downscale) — vừa nhanh qua 4G vừa không vượt
+     *  post_max_size của máy chủ.
+     * ===================================================================== */
+    var offFiles = [];       // File[] đã chụp trong sheet "Thêm", chờ gửi
+    var offThumbUrls = [];   // object URL của thumb (thu hồi khi dọn)
+    var offPhItem = null;    // id dòng đang xem trong sheet ảnh
+
+    function thuNhoAnh(file) {
+        return (window.PhotoTools && window.PhotoTools.downscale) ? window.PhotoTools.downscale(file) : Promise.resolve(file);
+    }
+    /** FileList -> Promise<File[]> chỉ gồm ảnh, đã thu nhỏ. */
+    function docAnh(fileList) {
+        var arr = Array.prototype.slice.call(fileList || []).filter(function (f) { return !f.type || /^image\//.test(f.type); });
+        return Promise.all(arr.map(thuNhoAnh));
+    }
+    function timDongAny(id) {
+        var r = ((SLIP && SLIP.items) || []).filter(function (x) { return String(x.id) === String(id); });
+        return r[0] || null;
+    }
+    function galleryAnh(photos, i) {
+        if (!window.PhotoTools || !window.PhotoTools.gallery) return;
+        window.PhotoTools.gallery((photos || []).map(function (p) { return { url: p.url, is_image: true, name: '' }; }), i || 0);
+    }
+
+    /** POST multipart (ảnh) — trả lỗi bằng alert như post(); res.slip thì vẽ lại cả phiếu. */
+    function postForm(action, fd, done, fail) {
+        $.ajax({ url: BASE + action, type: 'POST', data: fd, processData: false, contentType: false, dataType: 'json' })
+            .done(function (res) {
+                if (!res || !res.ok) { if (fail) fail(); alert((res && res.msg) || 'Không lưu được.'); return; }
+                if (res.slip) { SLIP = res.slip; renderAll(); }
+                if (done) done(res);
+                if (res.upload_errors && res.upload_errors.length) alert('Có ảnh chưa tải lên được:\n' + res.upload_errors.join('\n'));
+            })
+            .fail(function () { if (fail) fail(); alert('Lỗi mạng / máy chủ.'); });
+    }
+
+    /* ---- Sheet "Thêm hàng ngoài luồng" ---- */
+    function veThumbsThem() {
+        offThumbUrls.forEach(function (u) { try { URL.revokeObjectURL(u); } catch (e) {} });
+        offThumbUrls = offFiles.map(function (f) { return URL.createObjectURL(f); });
+        $('#wpk-off-thumbs').html(offThumbUrls.map(function (u, i) {
+            return '<div class="wpk-off-th" data-i="' + i + '"><img src="' + u + '" alt=""><button type="button" class="wpk-off-th-x" title="Bỏ hình này">&times;</button></div>';
+        }).join(''));
+    }
+    function datLaiSheetThem() {
+        offFiles = [];
+        $('#wpk-off-name').val('');
+        $('#wpk-off-kien').val('');
+        veThumbsThem();
+    }
+    $(document).on('click', '#wpk-off-open', function () {
+        if (!SLIP || CHIXEM || KHACH) return;
+        datLaiSheetThem();
+        $('#wpk-off-modal').removeAttr('hidden');
+        setTimeout(function () { $('#wpk-off-name').trigger('focus'); }, 60);
+    });
+    $(document).on('click', '#wpk-off-cam', function () { document.getElementById('wpk-off-file').click(); });
+    $(document).on('change', '#wpk-off-file', function () {
+        var inp = this;
+        docAnh(inp.files).then(function (arr) {
+            arr.forEach(function (f) { offFiles.push(f); });
+            inp.value = '';
+            veThumbsThem();
+        });
+    });
+    $(document).on('click', '.wpk-off-th-x', function () {
+        var i = Number($(this).closest('.wpk-off-th').data('i'));
+        if (isNaN(i)) return;
+        offFiles.splice(i, 1);
+        veThumbsThem();
+    });
+    $(document).on('keydown', '#wpk-off-name, #wpk-off-kien', function (e) {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        if (this.id === 'wpk-off-name') $('#wpk-off-kien').trigger('focus'); else $('#wpk-off-save').trigger('click');
+    });
+    $(document).on('click', '#wpk-off-save', function () {
+        // jQuery 4 đã BỎ $.trim — dùng String.prototype.trim.
+        var name = String($('#wpk-off-name').val() || '').trim();
+        if (!name) { alert('Hãy nhập tên hàng ngoài luồng.'); $('#wpk-off-name').trigger('focus'); return; }
+        var raw = String($('#wpk-off-kien').val() || '').trim();
+        if (raw !== '' && (isNaN(Number(raw)) || Number(raw) <= 0 || Math.floor(Number(raw)) !== Number(raw))) {
+            alert('Kiện số phải là số nguyên lớn hơn 0, hoặc để trống.');
+            $('#wpk-off-kien').trigger('focus');
+            return;
+        }
+        var fd = new FormData();
+        fd.append('slip_id', slipId());
+        fd.append('name', name);
+        fd.append('group', raw);
+        offFiles.forEach(function (f, i) { fd.append('photos[]', f, f.name || ('anh_' + (i + 1) + '.jpg')); });
+        var $btn = $(this).prop('disabled', true).text('Đang thêm…');
+        var xong = function () { $btn.prop('disabled', false).text('Thêm'); };
+        postForm('add_offflow', fd, function (res) {
+            xong();
+            dongModal('wpk-off-modal');
+            datLaiSheetThem();
+            // Dòng mới nằm cuối danh sách: cuộn tới + nháy sáng để thấy nó đã vào phiếu.
+            var $row = $('.wpk-row[data-id="' + res.new_item_id + '"]');
+            if ($row.length) {
+                $row[0].scrollIntoView({ block: 'center', behavior: 'smooth' });
+                $row.addClass('is-newflash');
+                setTimeout(function () { $row.removeClass('is-newflash'); }, 1400);
+            }
+        }, xong);
+    });
+
+    /* ---- Sheet xem / chụp thêm ảnh của 1 hàng ngoài luồng ---- */
+    function veSheetAnh() {
+        var it = offPhItem != null ? timDongAny(offPhItem) : null;
+        if (!it) { dongModal('wpk-offph-modal'); return; }
+        var ds = it.photos || [], sua = editable();
+        $('#wpk-offph-name').text(it.product_name || 'Hình ảnh');
+        $('#wpk-offph-grid').html(ds.length ? ds.map(function (p, i) {
+            return '<div class="wpk-offph-item" data-i="' + i + '"><img src="' + esc(p.url) + '" alt="" loading="lazy">' +
+                (sua && Number(p.id) ? '<button type="button" class="wpk-offph-del" data-pid="' + Number(p.id) + '" title="Xoá hình">&times;</button>' : '') + '</div>';
+        }).join('') : '<p class="wpk-offph-empty">Chưa có hình nào.</p>');
+        $('#wpk-offph-foot').toggle(sua);
+    }
+    $(document).on('click', '.wpk-row .wpk-offph', function () {
+        offPhItem = $(this).closest('.wpk-row').data('id');
+        veSheetAnh();
+        $('#wpk-offph-modal').removeAttr('hidden');
+    });
+    // Mở phiếu cũ từ lịch sử -> bảng "Chi tiết": bấm máy ảnh xem thẳng ảnh đã chụp lúc báo xong.
+    $(document).on('click', '#wpk-hist-items .wpk-offph', function () {
+        var it = lichSuDangXem && lichSuDangXem.snapshot && (lichSuDangXem.snapshot.items || [])[Number($(this).data('hist-idx'))];
+        var ds = it ? (it.photos || []).map(function (u) { return { url: u }; }) : [];
+        if (!ds.length) { alert('Phiếu này không có hình đính kèm.'); return; }
+        galleryAnh(ds, 0);
+    });
+    $(document).on('click', '#wpk-offph-grid .wpk-offph-item img', function () {
+        var it = timDongAny(offPhItem);
+        if (it) galleryAnh(it.photos, Number($(this).closest('.wpk-offph-item').data('i')) || 0);
+    });
+    $(document).on('click', '.wpk-offph-del', function (e) {
+        e.stopPropagation();
+        var pid = Number($(this).data('pid')) || 0;
+        if (!pid || !confirm('Xoá hình này?')) return;
+        postForm('delete_offflow_photo', (function () { var f = new FormData(); f.append('photo_id', pid); return f; })(), function () { veSheetAnh(); });
+    });
+    $(document).on('click', '#wpk-offph-cam', function () { document.getElementById('wpk-offph-file').click(); });
+    $(document).on('change', '#wpk-offph-file', function () {
+        var inp = this, id = Number(offPhItem) || 0;
+        if (!id) return;
+        docAnh(inp.files).then(function (arr) {
+            inp.value = '';
+            if (!arr.length) return;
+            var fd = new FormData();
+            fd.append('item_id', id);
+            arr.forEach(function (f, i) { fd.append('photos[]', f, f.name || ('anh_' + (i + 1) + '.jpg')); });
+            var $b = $('#wpk-offph-cam').prop('disabled', true);
+            postForm('offflow_photos', fd, function () { $b.prop('disabled', false); veSheetAnh(); }, function () { $b.prop('disabled', false); });
+        });
     });
 
     /* =====================================================================
@@ -991,7 +1235,7 @@
     $(function () {
         if (SLIP && SLIP.accent) document.documentElement.style.setProperty('--wpk-accent', SLIP.accent);
         renderChips();
-        if (SLIP) { chotThuTu(); renderAll(); }
+        if (SLIP) { chotThuTu(); renderAll(); dungGhiChu(); }
         loadHistory();
         batPoll();
         // Quay lại tab thì hỏi server ngay, khỏi đợi hết nhịp.

@@ -2,6 +2,8 @@
 // Dùng lại helper/queries kế hoạch SX dài ngày của module production_staff
 // (ltp_build_upcoming_days, ltp_get_items_grouped, ltp_weekday_vi).
 require_once __DIR__ . '/../../production_staff/models/production_staffModel.php';
+// Phản hồi của nhà máy vào ghi chú đơn (hiện ở "Lịch sử đặt hàng của tôi").
+require_once __DIR__ . '/../../../libraries/order_feedback.php';
 
 function construct()
 {
@@ -45,14 +47,30 @@ function order_historyAction()
     $per  = isset($_GET['per']) ? (int) $_GET['per'] : 20;
     if (!in_array($per, [10, 20, 50, 100], true)) $per = 20;
     $uid = sf_current_user_id();
+    $history = sf_get_history($page, $per, $uid);
     load_view('order_history', [
-        'history'    => sf_get_history($page, $per, $uid),
+        'history'    => $history,
+        // Emoji + tin phản hồi của nhà máy vào ghi chú từng đơn của tôi (chỉ để đọc).
+        'feedback'   => ofb_load(array_map(static fn($r) => (int) $r['id'], (array) ($history['rows'] ?? [])), $uid),
         // Cột tồn kho bên trái của view "Chỉnh sửa đơn hàng" (dùng chung _order_panel.php).
         'product_groups' => sf_get_products_grouped_by_category(),
         'page_title' => 'Lịch Sử đặt hàng nhà máy',
         // Cùng cài đặt ẩn cột với "Đơn hiện tại" (chung 1 panel, chung 1 user).
         'hidden_cols' => sf_get_hidden_cols($uid),
     ]);
+}
+
+/* AJAX: chi nhánh (CHÍNH người đặt đơn) trả lời phản hồi của nhà máy ở ghi chú đơn của mình. POST order_id, text.
+   Kiểm quyền nằm trong ofb_reply_branch(): đúng người đặt đơn + nhà máy đã phản hồi. Nhà máy nhận chuông. Trả bản phản hồi mới của đơn. */
+function note_feedback_replyAction()
+{
+    header('Content-Type: application/json; charset=utf-8');
+    $uid = sf_current_user_id();
+    $oid = isset($_POST['order_id']) ? (int) $_POST['order_id'] : 0;
+    $r   = ofb_reply_branch($oid, $uid, (string) ($_POST['text'] ?? ''));
+    if (empty($r['ok'])) { echo json_encode($r, JSON_UNESCAPED_UNICODE); return; }
+    $all = ofb_load([$oid], $uid);
+    echo json_encode(['ok' => true, 'fb' => $all[$oid]], JSON_UNESCAPED_UNICODE);
 }
 
 /* AJAX: xóa nhiều đơn khỏi lịch sử (tick nhiều dòng rồi bấm "Xóa"). POST ids = "1,2,3". */

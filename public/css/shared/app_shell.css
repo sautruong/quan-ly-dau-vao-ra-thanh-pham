@@ -451,6 +451,7 @@ body.app-sidebar-collapsed .app-sb-group { position: relative; }
 .app-header-burger:hover { background: var(--app-gray-100); color: var(--app-green); }
 /* Nút Quay lại + nút Trang chủ của header kiểu app: CHỈ dùng trên mobile (bật ở @media 768px). */
 .app-header-back, .app-header-home { display: none; }
+.app-header-sbtoggle { display: none; }          /* nút Sidebar cạnh Trang chủ — chỉ mobile, bật ở @media 768px */
 .app-header-title {
     margin: 0;
     font-size: 22px;
@@ -492,6 +493,9 @@ body.app-sidebar-collapsed .app-sb-group { position: relative; }
 
 /* Mục "Database" trong menu 6 chấm CHỈ dùng trên mobile — desktop đã có icon riêng cạnh chuông. */
 .app-tools-item-cdb { display: none; }
+
+/* Nút "…" gom các nút phụ của header (mobile, app_shell.js mục 5e tự dựng) — ngoài mobile luôn ẩn. */
+.app-header-more { display: none; }
 
 /* Nút gom Reset/In/Share (KHSX) — do app_shell.js tạo trên mobile; desktop giữ nguyên inline */
 .app-actions { display: contents; }
@@ -1488,6 +1492,7 @@ body .btn-check-db:not(.app-cdb-icon) { display: none; }
 /* =====================================================================
    RESPONSIVE
    ===================================================================== */
+.app-sb-close { display: none; }                  /* nút × của ngăn kéo — chỉ hiện ở ≤900px (khối dưới) */
 @media (max-width: 900px) {
     .app-sidebar {
         transform: translateX(-100%);
@@ -1498,6 +1503,26 @@ body .btn-check-db:not(.app-cdb-icon) { display: none; }
         box-shadow: var(--app-shadow);
     }
     body.app-sidebar-mobile-open .app-sidebar { transform: translateX(0); }
+    /* NGĂN KÉO MENU ở các view (1/12/2026, nút Sidebar cạnh Trang chủ): nền mờ phía sau (bấm vào nền = bấm ra ngoài sidebar ->
+       app_shell.js tự đóng), khoá cuộn trang nền, vuốt trong ngăn kéo không kéo theo trang, và nút × đóng ở góc. Trang chủ có
+       nền mờ riêng (header_home.css, không có lớp app-has-sidebar) nên không bị vẽ 2 lớp. */
+    body.app-has-sidebar.app-sidebar-mobile-open::before {
+        content: ''; position: fixed; inset: 0;
+        background: rgba(15, 23, 42, .5); z-index: 999;
+    }
+    html:has(body.app-sidebar-mobile-open) { overflow: hidden; }
+    .app-sidebar, .app-sb-nav { overscroll-behavior: contain; }
+    .app-sb-brand { position: relative; }
+    .app-sb-close {
+        display: flex; align-items: center; justify-content: center;
+        position: absolute; top: 50%; right: 12px; transform: translateY(-50%);
+        width: 38px; height: 38px; padding: 0;
+        border: 0; border-radius: 50%;
+        background: var(--app-gray-100); color: var(--app-gray-700);
+        font-size: 24px; line-height: 1; cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+    }
+    .app-sb-close:hover, .app-sb-close:active { background: #fee2e2; color: #dc2626; }
     body.app-has-sidebar #wrapper,
     body.app-has-sidebar.app-sidebar-collapsed #wrapper { padding-left: 16px !important; }
     .app-header-burger { display: flex; }
@@ -1527,7 +1552,16 @@ body .btn-check-db:not(.app-cdb-icon) { display: none; }
        view nào tự khóa overflow riêng bằng !important thì tự quản lý cuộn nội bộ. */
     html, body { height: auto; min-height: 100%; overflow-x: hidden; overflow-y: auto; }
     body { display: block; }
+    /* NGUYÊN NHÂN GỐC của "layout nhảy lộn xộn khi chuyển trang" (1/12/2026): global.css đặt html { display:flex; align-items:center }
+       (khung 1 màn hình cho desktop). Ở điện thoại mình chỉ gỡ height/overflow của html, còn flex + canh GIỮA vẫn còn nên <body> ngắn
+       hơn màn hình bị canh giữa theo chiều dọc: lúc trang mới tải được nửa chừng thì tiêu đề nằm giữa màn hình rồi nhảy lên đầu khi
+       nội dung tới (CLS 0,38–0,41), và trang ngắn bị đẩy xuống ~60px ngay cả ở trạng thái cuối. html phải là khối thường. */
+    html { display: block; }
     #wrapper { height: auto; min-height: 100%; overflow: visible; }
+    /* Trang HR (global.css: #sidebar-right { padding: 20px 40px }) bị thụt 80px hai bên ở điện thoại -> header chỉ còn ~284px / 390px, cụm nút
+       bên phải bị gãy dòng (anh hỏi "có phải do margin phải không" 2/12/2026 — đúng một phần). Hồ sơ sản phẩm đã tự bỏ đệm này ở mobile
+       (R2-10, list.css / detail.css); đưa về chung cho mọi trang dùng #sidebar-right. Chỉ bỏ đệm TRÁI/PHẢI, giữ nguyên đệm trên/dưới. */
+    #sidebar-right { padding-left: 0; padding-right: 0; }
 
     /* ---- NỀN TRANG Ở GIAO DIỆN SÁNG = TRẮNG cho thoáng (mobile, chủ chốt 27/11: "các trang khác cũng thế") ----
        Trước đây vài trang phủ nền XÁM lên khung nội dung (.content xám + thẻ trắng nổi lên: Docs, Sheets, Quản lý
@@ -1540,6 +1574,9 @@ body .btn-check-db:not(.app-cdb-icon) { display: none; }
     body:not(.app-view-dark),
     body:not(.app-view-dark) #wrapper,
     body:not(.app-view-dark) #wrapper > .content { background: #fff !important; }
+    /* Giao diện TỐI: nền html cũng #181818 như body. Trước đây html lộ màu ĐEN của global.css thành 2 dải trên + dưới trang ngắn (vì bị
+       canh giữa dọc); từ khi html là khối thường (trang bám đầu màn hình) thì cả dải đen dồn xuống đáy — nên tô cho liền một tông. */
+    html:has(body.app-view-dark) { background: #181818; }
 
     .app-header {
         padding-top: calc(env(safe-area-inset-top, 0px) + 6px);
@@ -1583,6 +1620,55 @@ body .btn-check-db:not(.app-cdb-icon) { display: none; }
         text-align: left; font-size: 18px;
     }
     .app-header:not(.dd2-app-header) .app-header-home  { order: 0; }
+    /* NÚT SIDEBAR ngay bên phải nút Trang chủ (hàng 2): bấm mở ngăn kéo menu để chuyển nhanh sang view khác.
+       Cùng order với Trang chủ -> thứ tự DOM quyết định (header-app.php đặt nó SAU nút Trang chủ). */
+    .app-header-sbtoggle {
+        display: flex; align-items: center; justify-content: center; flex: 0 0 auto;
+        width: 42px; height: 42px; padding: 0;
+        border: 0; border-radius: 50%; background: transparent;
+        color: var(--app-gray-700); font-size: 23px; cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+    }
+    .app-header-sbtoggle:hover, .app-header-sbtoggle:active,
+    body.app-sidebar-mobile-open .app-header-sbtoggle { background: var(--app-gray-100); color: var(--app-green-dark); }
+    .app-header:not(.dd2-app-header) .app-header-sbtoggle { order: 0; }
+    .dd2-app-header .app-header-sbtoggle { order: -1; }
+
+    /* ---- HEADER MOBILE CHỈ GIỮ: Trang chủ · Sidebar · chuông · avatar (2/12/2026, anh chốt) ----
+       Các nút phụ còn lại (đồng hồ ngày giờ, Database, Reset, "Thêm …"): CÓ HƠN 2 NÚT -> gom hết vào nút "…"
+       (app_shell.js mục 5e). Trước đó hàng 2 hay bị gãy: nút phụ + chuông + avatar không đủ chỗ nên rơi xuống dòng riêng,
+       còn Trang chủ/Sidebar bị canh giữa theo khối 2 dòng -> khoảng trống lớn. */
+    /* Hộp rỗng còn sót sau khi JS lấy nút Database ra: đệm 8px 20px của nó chiếm ~44px hàng 2 vô ích -> bỏ hộp (con nếu có vẫn xếp bình thường) */
+    .app-header:not(.dd2-app-header) .app-header-right > .cdb-actions { display: contents; }
+    /* Nút gốc đã gom vào menu "…" (vẫn nằm nguyên trong DOM để mục menu .click() vào được) */
+    .app-header-right > .app-more-hidden { display: none !important; }
+    .app-header-more.is-on { display: block; position: relative; flex: 0 0 auto; }
+    .app-more-btn {
+        display: flex; align-items: center; justify-content: center;
+        width: 42px; height: 42px; padding: 0;
+        border: 1px solid transparent; border-radius: 50%;
+        background: transparent; color: var(--app-gray-700);
+        font-size: 20px; cursor: pointer; -webkit-tap-highlight-color: transparent;
+    }
+    .app-more-btn:hover, .app-more-btn:active,
+    .app-header-more.is-open .app-more-btn { background: var(--app-gray-100); border-color: var(--app-gray-200); }
+    .app-more-menu {
+        display: none;
+        position: absolute; top: calc(100% + 8px); right: 0;
+        min-width: 200px; max-width: calc(100vw - 32px);
+        padding: 6px; background: #fff;
+        border: 1px solid var(--app-gray-200); border-radius: 12px;
+        box-shadow: var(--app-shadow); z-index: 3000;
+    }
+    .app-header-more.is-open .app-more-menu { display: block; }
+    .app-more-item {
+        display: flex; align-items: center; gap: 10px; width: 100%;
+        padding: 12px; border: 0; background: transparent; cursor: pointer;
+        border-radius: 8px; font-size: 14px; color: var(--app-gray-700); text-align: left;
+        -webkit-tap-highlight-color: transparent;
+    }
+    .app-more-item:hover, .app-more-item:active { background: var(--app-gray-100); }
+    .app-more-item i { width: 20px; text-align: center; font-size: 16px; color: var(--app-gray-500); }
     /* flex:1 1 0 + wrap: cụm phải nhận đúng phần còn lại của hàng 2 và tự xuống dòng bên trong
        nếu view đẩy thêm nút to lên header (vd "Thêm nhân sự" của hr/list) — không để cả cụm
        rớt xuống hàng 3 và để nút Trang chủ trơ trọi một mình. */
@@ -1804,7 +1890,7 @@ body .btn-check-db:not(.app-cdb-icon) { display: none; }
        ===================================================================== */
     body.app-view-dark :is(.app-header:not(.dd2-app-header), .home-header) :is(
         .app-bell-dropdown, .app-cal-dropdown, .app-todo-dropdown, .app-remind-dropdown, .app-user-dropdown,
-        .app-tools-menu, .app-actions .header-actions, .app-modal-box, .home-search-pop
+        .app-tools-menu, .app-more-menu, .app-actions .header-actions, .app-modal-box, .home-search-pop
     ),
     /* Modal "Cài đặt hệ thống" của sidebar (admin): nằm TRONG #wrapper (đã loại khỏi vùng lọc) hoặc, ở trang chủ,
        là con trực tiếp của <body> (trang chủ tắt bộ lọc ở header_home.css) */
@@ -1818,7 +1904,7 @@ body .btn-check-db:not(.app-cdb-icon) { display: none; }
     /* Ảnh thật (avatar, ảnh đính kèm) trong các popup: đảo lại để không ra âm bản */
     body.app-view-dark :is(.app-header:not(.dd2-app-header), .home-header) :is(
         .app-bell-dropdown, .app-cal-dropdown, .app-todo-dropdown, .app-remind-dropdown, .app-user-dropdown,
-        .app-tools-menu, .app-actions .header-actions, .app-modal-box, .home-search-pop
+        .app-tools-menu, .app-more-menu, .app-actions .header-actions, .app-modal-box, .home-search-pop
     ) img,
     body.app-view-dark #wrapper > .app-modal .app-modal-box img,
     html.home-html body.app-view-dark > .app-modal .app-modal-box img {
@@ -1947,6 +2033,22 @@ body.app-view-dark .app-view-theme-btn:hover,
 body.app-view-dark .app-user-btn:hover {
     background: #2a2d2e;
     border-color: #3c3c3c;
+}
+/* Nút "…" (gom nút phụ header) và nút Sidebar ở mobile: trạng thái chạm/mở cũng phải theo nền tối — nếu không là vòng tròn TRẮNG
+   (--app-gray-100 vẫn sáng) che mất icon sáng của header tối. */
+body.app-view-dark .app-more-btn:hover,
+body.app-view-dark .app-more-btn:active,
+body.app-view-dark .app-header-more.is-open .app-more-btn,
+body.app-view-dark .app-header-sbtoggle:hover,
+body.app-view-dark .app-header-sbtoggle:active,
+body.app-view-dark.app-sidebar-mobile-open .app-header-sbtoggle,
+body.app-view-dark .app-header-back:hover,
+body.app-view-dark .app-header-back:active,
+body.app-view-dark .app-header-home:hover,
+body.app-view-dark .app-header-home:active {
+    background: #2a2d2e;
+    border-color: #3c3c3c;
+    color: #f5f5f5;
 }
 .app-perm-toast.is-warn { background: #9a2c2c; }
 

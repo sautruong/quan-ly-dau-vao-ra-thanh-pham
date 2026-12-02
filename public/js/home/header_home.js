@@ -269,7 +269,7 @@
         btn.addEventListener('click', function (e) {
             e.stopPropagation();
             var open = wrap.classList.toggle('is-open');
-            if (open) { input.value = ''; results.innerHTML = ''; setTimeout(function () { input.focus(); }, 30); }
+            if (open) { input.value = ''; results.innerHTML = ''; input.focus(); }
         });
         wrap.addEventListener('click', function (e) { e.stopPropagation(); });
         document.addEventListener('click', function () { wrap.classList.remove('is-open'); });

@@ -1,0 +1,95 @@
+/* pph_cash.css — ảnh đính kèm + sổ nhà cung cấp chi phí ở view Nhập thu chi (JS: public/js/cash_transactions/pph_cash.js).
+   Dùng chung hộp thoại/nút của photo_tools.css và .pph-* ở purchase_photos.css khi cần — nên khai báo lại các lớp cần thiết ở đây
+   (view này không nạp purchase_photos.css). */
+
+/* ---------- ô tải ảnh trong form ---------- */
+.ct-photos-box { width: 100%; max-width: 720px; margin: 0 auto; }
+.ct-photos-label { margin-bottom: 6px; font-size: 14px; font-weight: 700; color: var(--color-gray-700, #374151); }
+.ct-photos-label small { font-weight: 500; color: var(--color-gray-500, #6b7280); }
+.ct-photos-box .wp-invoice-upload { margin: 0; }
+.ct-photos-box .iu-dropzone { padding: 14px; border-radius: 12px; }
+.ct-photos-hint { margin: 0 0 10px !important; font-size: 13px !important; }
+.ct-photos-btns { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; }
+.ct-photos-box .iu-dropzone .ct-photo-cam-btn i { display: inline; margin: 0; font-size: inherit; color: inherit; }
+.ct-photo-cam-btn {
+    display: none; align-items: center; gap: 8px; padding: 6px 16px; border: 0; border-radius: 8px;
+    background: var(--color-blue, #1a85cc); color: #fff; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+@media (pointer: coarse), (max-width: 768px) {
+    .ct-photo-cam-btn { display: inline-flex; min-height: 44px; font-size: 15px; padding: 0 20px; border-radius: 12px; }
+    .ct-photos-box .iu-btn-choose { min-height: 44px; padding: 0 20px; border-radius: 12px; font-size: 15px; }
+    .ct-photos-hint { display: none; }
+}
+
+/* ---------- cột "Hình ảnh" ở Lịch sử (cạnh trái cột Thao tác) ---------- */
+.history-table td.ct-photos, .history-table .ct-photos-th { text-align: center; white-space: nowrap; width: 1%; }
+.ct-photo-open {
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    min-height: 30px; padding: 3px 10px; border: 1px dashed var(--color-gray-300, #d1d5db); border-radius: 999px;
+    background: #fff; color: var(--color-gray-500, #6b7280); font-size: 12.5px; font-weight: 700; cursor: pointer;
+}
+.ct-photo-open:hover { border-color: var(--color-green, #16a34a); color: var(--color-green-dark, #15803d); }
+.ct-photo-open.has { border-style: solid; border-color: #86efac; background: #f0fdf4; color: var(--color-green-dark, #15803d); }
+.ct-photo-none { color: var(--color-gray-300, #d1d5db); }
+
+@media (max-width: 768px) {
+    /* Card lịch sử trên điện thoại (history_filter.css): ô ảnh là 1 dòng riêng, canh trái, có nhãn nhỏ như các ô khác. */
+    .history-table td.ct-photos { text-align: left !important; width: 100% !important; }
+    .history-table td.ct-photos::before {
+        content: "Hình ảnh"; display: block; margin-bottom: 4px;
+        font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .3px; color: var(--color-gray-400, #9ca3af);
+    }
+    .ct-photo-open { min-height: 40px; padding: 4px 14px; font-size: 14px; }
+}
+
+/* Nút "Danh sách nhà cung cấp" nằm cạnh "Lịch sử"; máy tính: đẩy nhóm bộ lọc sang phải, điện thoại: nút ở mép phải. */
+@media (min-width: 769px) {
+    .history-bar .ct-supplier-book-btn { margin-right: auto; }
+}
+
+/* ---------- hộp xem ảnh của 1 khoản thu chi ---------- */
+.ct-ph-sub { margin: 0 0 10px; font-size: 14px; font-weight: 600; color: var(--color-gray-700, #374151); word-break: break-word; }
+.ct-ph-muted { margin: 0; color: var(--color-gray-500, #6b7280); font-size: 13.5px; }
+.ct-ph-tip { margin-right: auto; align-self: center; font-size: 12px; color: var(--color-gray-500, #6b7280); }
+.ct-ph-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; }
+.ct-ph-item { position: relative; aspect-ratio: 1 / 1; }
+.ct-ph-th { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; padding: 0; border: 1px solid #e5e7eb; border-radius: 12px; overflow: hidden; background: #f3f4f6; cursor: pointer; }
+.ct-ph-th img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ct-ph-file { text-decoration: none; }
+.ct-ph-file i { font-size: 30px; color: #b91c1c; }
+.ct-ph-x { position: absolute; top: 5px; right: 5px; width: 26px; height: 26px; border: 0; border-radius: 50%; background: rgba(239, 68, 68, .94); color: #fff; font-size: 17px; line-height: 26px; padding: 0; cursor: pointer; }
+
+/* ---------- nút + sổ nhà cung cấp chi phí ---------- */
+.pph-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    min-height: 44px; padding: 0 16px; border: 1.5px solid var(--color-gray-300, #d1d5db); border-radius: 12px;
+    background: #fff; color: var(--color-gray-700, #374151); font: inherit; font-size: 14.5px; font-weight: 700; cursor: pointer; white-space: nowrap;
+}
+.pph-btn:hover { border-color: var(--color-green, #16a34a); color: var(--color-green-dark, #15803d); }
+.pph-btn:disabled { opacity: .5; cursor: not-allowed; }
+.pph-btn-primary { background: var(--color-green, #16a34a); border-color: var(--color-green, #16a34a); color: #fff; }
+.pph-btn-primary:hover { background: var(--color-green-dark, #15803d); border-color: var(--color-green-dark, #15803d); color: #fff; }
+.pph-btn-ghost { background: transparent; }
+.pph-btn-sm { min-height: 38px; padding: 0 12px; font-size: 13.5px; }
+.pph-input {
+    width: 100%; min-height: 44px; padding: 8px 12px; border: 1.5px solid var(--color-gray-300, #d1d5db); border-radius: 12px;
+    background: #fff; color: var(--color-gray-900, #111827); font: inherit; font-size: 16px; outline: none;
+}
+.pph-input:focus { border-color: var(--color-green, #16a34a); box-shadow: 0 0 0 3px rgba(22, 163, 74, .14); }
+.pph-warn { margin: 8px 0; padding: 9px 12px; border-radius: 10px; background: #fffbeb; border: 1px solid #fcd34d; color: #92400e; font-size: 13.5px; }
+.pph-warn[hidden] { display: none; }
+
+.ct-sb-add { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; margin-bottom: 8px; }
+.ct-sb-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; max-height: 50vh; overflow-y: auto; }
+.ct-sb-row { display: flex; align-items: center; gap: 8px; min-height: 50px; padding: 6px 10px; border: 1px solid #e5e7eb; border-radius: 12px; background: #fff; }
+.ct-sb-row.is-edit { flex-wrap: wrap; background: #f0fdf4; border-color: #86efac; }
+.ct-sb-row.is-edit .pph-input { flex: 1 1 180px; width: auto; }
+.ct-sb-main { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
+.ct-sb-main b { font-size: 14.5px; color: #111827; }
+.ct-sb-main small { font-size: 12px; color: #6b7280; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ct-sb-used { flex: 0 0 auto; font-size: 12px; color: #6b7280; }
+.ct-sb-del { color: #b91c1c; }
+@media (max-width: 600px) {
+    .ct-sb-add { grid-template-columns: 1fr; }
+    .ct-sb-row { flex-wrap: wrap; }
+}

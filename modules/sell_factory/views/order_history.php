@@ -3,6 +3,7 @@
 /** @var array $history */
 /** @var array $product_groups */
 $history        = isset($history) ? $history : ['rows' => [], 'total_pages' => 0, 'page' => 1, 'per_page' => 20, 'total' => 0];
+$feedback       = isset($feedback) && is_array($feedback) ? $feedback : [];   // phản hồi của nhà máy vào ghi chú (libraries/order_feedback.php)
 $product_groups = isset($product_groups) && is_array($product_groups) ? $product_groups : [];
 $per_page       = (int) ($history['per_page'] ?? 20);
 $page           = (int) ($history['page'] ?? 1);
@@ -83,7 +84,33 @@ $page           = (int) ($history['page'] ?? 1);
                                     <?= htmlspecialchars($cust_short !== '' ? $cust_short : $cust_full, ENT_QUOTES, 'UTF-8') ?>
                                 </td>
                                 <td><?= htmlspecialchars((string) $h['description'], ENT_QUOTES, 'UTF-8') ?></td>
-                                <td><?= htmlspecialchars((string) ($h['note'] ?? ''), ENT_QUOTES, 'UTF-8') ?></td>
+                                <td class="ofh-note-cell">
+                                    <?php
+                                    // Nhà máy thả emoji / phản hồi vào ghi chú của đơn này (chuông cũng đã báo). MỘT hàng duy nhất: chữ ghi chú + emoji CẠNH PHẢI
+                                    // chữ, và icon bình luận ở sát mép phải ô — mọi tin phản hồi của dòng gom vào icon này, bấm mở DRAWER xem lại + trả lời
+                                    // (JS ở script cuối trang, khối "PHẢN HỒI GHI CHÚ"; dữ liệu nằm ở data-fb của nút).
+                                    $fb = $feedback[(int) $h['id']] ?? null;
+                                    $has_fb = $fb && ofb_has_any($fb);
+                                    $emo_on = $has_fb ? array_filter((array) ($fb['emojis'] ?? []), static fn($e) => !empty($e['n'])) : [];
+                                    $n_rep  = $has_fb ? count((array) ($fb['replies'] ?? [])) : 0;
+                                    ?>
+                                    <div class="ofh-note-row">
+                                        <span class="ofh-note-text"><?= htmlspecialchars((string) ($h['note'] ?? ''), ENT_QUOTES, 'UTF-8') ?></span>
+                                        <?php if ($emo_on): ?>
+                                            <span class="ofh-fb-emos">
+                                                <?php foreach ($emo_on as $e): ?>
+                                                    <span class="ofh-fb-emo" title="<?= htmlspecialchars(implode(', ', (array) $e['who']), ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars((string) $e['e'], ENT_QUOTES, 'UTF-8') ?><b><?= (int) $e['n'] ?></b></span>
+                                                <?php endforeach; ?>
+                                            </span>
+                                        <?php endif; ?>
+                                        <?php if ($has_fb): ?>
+                                            <button type="button" class="ofh-fb-open" data-order-id="<?= (int) $h['id'] ?>" title="Xem phản hồi của nhà máy"
+                                                    data-fb='<?= htmlspecialchars(json_encode($fb, JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8') ?>'>
+                                                <i class="fa-regular fa-comments"></i><span class="ofh-fb-badge"<?= $n_rep ? '' : ' hidden' ?>><?= $n_rep ?></span>
+                                            </button>
+                                        <?php endif; ?>
+                                    </div>
+                                </td>
                                 <td>
                                     <?php if ($picked): ?><span class="ofh-badge picked">Đã bốc</span>
                                     <?php elseif ($skipped): ?><span class="ofh-badge skipped">Nhà máy đã bỏ qua</span>
@@ -122,6 +149,28 @@ $page           = (int) ($history['page'] ?? 1);
             </div>
         </div>
     </div>
+
+    <!-- DRAWER xem lại phản hồi của nhà máy ở ghi chú 1 đơn (mở từ icon bình luận ở ô Ghi chú): ghi chú + emoji + luồng tin 2 chiều + khung "Trả lời".
+         Máy tính: trượt từ mép phải; điện thoại: trượt từ đáy lên. JS: khối "PHẢN HỒI GHI CHÚ" ở script cuối trang. -->
+    <div class="ofh-drawer-mask" id="ofh-drawer-mask" hidden></div>
+    <aside class="ofh-drawer" id="ofh-drawer" role="dialog" aria-modal="true" aria-labelledby="ofh-drawer-title" aria-hidden="true">
+        <div class="ofh-drawer-head">
+            <div class="ofh-drawer-titles">
+                <h3 class="ofh-drawer-title" id="ofh-drawer-title"><i class="fa-regular fa-comments"></i> Phản hồi ghi chú</h3>
+                <small class="ofh-drawer-sub" id="ofh-drawer-sub"></small>
+            </div>
+            <button type="button" class="ofh-drawer-close" id="ofh-drawer-close" title="Đóng (Esc)" aria-label="Đóng">&times;</button>
+        </div>
+        <div class="ofh-drawer-body" id="ofh-drawer-body">
+            <div class="ofh-drawer-note" id="ofh-drawer-note"></div>
+            <div class="ofh-fb-emos ofh-drawer-emos" id="ofh-drawer-emos"></div>
+            <div class="ofh-fb-thread" id="ofh-drawer-thread"></div>
+        </div>
+        <div class="ofh-drawer-foot">
+            <textarea id="ofh-drawer-text" rows="2" maxlength="1000" placeholder="Trả lời nhà máy…"></textarea>
+            <button type="button" class="ofh-drawer-send" id="ofh-drawer-send"><i class="fa-solid fa-reply"></i> Trả lời</button>
+        </div>
+    </aside>
 
     <!-- Thanh xóa hàng loạt: chỉ hiện khi có dòng được tick. -->
     <div class="ofh-bulkbar" id="ofh-bulkbar" hidden>
@@ -269,6 +318,85 @@ $page           = (int) ($history['page'] ?? 1);
         }
         if (window.AppPoll) window.AppPoll.every('ofh-status', refreshStatuses, { interval: 20000, maxInterval: 60000 });
         else setInterval(refreshStatuses, 20000);
+
+        /* ---------- PHẢN HỒI GHI CHÚ: luồng 2 chiều nhà máy <-> chi nhánh ----------
+           Nhà máy thả emoji / viết phản hồi vào ghi chú đơn của tôi -> tôi nhận chuông + thấy ở đây; bấm "Trả lời" để trả lời lại nhà máy
+           (nhà máy nhận chuông). Dữ liệu từ máy chủ qua data-fb / phản hồi AJAX (libraries/order_feedback.php). */
+        function escH(s) {
+            return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        }
+        var $fbBtn = null;   // nút icon bình luận của dòng đang mở trong drawer (data-fb giữ bản phản hồi mới nhất của dòng đó)
+        function ofhFbData($btn) {
+            var d = $btn.data('fb');
+            return (d && typeof d === 'object') ? d : { emojis: [], replies: [] };
+        }
+        /** Vẽ thân drawer: ghi chú, emoji đã được thả, luồng tin (cuộn xuống tin mới nhất). */
+        function ofhDrawerRender(d) {
+            $('#ofh-drawer-emos').html((d.emojis || []).filter(function (x) { return x.n > 0; }).map(function (x) {
+                return '<span class="ofh-fb-emo" title="' + escH((x.who || []).join(', ')) + '">' + escH(x.e) + '<b>' + x.n + '</b></span>';
+            }).join(''));
+            $('#ofh-drawer-thread').html((d.replies || []).map(function (r) {
+                var branch = r.side === 'branch';
+                var who = branch ? (r.mine ? 'Bạn' : 'Chi nhánh · ' + r.name) : 'Nhà máy · ' + r.name;
+                return '<div class="ofh-fb-msg' + (branch ? ' is-branch' : '') + '"><div class="ofh-fb-msg-top"><b><i class="fa-regular fa-comment-dots"></i> ' + escH(who) +
+                    '</b><time>' + escH(r.at) + '</time></div><div class="ofh-fb-msg-text">' + escH(r.text) + '</div></div>';
+            }).join(''));
+            var b = document.getElementById('ofh-drawer-body');
+            if (b) b.scrollTop = b.scrollHeight;
+        }
+        function ofhOpenDrawer($btn) {
+            $fbBtn = $btn;
+            var $tr = $btn.closest('tr');
+            // Dòng phụ đề: giờ đặt + chi nhánh (cột 1 = ô tick, 2 = ngày, 3 = chi nhánh).
+            var sub = [$tr.find('.ofh-date').text().trim(), $tr.children('td').eq(2).text().trim()].filter(Boolean).join(' · ');
+            $('#ofh-drawer-sub').text(sub);
+            $('#ofh-drawer-note').text($tr.find('.ofh-note-text').text().trim());
+            $('#ofh-drawer-text').val('');
+            ofhDrawerRender(ofhFbData($btn));
+            $('body').addClass('ofh-drawer-open');
+            $('#ofh-drawer-mask').prop('hidden', false);
+            $('#ofh-drawer').addClass('is-open').attr('aria-hidden', 'false');
+            var b = document.getElementById('ofh-drawer-body'); if (b) b.scrollTop = b.scrollHeight;
+        }
+        function ofhCloseDrawer() {
+            $('#ofh-drawer').removeClass('is-open').attr('aria-hidden', 'true');
+            $('#ofh-drawer-mask').prop('hidden', true);
+            $('body').removeClass('ofh-drawer-open');
+            $fbBtn = null;
+        }
+        $(document).on('click', '.ofh-fb-open', function () { ofhOpenDrawer($(this)); });
+        $(document).on('click', '#ofh-drawer-close, #ofh-drawer-mask', ofhCloseDrawer);
+        $(document).on('keydown', function (e) { if (e.key === 'Escape' && $fbBtn) ofhCloseDrawer(); });
+
+        function ofhDrawerSend() {
+            var $d = $('#ofh-drawer');
+            if (!$fbBtn || $d.hasClass('is-busy')) return;
+            var $t = $('#ofh-drawer-text'), text = String($t.val() || '').trim();
+            if (!text) { $t.trigger('focus'); return; }
+            var $btn = $fbBtn;
+            $d.addClass('is-busy');
+            $.post(BASE + 'note_feedback_reply', { order_id: $btn.data('order-id'), text: text }, function (res) {
+                $d.removeClass('is-busy');
+                if (!res || !res.ok) { alert((res && res.msg) || 'Không gửi được.'); return; }
+                $btn.data('fb', res.fb);                                  // dòng ghi nhớ bản mới (mở lại drawer là thấy ngay)
+                var n = (res.fb.replies || []).length;
+                $btn.find('.ofh-fb-badge').text(n).prop('hidden', n === 0);
+                $t.val('');
+                if ($fbBtn && $fbBtn[0] === $btn[0]) ofhDrawerRender(res.fb);
+            }, 'json').fail(function () { $d.removeClass('is-busy'); alert('Lỗi mạng/Server.'); });
+        }
+        $(document).on('click', '#ofh-drawer-send', ofhDrawerSend);
+        $(document).on('keydown', '#ofh-drawer-text', function (e) {
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); ofhDrawerSend(); }
+        });
+
+        // Vào từ chuông ("...&open_fb=<id đơn>"): mở thẳng drawer của đơn đó nếu đơn nằm ở trang này.
+        (function () {
+            var m = /[?&]open_fb=(\d+)/.exec(window.location.search);
+            if (!m) return;
+            var $b = $('.ofh-fb-open[data-order-id="' + m[1] + '"]').first();
+            if ($b.length) { $b[0].scrollIntoView({ block: 'center' }); ofhOpenDrawer($b); }
+        })();
     })(jQuery);
     </script>
     <script src="<?php echo asset_ver('public/js/sell-factory/order-factory.js'); ?>"></script>

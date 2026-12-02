@@ -74,6 +74,18 @@ body { background: var(--om-gray-100); color: #111827; font-family: var(--app-fo
 .om-card-cust.is-short { color: var(--om-accent, var(--om-green)); letter-spacing: .3px; }
 .om-card-rows { display: flex; flex-direction: column; gap: 3px; color: var(--om-gray-500); font-size: 13px; }
 .om-card-row i { margin-right: 5px; width: 14px; text-align: center; }
+/* Ghi chú chi nhánh gõ khi đặt hàng — nền vàng nhạt để không lẫn với dòng giờ/người nhận; tối đa 3 dòng (đầy đủ trong view Xem đơn). */
+.om-card-note {
+    display: flex; gap: 8px; align-items: flex-start;
+    padding: 8px 10px; border-radius: 8px;
+    background: #fffbeb; border: 1px solid #fde68a; color: #92400e;
+    font-size: 13px; line-height: 1.4;
+}
+.om-card-note i { flex: 0 0 auto; margin-top: 2px; color: #d97706; }
+.om-card-note span {
+    min-width: 0; overflow: hidden; word-break: break-word;
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
+}
 .om-card-short {
     background: var(--om-gray-100);
     border-radius: 8px;
@@ -464,6 +476,18 @@ tr.ps-empty-row .ps-stt-badge { background: #e2e2e2; color: #b3b3b3; }
     background: #fff; border-top: 0; box-shadow: inset 0 2px 0 var(--om-gray-300);
 }
 .om-order-view .om-modal-warn { flex: 0 0 auto; margin-bottom: 0; max-height: 132px; overflow-y: auto; }
+/* Ghi chú của chi nhánh ở đầu view Xem đơn (đứng yên, không cuộn theo bảng). */
+.om-order-note {
+    flex: 0 0 auto; display: flex; gap: 10px; align-items: flex-start;
+    padding: 10px 12px; border-radius: 10px;
+    background: #fffbeb; border: 1px solid #fde68a; color: #92400e;
+    font-size: 14px; line-height: 1.45;
+}
+.om-order-note[hidden] { display: none; }
+.om-order-note > i { flex: 0 0 auto; margin-top: 2px; color: #d97706; }
+.om-order-note > div { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.om-order-note b { font-size: 12px; text-transform: uppercase; letter-spacing: .3px; color: #b45309; }
+.om-order-note span { white-space: pre-wrap; word-break: break-word; max-height: 96px; overflow-y: auto; }
 .om-order-view .om-ov-add { flex: 0 0 auto; margin-top: 0; }
 /* Ô thêm SP nằm sát footer -> danh sách gợi ý xổ LÊN trên (xổ xuống sẽ bị footer/đáy màn hình che). */
 .om-order-view .om-ov-add .om-suggest { top: auto; bottom: calc(100% + 4px); }
@@ -707,6 +731,14 @@ tr.ps-empty-row .ps-stt-badge { background: #e2e2e2; color: #b3b3b3; }
 .om-pk-same { color: #d1d5db; }
 .om-pk-diff { color: #dc2626; font-weight: 700; }
 .om-pk-add { color: #15803d; font-size: 12px; font-weight: 600; }
+/* Hàng ngoài luồng trong phiếu soạn kho gửi lên: chỉ để xem (không vào đơn, không sang xuất kho bán hàng). */
+.om-pk-offrow td { background: #fffaf5; }
+.om-pk-off { display: inline-block; padding: 1px 7px; border-radius: 5px; background: #fff7ed; color: #c2410c; font-size: 11px; font-weight: 700; }
+.om-pk-notin { color: #c2410c; font-size: 12px; font-weight: 600; }
+.om-pk-phs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.om-pk-ph { display: block; width: 44px; height: 44px; border-radius: 8px; overflow: hidden; border: 1px solid #e5e7eb; }
+.om-pk-ph img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.om-pk-nophoto { color: #c2410c; font-size: 12px; }
 
 .om-picking-kien {
     margin-top: 10px;
@@ -770,3 +802,281 @@ tr.ps-empty-row .ps-stt-badge { background: #e2e2e2; color: #b3b3b3; }
 .om-toast.is-on { opacity: 1; transform: translate(-50%, 0); }
 .om-toast i { color: #4ade80; }
 .om-toast.is-warn i { color: #fbbf24; }
+
+/* =====================================================================
+   VIEW "THÊM ĐƠN HÀNG THỦ CÔNG" — toàn khung, 2 cột (1/12/2026)
+   Giống "Đơn hiện tại" của sell_factory/order_factory: TRÁI = tồn kho nhà máy (bấm 1 dòng là thêm vào đơn),
+   PHẢI = chi nhánh / ngày / ghi chú + bảng đơn; chân view = tổng + nút "Tạo đơn hàng".
+   Selector kèm .app-ov-body vì app_shell.css (nạp SAU file này) đặt .app-ov-body là flex column.
+   ===================================================================== */
+.app-ov-body.om-no-2col {
+    display: grid;
+    grid-template-columns: minmax(260px, 380px) minmax(0, 1fr);
+    gap: 16px;
+    align-items: stretch;
+}
+.om-no-stock {
+    min-width: 0; min-height: 0;
+    display: flex; flex-direction: column; gap: 10px;
+    background: #fff; border: 1px solid var(--om-gray-200); border-radius: 12px;
+    padding: 12px; overflow: hidden;
+}
+.om-no-stock-search { position: relative; flex: 0 0 auto; }
+.om-no-stock-search input {
+    width: 100%; padding: 9px 12px 9px 34px;
+    border: 1px solid var(--om-gray-300); border-radius: 10px; background: #f9fafb;
+    font: inherit; font-size: 13.5px; outline: none;
+}
+.om-no-stock-search input:focus { border-color: var(--om-green); background: #fff; }
+.om-no-stock-search > i { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--om-gray-500); font-size: 13px; }
+.om-no-stock-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.om-no-group + .om-no-group { margin-top: 12px; }
+.om-no-group-title {
+    position: sticky; top: 0; z-index: 1; background: #fff;
+    padding: 4px 0 5px; border-bottom: 1px solid var(--om-gray-200);
+    font-size: 12px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; color: var(--om-green-dark);
+}
+.om-no-row {
+    display: flex; align-items: baseline; gap: 6px;
+    padding: 5px 6px; border-radius: 8px;
+    font-size: 13px; color: #111827; cursor: pointer; transition: background .15s ease;
+}
+.om-no-row:hover { background: var(--om-green-soft); }
+.om-no-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.om-no-name b { color: var(--om-green-dark); }
+.om-no-lead { flex: 1 1 auto; min-width: 12px; border-bottom: 1px dotted var(--om-gray-300); transform: translateY(-3px); }
+.om-no-inv { flex: 0 0 auto; font-size: 12px; color: var(--om-gray-500); white-space: nowrap; }
+.om-no-stock-empty { margin: 0; padding: 14px; text-align: center; color: var(--om-gray-500); font-style: italic; font-size: 13px; }
+
+.om-no-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+.om-no-fields {
+    flex: 0 0 auto; display: grid; gap: 10px;
+    grid-template-columns: minmax(180px, 300px) 160px minmax(0, 1fr);
+}
+.om-no-fields select, .om-no-fields input {
+    width: 100%; min-width: 0; padding: 10px 12px;
+    border: 1px solid var(--om-gray-300); border-radius: 10px; background: #fff;
+    font: inherit; font-size: 14px; outline: none;
+}
+.om-no-fields #om-new-customer { margin-bottom: 0; }
+.om-no-fields select:focus, .om-no-fields input:focus { border-color: var(--om-green); }
+.om-no-tablewrap { flex: 1 1 auto; min-height: 120px; }
+.om-no-table thead th { position: sticky; top: 0; z-index: 2; white-space: nowrap; }
+.om-no-table td.text-left, .om-no-table th.text-left { white-space: nowrap; }
+.om-no-add { flex: 0 0 auto; margin-top: 0; }
+.om-new-view .om-no-add { display: flex; }
+
+/* Chân view: tổng giá trị (trái) + nút tạo đơn (phải). Ghi đè padding-left 450px hard-code của .app-ov-foot. */
+.om-new-view .app-ov-foot { justify-content: space-between; padding: 10px 92px 10px 20px; }   /* 92px bên phải: chừa chỗ cho bong bóng chat nổi (.chat-launcher) khỏi che nút "Tạo đơn hàng" */
+.om-no-totals { font-size: 15px; color: var(--om-gray-700); }
+.om-no-totals b { font-size: 18px; color: var(--om-green-dark); }
+
+@keyframes omRowFlash { 0% { background: var(--om-green); } 35% { background: var(--om-green-soft); } 100% { background: transparent; } }
+#om-new-modal-body tr.om-row-flash td { animation: omRowFlash 1.1s ease; }
+
+@media (max-width: 1100px) {
+    /* Màn hẹp: tồn kho xuống dưới, thấp vừa phải để bảng đơn vẫn là phần chính. */
+    .app-ov-body.om-no-2col { grid-template-columns: minmax(0, 1fr); overflow-y: auto; }
+    .om-no-stock { order: 2; max-height: 38vh; }
+    .om-no-main { order: 1; min-height: 60vh; }
+}
+@media (max-width: 768px) {
+    .om-no-fields { grid-template-columns: 1fr 1fr; }
+    .om-no-fields #om-new-customer { grid-column: 1 / -1; }
+    .om-no-fields #om-new-order-note { grid-column: 1 / -1; }
+    .om-new-view .app-ov-foot .om-btn { flex: 1 1 auto; justify-content: center; }
+}
+
+/* =====================================================================
+   ĐỢT CHỈNH 2/12/2026 — Đơn hàng từ chi nhánh
+   ===================================================================== */
+
+/* ---- Phản hồi của nhà máy vào ghi chú chi nhánh (thả emoji + nút "Phản hồi") — máy tính + điện thoại ---- */
+.om-fb { display: flex; flex-direction: column; gap: 8px; }
+.om-fb.is-busy { opacity: .65; pointer-events: none; }
+.om-fb-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px; }
+.om-fb-emojis { display: flex; flex-wrap: wrap; gap: 4px; }
+.om-fb-emo {
+    display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+    min-width: 32px; height: 32px; padding: 0 8px;
+    border: 1px solid var(--om-gray-200); background: #fff; border-radius: 999px;
+    font-size: 16px; line-height: 1; cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: background .12s, border-color .12s, transform .08s;
+}
+.om-fb-emo:hover { background: var(--om-gray-100); }
+.om-fb-emo:active { transform: scale(.93); }
+.om-fb-emo i { font-style: normal; font-size: 12px; font-weight: 700; color: var(--om-gray-700); }
+.om-fb-emo.is-mine { background: var(--om-green-soft); border-color: #86efac; }
+.om-fb-reply-btn {
+    display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 13px;
+    border: 1px solid var(--om-gray-300); background: #fff; border-radius: 999px;
+    font: inherit; font-size: 13px; font-weight: 600; color: var(--om-gray-700); white-space: nowrap; cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+.om-fb-reply-btn:hover { border-color: var(--om-green); color: var(--om-green-dark); }
+.om-fb-thread { display: flex; flex-direction: column; gap: 6px; max-height: 170px; overflow-y: auto; }
+.om-fb-thread[hidden], .om-fb-form[hidden] { display: none; }
+.om-fb-msg { padding: 7px 10px; border-radius: 10px; background: #eff6ff; border: 1px solid #dbeafe; }
+.om-fb-msg-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.om-fb-msg-top b { font-size: 12.5px; color: #1e40af; }
+.om-fb-msg-top time { flex: 0 0 auto; font-size: 11px; color: var(--om-gray-500); }
+.om-fb-msg-text { font-size: 13px; line-height: 1.4; color: var(--om-gray-700); white-space: pre-wrap; word-break: break-word; }
+/* Tin CHI NHÁNH trả lời lại: nền xanh lá, nhà máy (xanh dương) phân biệt được ai nói. */
+.om-fb-msg.is-branch { background: #f0fdf4; border-color: #bbf7d0; }
+.om-fb-msg.is-branch .om-fb-msg-top b { color: var(--om-green-dark); }
+.om-fb-form { display: flex; flex-direction: column; gap: 6px; }
+.om-fb-text {
+    display: block; width: 100%; min-height: 58px; max-height: 160px; resize: vertical;
+    padding: 8px 10px; border: 1px solid var(--om-gray-300); border-radius: 8px;
+    font: inherit; font-size: 14px; line-height: 1.4; background: #fff;
+}
+.om-fb-text:focus { outline: none; border-color: var(--om-green); }
+.om-fb-form-act { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* ---- Chân modal phiếu soạn: "Số kiện dự kiến" ghép nhãn + giá trị cùng dòng (máy tính). Điện thoại tách 2 dòng bên dưới. ---- */
+.om-pk-sum-lab::after { content: ':'; }
+.om-pk-sum-val { margin-left: 5px; font-weight: 600; }
+.om-pk-head { display: block; }
+.om-pk-back { display: none; }
+
+@media (max-width: 768px) {
+    /* Máy tính mới có 2 nút phụ + hậu tố "thủ công" ở nút thêm đơn; tiêu đề h1 trùng với header nên ẩn. */
+    .om-hide-m { display: none !important; }
+    .om-page-head h1 { display: none; }
+    .om-page-head { margin-bottom: 12px; }
+
+    /* Chân view "Xem đơn hàng" (Chụp / Lưu & gửi bán hàng): .app-ov-foot hard-code padding-left 450px cho máy tính có thanh menu -> trên điện
+       thoại đẩy 2 nút tràn ra ngoài màn hình. Trả về lề 12px; bong bóng chat nổi (che nút ở góc phải dưới) ẩn khi một view chồng đang mở. */
+    .om-order-view .app-ov-foot { padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px)); }
+    body.app-ov-open .chat-widget .chat-launcher { display: none !important; }
+
+    /* Thanh emoji gọn lại để 5 emoji + nút "Phản hồi" vừa 1 hàng trong card hẹp. */
+    .om-fb-emojis { gap: 3px; }
+    .om-fb-emo { min-width: 30px; height: 30px; padding: 0 6px; font-size: 15px; }
+    .om-fb-reply-btn { height: 30px; padding: 0 11px; }
+
+    /* ===== View "Xem đơn hàng": mỗi dòng sản phẩm là 1 CARD =====
+       Chỉ áp trong #om-order-view — ảnh "Chụp" gửi khách dựng từ BẢN SAO bảng ở #om-order-capture (ngoài view này) nên vẫn là bảng. */
+    #om-order-view .app-ov-scroll { background: transparent; border: 0; border-radius: 0; }
+    #om-order-view .om-order-table,
+    #om-order-view .om-order-table tbody,
+    #om-order-view .om-order-table tfoot,
+    #om-order-view .om-order-table tr,
+    #om-order-view .om-order-table td { display: block; width: 100%; }
+    #om-order-view .om-order-table thead { display: none; }
+    #om-order-view .om-order-table tbody tr,
+    #om-order-view .om-order-table tfoot tr {
+        display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px 8px;
+        margin: 0 0 10px; padding: 12px;
+        background: #fff; border: 1px solid var(--om-gray-200); border-radius: 12px;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, .05);
+    }
+    #om-order-view .om-order-table tbody tr.is-short { background: #fef2f2; border-color: #fecaca; }
+    #om-order-view .om-order-table tbody tr.is-dupe:not(.is-short) { background: #fffbeb; border-color: #fde68a; }
+    #om-order-view .om-order-table td {
+        padding: 0; border: 0; text-align: left; font-size: 14px; white-space: normal; min-width: 0;
+    }
+    #om-order-view .om-order-table td[data-label]::before {
+        content: attr(data-label); display: block; margin-bottom: 3px;
+        font-size: 11px; font-weight: 700; letter-spacing: .2px; text-transform: uppercase; color: var(--om-gray-500);
+    }
+    /* Tên SP: hàng đầu, chiếm trọn; nút xoá dòng đẩy về góc phải. */
+    #om-order-view .om-order-table td.text-left {
+        grid-column: 1 / -1; order: 1;
+        display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px;
+        font-size: 15px; font-weight: 700; white-space: normal;
+    }
+    #om-order-view .om-order-table td.text-left .om-name-swap-wrap { flex: 1 1 0; min-width: 0; }
+    #om-order-view .om-order-table td.text-left .om-name-swap { padding: 1px 0; border-color: transparent; }
+    #om-order-view .om-order-table .om-row-del { order: 2; width: 28px; height: 28px; margin: 0; font-size: 14px; }
+    #om-order-view .om-order-table .om-dupe-tag { order: 3; margin: 0; }
+    /* Số lượng + Trạng thái cùng hàng; Khối lượng / Giá bán / Giá trị hàng dưới. */
+    #om-order-view .om-order-table td:nth-child(2) { grid-column: span 3; order: 2; }
+    #om-order-view .om-order-table td.om-status-cell { grid-column: span 3; order: 3; }
+    #om-order-view .om-order-table td.om-line-weight { grid-column: span 2; order: 4; }
+    #om-order-view .om-order-table td.om-line-price  { grid-column: span 2; order: 5; }
+    #om-order-view .om-order-table td.om-line-value  { grid-column: span 2; order: 6; font-weight: 700; }
+    /* Ô nhập số lượng: hiện viền sẵn (cảm ứng không có hover để lộ ô nhập). */
+    #om-order-view .om-qty-input {
+        width: 84px; height: 36px; padding: 4px 8px; font-size: 15px; font-weight: 700;
+        border: 1px solid var(--om-gray-300); background: #fff;
+    }
+    /* Dòng "Tổng cộng": card riêng nền xanh nhạt, bỏ cái dính-đáy của bảng. */
+    #om-order-view .om-order-table tfoot td { position: static; background: transparent; box-shadow: none; border: 0; }
+    #om-order-view .om-order-table tfoot td:empty { display: none; }
+    #om-order-view .om-order-table tfoot tr { background: var(--om-green-soft); border-color: #bbf7d0; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    #om-order-view .om-order-table tfoot td.text-left { grid-column: 1 / -1; order: 0; }
+    #om-order-view .om-order-table tfoot td[data-label] { grid-column: span 1; order: 1; font-size: 15px; }
+
+    /* ===== Modal phiếu soạn → VIEW TOÀN MÀN HÌNH trên điện thoại ===== */
+    body.om-pk-open { overflow: hidden !important; }
+    body.om-pk-open .chat-widget .chat-launcher { display: none !important; }   /* bong bóng chat nổi che nút ở đáy */
+    #om-picking-modal.om-modal-mask { padding: 0; align-items: stretch; justify-content: stretch; background: var(--om-gray-100); }
+    #om-picking-modal .om-picking-box {
+        width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0;
+        border-radius: 0; box-shadow: none; overflow: hidden;
+        display: flex; flex-direction: column; background: var(--om-gray-100);
+    }
+    #om-picking-close { display: none; }
+    .om-pk-head {
+        flex: 0 0 auto; display: flex; align-items: center; gap: 8px; min-height: 54px;
+        padding: calc(env(safe-area-inset-top, 0px) + 8px) 12px 8px;
+        background: #fff; border-bottom: 1px solid var(--om-gray-200);
+    }
+    .om-pk-back {
+        flex: 0 0 auto; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%;
+        display: inline-flex; align-items: center; justify-content: center;
+        background: var(--om-gray-100); color: var(--om-gray-700); font-size: 17px; cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+    }
+    .om-pk-back:active { background: var(--om-gray-200); }
+    .om-pk-head .om-modal-title {
+        flex: 1 1 auto; min-width: 0; margin: 0; font-size: 16px;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    #om-picking-modal .om-modal-hint { flex: 0 0 auto; margin: 0; padding: 10px 14px 0; }
+    .om-pk-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px; }
+
+    /* Mỗi dòng sản phẩm = 1 card: tên ở hàng đầu, 4 ô (Đơn đặt / Thực soạn / Chung kiện / Chênh lệch) xếp 2×2 có nhãn nhỏ phía trên. */
+    #om-picking-modal .om-picking-table,
+    #om-picking-modal .om-picking-table tbody,
+    #om-picking-modal .om-picking-table tr,
+    #om-picking-modal .om-picking-table td { display: block; width: 100%; }
+    #om-picking-modal .om-picking-table thead { display: none; }
+    #om-picking-modal .om-picking-table tbody tr {
+        display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px;
+        margin: 0 0 10px; padding: 12px;
+        background: #fff; border: 1px solid var(--om-gray-200); border-radius: 12px;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, .05);
+    }
+    #om-picking-modal .om-picking-table tbody tr.om-pk-offrow { background: #fffaf5; border-color: #fed7aa; }
+    #om-picking-modal .om-picking-table td { padding: 0; border: 0; text-align: left; font-size: 14px; min-width: 0; background: transparent; }
+    #om-picking-modal .om-picking-table td.text-left { grid-column: 1 / -1; font-size: 15px; font-weight: 700; }
+    #om-picking-modal .om-picking-table td[data-label]::before {
+        content: attr(data-label); display: block; margin-bottom: 3px;
+        font-size: 11px; font-weight: 700; letter-spacing: .2px; text-transform: uppercase; color: var(--om-gray-500);
+    }
+    #om-picking-modal .om-picking-table td.om-pk-empty { display: none; }
+    #om-picking-modal .om-picking-table td[data-label]:empty::after { content: '—'; color: #d1d5db; }   /* ô trống (vd Chung kiện) -> gạch ngang cho đỡ hụt */
+    #om-picking-modal .om-picking-table td[colspan] { grid-column: 1 / -1; text-align: center; color: var(--om-gray-500); }
+    #om-picking-modal .om-picking-kien { margin: 2px 0 10px; padding: 10px 12px; background: #fff; border: 1px solid var(--om-gray-200); border-radius: 12px; }
+    #om-picking-modal .om-picking-removed { background: #fff; border-radius: 12px; }
+
+    /* Chân cố định dưới đáy: "Số kiện dự kiến" 2 dòng (nhãn / số kiện trong khung), rồi nút "Cập nhật đơn hàng" riêng 1 dòng. */
+    .om-picking-box .om-modal-foot {
+        flex: 0 0 auto; margin: 0; text-align: left;
+        flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 10px;
+        padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+        background: #fff; border-top: 1px solid var(--om-gray-200); box-shadow: 0 -4px 14px rgba(0, 0, 0, .05);
+    }
+    .om-picking-sum { display: flex; flex-direction: column; gap: 5px; }
+    .om-pk-sum-lab { font-size: 12.5px; font-weight: 700; color: var(--om-gray-500); }
+    .om-pk-sum-lab::after { content: none; }
+    .om-pk-sum-val {
+        display: block; margin: 0; padding: 9px 12px;
+        border: 1px solid var(--om-gray-300); border-radius: 10px; background: #fff;
+        font-size: 15px; font-weight: 800; color: var(--om-green-dark);
+    }
+    #om-picking-sync { width: 100%; justify-content: center; padding: 13px 16px; font-size: 15px; }
+}

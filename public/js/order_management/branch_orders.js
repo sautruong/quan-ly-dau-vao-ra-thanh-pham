@@ -115,6 +115,10 @@
         curItems = data.items || [];
         curRemoved = [];
         $('#om-modal-cust').text(data.customer || '');
+        // Ghi chú chi nhánh gõ lúc đặt hàng: có thì hiện khối vàng phía trên bảng, không có thì ẩn hẳn.
+        var noteTxt = String(data.note || '').trim();
+        $('#om-order-note-text').text(noteTxt);
+        $('#om-order-note').prop('hidden', noteTxt === '');
         renderModal();
         $('#om-add-search').val('');
         $('#om-add-suggest').empty().hide();
@@ -186,11 +190,11 @@
                 + ' data-stock="' + (hasStock ? (Number(d.stock) || 0) : '') + '"'
                 + ' data-name="' + esc(name) + '" data-unit="' + esc(unit) + '">'
                 + '<td class="text-left"><button type="button" class="om-row-del" title="Bỏ dòng">&times;</button> ' + nameSwapHtml(name) + '</td>'
-                + '<td><input type="text" inputmode="decimal" class="om-qty-input" value="1"> <span class="om-unit">' + esc(unit) + '</span></td>'
-                + '<td class="om-line-weight">' + wt(1 * weight) + '</td>'
-                + '<td class="om-line-price">' + money(price) + '</td>'
-                + '<td class="om-line-value">' + money(price) + '</td>'
-                + '<td class="om-status-cell"></td>'
+                + '<td data-label="Số lượng"><input type="text" inputmode="decimal" class="om-qty-input" value="1"> <span class="om-unit">' + esc(unit) + '</span></td>'
+                + '<td class="om-line-weight" data-label="Khối lượng">' + wt(1 * weight) + '</td>'
+                + '<td class="om-line-price" data-label="Giá bán">' + money(price) + '</td>'
+                + '<td class="om-line-value" data-label="Giá trị">' + money(price) + '</td>'
+                + '<td class="om-status-cell" data-label="Trạng thái"></td>'
                 + '</tr>');
             $('#om-modal-body').append($tr);
             refreshRows();
@@ -238,12 +242,12 @@
                   + ' data-stock="' + (hasStock ? it.stock : '') + '"'
                   + ' data-name="' + esc(it.name) + '" data-unit="' + esc(it.unit || '') + '">'
                   + '<td class="text-left"><button type="button" class="om-row-del no-capture" title="Xóa sản phẩm khỏi đơn">&times;</button> ' + nameSwapHtml(it.name) + '</td>'
-                  + '<td><input type="text" inputmode="decimal" class="om-qty-input" value="' + it.qty + '"> '
+                  + '<td data-label="Số lượng"><input type="text" inputmode="decimal" class="om-qty-input" value="' + it.qty + '"> '
                   + '<span class="om-unit">' + esc(it.unit || '') + '</span></td>'
-                  + '<td class="om-line-weight">' + wt(it.qty * weight) + '</td>'
-                  + '<td class="om-line-price">' + money(it.price) + '</td>'
-                  + '<td class="om-line-value">' + money(it.value) + '</td>'
-                  + '<td class="om-status-cell no-capture"></td>'
+                  + '<td class="om-line-weight" data-label="Khối lượng">' + wt(it.qty * weight) + '</td>'
+                  + '<td class="om-line-price" data-label="Giá bán">' + money(it.price) + '</td>'
+                  + '<td class="om-line-value" data-label="Giá trị">' + money(it.value) + '</td>'
+                  + '<td class="om-status-cell no-capture" data-label="Trạng thái"></td>'
                   + '</tr>';
         });
         $('#om-modal-body').html(rows);
@@ -799,18 +803,98 @@
      *  liên tục. Dòng nháp bỏ trống mà rời đi (click ra ngoài/blur) sẽ tự ẩn,
      *  gọi lại qua nút "+ Thêm sản phẩm / NVL" (#om-new-add-row-btn).
      * ===================================================================== */
+    /* Từ 1/12/2026 đây là VIEW CHỒNG LÊN toàn khung (#om-new-order-view, khung .app-ov-* như "Đơn hiện tại" của sell_factory):
+       cột trái = tồn kho nhà máy (bấm 1 dòng là thêm vào đơn), cột phải = chi nhánh/ngày/ghi chú + bảng đơn. Logic bảng giữ nguyên. */
+    function todayLocal() {
+        var d = new Date(), p = function (n) { return (n < 10 ? '0' : '') + n; };
+        return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+    }
     $(document).on('click', '#om-new-order-btn', function () {
         $('#om-new-customer').val('');
+        $('#om-new-order-date').val(todayLocal());
         $('#om-new-order-note').val('');
         $('#om-new-modal-body').empty();
+        $('#om-no-stock-q').val('');
         recalcNew();
+        loadNewStock();
+        $('body').addClass('app-ov-open');
+        $('#om-new-order-view').scrollTop(0).fadeIn(120);
         addDraftRow(true);
-        $('#om-new-order-modal').fadeIn(120);
     });
 
-    function closeNewOrder() { $('#om-new-order-modal').fadeOut(120); }
-    $(document).on('click', '#om-new-order-close', closeNewOrder);
-    $(document).on('click', '#om-new-order-modal', function (e) { if (e.target === this) closeNewOrder(); });
+    /** Đóng view tạo đơn. Có sản phẩm đã nhập mà chưa tạo thì hỏi lại — view to nên dễ bấm nhầm dấu × làm mất cả đơn đang gõ. */
+    function newOrderHasRows() {
+        return $('#om-new-modal-body tr[data-pid]').length > 0;
+    }
+    function closeNewOrder(force) {
+        if (force !== true && newOrderHasRows() && !confirm('Đơn này chưa được tạo — đóng sẽ mất các sản phẩm đã nhập. Đóng?')) return;
+        $('.om-new-row-suggest').hide();
+        $('#om-new-order-view').fadeOut(120, function () { $('body').removeClass('app-ov-open'); });
+    }
+    $(document).on('click', '#om-new-order-close', function () { closeNewOrder(); });
+    // Esc chỉ đóng khi CHƯA nhập gì (đang có dữ liệu mà lỡ tay Esc là mất đơn).
+    $(document).on('keydown', function (e) {
+        if (e.key !== 'Escape' || !$('#om-new-order-view').is(':visible')) return;
+        if ($('.om-new-row-suggest:visible').length || newOrderHasRows()) return;
+        closeNewOrder(true);
+    });
+
+    /* ---- Cột trái: tồn kho nhà máy (tải 1 lần, lọc tại chỗ không dấu) ---- */
+    var newStockGroups = null;
+    function foldVi(s) {
+        return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase();
+    }
+    function renderNewStock() {
+        var $box = $('#om-no-stock-list');
+        if (!newStockGroups) return;
+        var kw = foldVi($('#om-no-stock-q').val()).trim();
+        var html = '', shown = 0;
+        newStockGroups.forEach(function (g) {
+            var rows = (g.products || []).filter(function (p) { return !kw || foldVi(p.name).indexOf(kw) !== -1; });
+            if (!rows.length) return;
+            shown += rows.length;
+            html += '<div class="om-no-group"><div class="om-no-group-title">' + esc(g.category_name) + '</div>' +
+                rows.map(function (p) {
+                    return '<div class="om-no-row" data-id="' + p.product_id + '" data-type="product" title="' + esc(p.name + ' — tồn ' + p.inv + ' (bấm để thêm vào đơn)') + '">' +
+                        '<span class="om-no-name">' + esc(p.name) + ' <b>- ' + p.qty + '</b></span>' +
+                        '<span class="om-no-lead"></span>' +
+                        '<span class="om-no-inv">' + esc(p.inv) + '</span></div>';
+                }).join('') + '</div>';
+        });
+        $box.html(shown ? html : '<p class="om-no-stock-empty">' + (kw ? 'Không có sản phẩm phù hợp.' : 'Kho chưa có sản phẩm nào còn tồn.') + '</p>');
+    }
+    function loadNewStock() {
+        if (newStockGroups) { renderNewStock(); return; }
+        $('#om-no-stock-list').html('<p class="om-no-stock-empty">Đang tải tồn kho…</p>');
+        $.getJSON(BASE + 'new_order_stock', function (res) {
+            if (!res || !res.ok) { $('#om-no-stock-list').html('<p class="om-no-stock-empty">' + esc((res && res.msg) || 'Không tải được tồn kho.') + '</p>'); return; }
+            newStockGroups = res.groups || [];
+            renderNewStock();
+        }).fail(function () { $('#om-no-stock-list').html('<p class="om-no-stock-empty">Lỗi mạng khi tải tồn kho.</p>'); });
+    }
+    $(document).on('input', '#om-no-stock-q', renderNewStock);
+    // Không để bấm vào cột trái cướp focus của ô đang gõ (dòng nháp sẽ tự ẩn khi mất focus).
+    $(document).on('mousedown', '.om-no-row', function (e) { e.preventDefault(); });
+    $(document).on('click', '.om-no-row', function () {
+        addNewProduct(Number($(this).data('id')) || 0, String($(this).data('type') || 'product'));
+    });
+
+    /** Bấm 1 SP ở cột trái: đã có trong đơn thì nhảy tới ô số lượng của nó (không báo lỗi), chưa có thì thêm dòng mới. */
+    function addNewProduct(id, type) {
+        if (!id) return;
+        var $dup = $('#om-new-modal-body tr[data-pid="' + id + '"][data-type="' + type + '"]');
+        if ($dup.length) {
+            $dup.addClass('om-row-flash');
+            setTimeout(function () { $dup.removeClass('om-row-flash'); }, 1100);
+            $dup[0].scrollIntoView({ block: 'nearest' });
+            $dup.find('.om-new-qty-input').trigger('focus').trigger('select');
+            return;
+        }
+        addDraftRow(false);
+        var $tr = $('#om-new-modal-body tr.om-new-row-draft').first();
+        omChooseNewSuggest($tr, $('<li>').data({ type: type, id: id }));
+        setTimeout(function () { var el = $tr[0]; if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' }); }, 250);
+    }
 
     $(document).on('click', '#om-new-add-row-btn', function () { addDraftRow(true); });
 
@@ -1128,8 +1212,14 @@
             if (!res || !res.ok) { alert((res && res.msg) || 'Không tải được phiếu soạn.'); return; }
             pickingSlip = res.slip;
             renderPicking();
-            $('#om-picking-modal').fadeIn(120);
+            // body.om-pk-open: điện thoại thì modal này là view toàn màn hình -> ẩn bong bóng chat nổi (che nút "Cập nhật đơn hàng" ở đáy) + khoá cuộn nền (CSS).
+            $('body').addClass('om-pk-open');
+            $('#om-picking-modal').find('.om-pk-body').scrollTop(0).end().fadeIn(120);
         }).fail(function () { alert('Lỗi mạng/Server.'); });
+    }
+    function closePickingModal() {
+        $('body').removeClass('om-pk-open');
+        $('#om-picking-modal').fadeOut(120);
     }
 
     function renderPicking() {
@@ -1151,6 +1241,21 @@
         var gone = (s.items || []).filter(function (i) { return i.removed; });
 
         $('#om-picking-body').html(live.map(function (it) {
+            // HÀNG NGOÀI LUỒNG (kho tự thêm + chụp ảnh): chỉ để admin XEM — "Cập nhật đơn hàng" không lấy, xuất kho bán hàng cũng không.
+            if (it.off_flow) {
+                var pics = (it.photos || []).map(function (p) {
+                    return '<a class="om-pk-ph" href="' + esc(p.url) + '" target="_blank" rel="noopener"><img src="' + esc(p.url) + '" alt="" loading="lazy"></a>';
+                }).join('');
+                // data-label: điện thoại vẽ mỗi dòng thành 1 card, mỗi ô có nhãn nhỏ phía trên (CSS td::before) — máy tính không dùng.
+                return '<tr class="om-pk-offrow">' +
+                    '<td class="text-left">' + esc(it.product_name) + ' <span class="om-pk-off">ngoài luồng</span>' +
+                        (it.picked ? ' <i class="fa-solid fa-circle-check om-pk-ok" title="Kho đã tích bốc đủ"></i>' : '') +
+                        '<div class="om-pk-phs">' + (pics || '<span class="om-pk-nophoto">chưa có hình</span>') + '</div></td>' +
+                    '<td class="om-pk-empty" data-label="Đơn đặt">—</td><td class="om-pk-empty" data-label="Thực soạn">—</td>' +
+                    '<td data-label="Chung kiện">' + (it.kien_group != null ? it.kien_group : '') + '</td>' +
+                    '<td data-label="Chênh lệch"><span class="om-pk-notin">không vào đơn</span></td>' +
+                    '</tr>';
+            }
             var d = Number(it.qty_actual) - Number(it.qty_order);
             var dCell = it.added_by_staff
                 ? '<span class="om-pk-add">kho thêm</span>'
@@ -1159,10 +1264,10 @@
             return '<tr>' +
                 '<td class="text-left">' + esc(it.product_name) +
                     (it.picked ? ' <i class="fa-solid fa-circle-check om-pk-ok" title="Kho đã tích bốc đủ"></i>' : '') + '</td>' +
-                '<td>' + (it.added_by_staff ? '—' : esc(it.order_kien || wt(it.qty_order))) + '</td>' +
-                '<td><b>' + esc(it.kien_text || wt(it.qty_actual)) + '</b></td>' +
-                '<td>' + (it.kien_group != null ? it.kien_group : '') + '</td>' +
-                '<td>' + dCell + '</td>' +
+                '<td data-label="Đơn đặt">' + (it.added_by_staff ? '—' : esc(it.order_kien || wt(it.qty_order))) + '</td>' +
+                '<td data-label="Thực soạn"><b>' + esc(it.kien_text || wt(it.qty_actual)) + '</b></td>' +
+                '<td data-label="Chung kiện">' + (it.kien_group != null ? it.kien_group : '') + '</td>' +
+                '<td data-label="Chênh lệch">' + dCell + '</td>' +
                 '</tr>';
         }).join('') || '<tr><td colspan="5" class="text-center">Phiếu không còn dòng nào.</td></tr>');
 
@@ -1183,8 +1288,8 @@
         }
 
         var sum = s.summary || {};
-        $('#om-picking-sum').text('Số kiện dự kiến: ' + (sum.text || '—') +
-            (sum.weight ? ' · ' + wt(sum.weight) + ' kg' : ''));
+        // 2 phần: nhãn "Số kiện dự kiến" (CSS: máy tính nối cùng dòng, điện thoại tách thành 2 dòng) + giá trị.
+        $('#om-picking-sum-val').text((sum.text || '—') + (sum.weight ? ' · ' + wt(sum.weight) + ' kg' : ''));
     }
 
     // Cho lại 1 dòng nhân viên đã gỡ vào phiếu (dùng chung endpoint của module Kho).
@@ -1211,9 +1316,98 @@
         }, 'json').fail(function () { $btn.prop('disabled', false); alert('Lỗi mạng/Server.'); });
     });
 
-    $(document).on('click', '#om-picking-close', function () { $('#om-picking-modal').fadeOut(120); });
+    // × (máy tính) và mũi tên back (điện thoại) cùng đóng về danh sách đơn.
+    $(document).on('click', '#om-picking-close, #om-picking-back', closePickingModal);
     $(document).on('click', '#om-picking-modal', function (e) {
-        if (e.target === this) $(this).fadeOut(120);
+        if (e.target === this) closePickingModal();
+    });
+
+    /* =====================================================================
+     *  PHẢN HỒI GHI CHÚ CỦA CHI NHÁNH (2/12/2026) — thả emoji + nút "Phản hồi"
+     * ---------------------------------------------------------------------
+     *  Chỉ có ở card đơn CÓ ghi chú của chi nhánh và có người đặt (PHP chỉ in khối .om-fb cho đơn đó).
+     *  - Thanh emoji: bấm 1 emoji = thả; bấm lại đúng emoji đó = bỏ; bấm emoji khác = đổi (mỗi người 1 emoji / đơn).
+     *  - "Phản hồi": mở khung soạn ngay trong card, gửi xong tin hiện dưới ghi chú; chi nhánh nhận chuông + thấy ở
+     *    "Lịch sử đặt hàng của tôi". Ctrl+Enter gửi nhanh.
+     *  Dữ liệu (emoji được phép, tên người, giờ…) do máy chủ cấp qua JSON (data-fb / phản hồi AJAX) — JS không giữ danh sách emoji
+     *  riêng để khỏi lệch với danh sách máy chủ chấp nhận.
+     * ===================================================================== */
+    function fbRender($fb, d) {
+        d = d || {};
+        var bar = '<div class="om-fb-emojis">' + (d.emojis || []).map(function (x) {
+            return '<button type="button" class="om-fb-emo' + (x.mine ? ' is-mine' : '') + '" data-emo="' + esc(x.e) + '"' +
+                (x.n ? ' title="' + esc((x.who || []).join(', ')) + '"' : ' title="Thả cảm xúc"') + '>' +
+                esc(x.e) + (x.n ? '<i>' + x.n + '</i>' : '') + '</button>';
+        }).join('') + '</div>' +
+        '<button type="button" class="om-fb-reply-btn"><i class="fa-regular fa-comment-dots"></i> Phản hồi</button>';
+        $fb.find('.om-fb-bar').html(bar);
+        $fb.find('.om-fb-thread').html((d.replies || []).map(function (r) {
+            // Luồng 2 chiều: tin của CHI NHÁNH (trả lời lại) có nhãn + nền riêng; tin của nhà máy giữ như cũ.
+            var branch = r.side === 'branch';
+            return '<div class="om-fb-msg' + (r.mine ? ' is-mine' : '') + (branch ? ' is-branch' : '') + '"><div class="om-fb-msg-top"><b>' + (branch ? 'Chi nhánh · ' : '') + esc(r.name) + '</b><time>' + esc(r.at) + '</time></div>' +
+                '<div class="om-fb-msg-text">' + esc(r.text) + '</div></div>';
+        }).join('')).prop('hidden', !(d.replies || []).length);
+    }
+    function fbInit() {
+        $('.om-fb').each(function () {
+            var $fb = $(this);
+            if ($fb.data('fbInit')) return;
+            $fb.data('fbInit', 1);
+            $fb.html(
+                '<div class="om-fb-bar"></div>' +
+                '<div class="om-fb-thread" hidden></div>' +
+                '<div class="om-fb-form" hidden>' +
+                    '<textarea class="om-fb-text" rows="2" maxlength="1000" placeholder="Viết phản hồi gửi chi nhánh…"></textarea>' +
+                    '<div class="om-fb-form-act">' +
+                        '<button type="button" class="om-btn om-btn-ghost om-btn-sm om-fb-cancel">Hủy</button>' +
+                        '<button type="button" class="om-btn om-btn-primary om-btn-sm om-fb-send"><i class="fa-solid fa-paper-plane"></i> Gửi</button>' +
+                    '</div>' +
+                '</div>'
+            );
+            var d = $fb.data('fb');                   // jQuery tự parse JSON ở thuộc tính data-fb
+            fbRender($fb, (d && typeof d === 'object') ? d : {});
+        });
+    }
+    fbInit();
+
+    function fbPost(action, $fb, fields, done) {
+        fields.order_id = $fb.data('order-id');
+        $fb.addClass('is-busy');
+        $.post(BASE + action, fields, function (res) {
+            $fb.removeClass('is-busy');
+            if (!res || !res.ok) { alert((res && res.msg) || 'Không gửi được.'); return; }
+            fbRender($fb, res.fb);
+            if (done) done(res);
+        }, 'json').fail(function () { $fb.removeClass('is-busy'); alert('Lỗi mạng/Server.'); });
+    }
+
+    $(document).on('click', '.om-fb-emo', function () {
+        var $fb = $(this).closest('.om-fb');
+        if ($fb.hasClass('is-busy')) return;
+        fbPost('note_feedback_react', $fb, { emoji: String($(this).data('emo')) });
+    });
+    $(document).on('click', '.om-fb-reply-btn', function () {
+        var $form = $(this).closest('.om-fb').find('.om-fb-form');
+        $form.prop('hidden', !$form.prop('hidden'));
+        if (!$form.prop('hidden')) $form.find('.om-fb-text').trigger('focus');
+    });
+    $(document).on('click', '.om-fb-cancel', function () {
+        $(this).closest('.om-fb-form').prop('hidden', true).find('.om-fb-text').val('');
+    });
+    function fbSend($fb) {
+        if ($fb.hasClass('is-busy')) return;
+        var $t = $fb.find('.om-fb-text');
+        var text = String($t.val() || '').trim();
+        if (!text) { omToast('Hãy nhập nội dung phản hồi.', 'warn'); $t.trigger('focus'); return; }
+        fbPost('note_feedback_reply', $fb, { text: text }, function () {
+            $t.val('');
+            $fb.find('.om-fb-form').prop('hidden', true);
+            omToast('Đã gửi phản hồi cho chi nhánh.');
+        });
+    }
+    $(document).on('click', '.om-fb-send', function () { fbSend($(this).closest('.om-fb')); });
+    $(document).on('keydown', '.om-fb-text', function (e) {
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); fbSend($(this).closest('.om-fb')); }
     });
 
 })(jQuery);

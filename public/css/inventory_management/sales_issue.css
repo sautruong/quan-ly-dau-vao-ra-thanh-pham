@@ -173,11 +173,21 @@
     cursor: default;
 }
 
+/* Cột bọc bút toán trong .wp-top-row */
+.wp-journal-col {
+    flex-shrink: 0;
+    width: 300px;
+    min-width: 0;
+}
+
 @media (max-width: 900px) {
     .wp-top-row {
         flex-direction: column;
     }
     .wp-journal-entry {
+        width: 100%;
+    }
+    .wp-journal-col {
         width: 100%;
     }
 }
@@ -233,6 +243,83 @@
     background-color: var(--color-gray-50);
     color: var(--color-gray-700);
     cursor: default;
+}
+
+/* Input tên khách: nhóm nút đôi (input + nút xổ danh sách) */
+.wp-customer-input-wrap {
+    position: relative;
+    flex: 1;
+    max-width: 630px;
+    display: flex;
+    align-items: stretch;
+    border: 1.5px solid var(--color-gray-200);
+    border-radius: 10px;
+    background: var(--color-white);
+    box-shadow: var(--shadow-sm);
+    overflow: hidden;
+    transition: var(--transition);
+}
+
+.wp-customer-input-wrap:hover {
+    border-color: var(--color-green-light);
+    box-shadow: var(--shadow-md);
+}
+
+.wp-customer-input-wrap:focus-within {
+    border-color: var(--color-green);
+    box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.15);
+}
+
+.wp-custom-imfo .wp-customer-input-wrap input {
+    flex: 1;
+    max-width: none;
+    border: none;
+    box-shadow: none;
+    background: transparent;
+    outline: none;
+    border-radius: 0;
+    padding: 10px 14px;
+}
+
+.wp-custom-imfo .wp-customer-input-wrap input:hover,
+.wp-custom-imfo .wp-customer-input-wrap input:focus {
+    border: none;
+    box-shadow: none;
+    background: transparent;
+}
+
+.btn-customer-select {
+    flex-shrink: 0;
+    width: 38px;
+    border: none;
+    border-left: 1.5px solid var(--color-gray-200);
+    background: var(--color-gray-50);
+    color: var(--color-gray-700);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    transition: var(--transition);
+    padding: 0;
+}
+
+.btn-customer-select:hover {
+    background: var(--color-green-soft);
+    color: var(--color-green);
+    border-left-color: var(--color-green-light);
+}
+
+.btn-customer-select.open {
+    background: var(--color-green-soft);
+    color: var(--color-green);
+    border-left-color: var(--color-green);
+}
+
+@media (max-width: 768px) {
+    .wp-customer-input-wrap {
+        max-width: 100%;
+    }
 }
 
 /* Dropdown gợi ý khách hàng */
@@ -426,33 +513,32 @@
 }
 
 /* ============================================
-   3. .wp-total — khu vực tổng (canh phải)
+   3. .wp-total — 2 card riêng (label trên, tiền dưới canh phải)
    ============================================ */
 .wp-total {
     align-self: flex-end;
     display: flex;
     flex-direction: row;
-    align-items: center;
-    gap: 28px;
-    padding: 12px 20px;
-    background: linear-gradient(135deg, #0f5629 0%, #145f30 100%);
-    border-radius: 12px;
-    box-shadow: var(--shadow-sm);
+    gap: 12px;
 }
 
 .wp-total .wp-weight,
 .wp-total .wp-value {
     display: flex;
-    flex-direction: row;
-    align-items: center;
-    gap: 10px;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+    padding: 12px 18px;
+    background: linear-gradient(135deg, #0f5629 0%, #145f30 100%);
+    border-radius: 12px;
+    box-shadow: var(--shadow-sm);
+    min-width: 150px;
 }
 
 .wp-total .label {
-    font-size: 13px;
+    font-size: 11px;
     font-weight: 600;
-    color: rgba(255, 255, 255, 0.85);
-  
+    color: rgba(255, 255, 255, 0.78);
     text-transform: uppercase;
     letter-spacing: 0.4px;
     white-space: nowrap;
@@ -466,6 +552,12 @@
     padding: 6px 14px;
     border-radius: 8px;
     white-space: nowrap;
+    text-align: right;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
 }
 
 .wp-total .wp-value .result {
@@ -598,9 +690,9 @@
 
     .wp-total {
         align-self: stretch;
-        justify-content: space-between;
+        justify-content: flex-start;
         flex-wrap: wrap;
-        gap: 14px;
+        gap: 12px;
     }
 }
 
@@ -615,14 +707,19 @@
 
     .wp-total {
         flex-direction: column;
-        align-items: flex-start;
+        align-items: stretch;
         gap: 10px;
     }
 
     .wp-total .wp-weight,
     .wp-total .wp-value {
         width: 100%;
-        justify-content: space-between;
+        min-width: 0;
+        align-items: stretch;
+    }
+
+    .wp-total .label {
+        text-align: left;
     }
 }
 
@@ -1064,4 +1161,137 @@
         cursor: pointer;
     }
     .btn-add-sale-row:active { background: #f0fdf4; border-color: #096926; }
+}
+
+/* ============================================
+   MOBILE (≤768px) — Danh sách hàng hoá: mỗi dòng thành 1 card
+   Desktop giữ nguyên table như cũ.
+   ============================================ */
+@media (max-width: 768px) {
+    /* Bảng chuyển thành flex container */
+    .list-sale-product table {
+        display: flex;
+        flex-direction: column;
+        overflow-x: visible;
+        border: none;
+        border-radius: 0;
+        box-shadow: none;
+        background: transparent;
+    }
+
+    .list-sale-product thead { display: none; }
+
+    .list-sale-product tbody {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+    }
+
+    /* Mỗi tr = 1 card dạng grid 2 cột */
+    .list-sale-product tbody tr {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 0 10px;
+        padding: 10px 12px;
+        background: var(--color-white);
+        border: 1px solid var(--color-gray-200);
+        border-radius: 12px;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, .06);
+    }
+
+    .list-sale-product tbody tr:hover td { background: transparent; }
+
+    /* Mỗi td = flex-column (label nhỏ ở trên, giá trị ở dưới) */
+    .list-sale-product tbody td {
+        display: flex;
+        flex-direction: column;
+        padding: 4px 2px;
+        border: none;
+        text-align: left;
+        font-size: 13px;
+        vertical-align: top;
+    }
+
+    /* Label chung */
+    .list-sale-product tbody td::before {
+        font-size: 10px;
+        font-weight: 600;
+        color: var(--color-gray-500);
+        text-transform: uppercase;
+        letter-spacing: 0.3px;
+        margin-bottom: 3px;
+    }
+
+    /* STT: ẩn trên mobile */
+    .list-sale-product tbody td.cell-stt { display: none; }
+
+    /* Tên hàng hoá: chiếm full 2 cột, có gạch dưới ngăn cách */
+    .list-sale-product tbody td:nth-child(2) {
+        grid-column: 1 / -1;
+        padding-bottom: 8px;
+        margin-bottom: 4px;
+        border-bottom: 1px solid var(--color-gray-100);
+    }
+    .list-sale-product tbody td:nth-child(2)::before { content: "Tên hàng hóa"; }
+
+    /* Các cột còn lại: label tương ứng */
+    .list-sale-product tbody td:nth-child(3)::before { content: "Số lượng"; }
+    .list-sale-product tbody td:nth-child(4)::before { content: "Đơn vị"; }
+    .list-sale-product tbody td:nth-child(5)::before { content: "Kho"; }
+    .list-sale-product tbody td:nth-child(6)::before { content: "KL/đv (kg)"; }
+    .list-sale-product tbody td:nth-child(7)::before { content: "Tổng KL (kg)"; }
+    .list-sale-product tbody td:nth-child(8)::before { content: "Đơn giá"; }
+    .list-sale-product tbody td:nth-child(9)::before { content: "Thành tiền"; }
+
+    /* Thành tiền: canh phải */
+    .list-sale-product tbody td:nth-child(9) {
+        align-items: flex-end;
+        font-weight: 600;
+        color: var(--color-gray-900);
+    }
+
+    /* Tổng KL text: canh phải */
+    .list-sale-product tbody td.cell-total-weight {
+        align-items: flex-end;
+        font-weight: 600;
+    }
+
+    /* Nút xóa: canh phải, không có label */
+    .list-sale-product tbody td:nth-child(10) {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        justify-content: flex-end;
+    }
+    .list-sale-product tbody td:nth-child(10)::before { content: none; }
+
+    /* Input trong card: có viền, full width */
+    .list-sale-product tbody td input {
+        border: 1.5px solid var(--color-gray-200);
+        background: var(--color-gray-50);
+        padding: 7px 10px;
+        border-radius: 8px;
+        width: 100%;
+        text-align: left;
+        font-size: 14px;
+        box-shadow: none;
+    }
+
+    .list-sale-product tbody td input:focus {
+        border-color: var(--color-green);
+        background: var(--color-white);
+        box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.12);
+    }
+
+    /* Cảnh báo thiếu tồn trên mobile */
+    .list-sale-product tbody tr.row-shortage {
+        border-color: #f87171;
+        background: #fef2f2;
+    }
+    .list-sale-product tbody tr.row-shortage td {
+        background: transparent;
+        color: #b91c1c;
+    }
+    .list-sale-product tbody tr.row-shortage:hover td { background: transparent; }
+    .list-sale-product tbody tr.row-shortage input { border-color: #f87171; }
 }

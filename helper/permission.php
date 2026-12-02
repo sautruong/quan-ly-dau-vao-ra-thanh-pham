@@ -189,6 +189,14 @@ function permission_ensure_static_views()
          ('sell_factory', 'sell_factory', 'order_history',       'Lịch sử đặt hàng',  'BÁN HÀNG - NHÀ MÁY', 72, 1)"
     );
 
+    /* Mua hàng — "Hình ảnh mua hàng" (30/11/2026): ảnh/hóa đơn chụp theo nhà cung cấp + ngày, đồng bộ 2 chiều với "Nhập mua hàng
+       hóa" và "Nhập thu chi". group_label 'NHẬP NGUYÊN VẬT LIỆU' là nhóm MUA HÀNG (xem permission_group_display_label). Đăng ký ở đây
+       để view có mặt ở màn Phân quyền ngay, không phải chờ ai mở trang lần đầu. Admin thấy luôn; user thường phải được gán view. */
+    db_query(
+        "INSERT IGNORE INTO tbl_views (module, controller, action, label, group_label, sort, is_active)
+         VALUES ('purchase_photos', 'purchase_photos', 'purchase_photos', 'Hình ảnh mua hàng', 'NHẬP NGUYÊN VẬT LIỆU', 22, 1)"
+    );
+
     /* Đổi nhãn mục đầu cho khớp bộ 3 (chỉ khi vẫn là nhãn seed gốc — tránh đè tên admin đã
        tự sửa). Dùng UPDATE vì INSERT IGNORE ở trên không sửa được dòng đã có. */
     db_query(
@@ -292,7 +300,7 @@ function permission_filter_menu_groups($groups)
  * (Xóa hết rồi insert lại — đơn giản & nhất quán.)
  * $view_only_ids: tập con của $view_ids được gán can_edit = 0 (chỉ xem).
  */
-function permission_set_user_views($user_id, array $view_ids, array $view_only_ids = [], array $edit_today_ids = [], array $check_db_ids = [])
+function permission_set_user_views($user_id, array $view_ids, array $view_only_ids = [], array $edit_today_ids = [], array $check_db_ids = [], array $delete_today_ids = [])
 {
     $uid = (int) $user_id;
     if ($uid <= 0) {
@@ -302,6 +310,7 @@ function permission_set_user_views($user_id, array $view_ids, array $view_only_i
     // PHẢI gọi TRƯỚC db_insert bên dưới: db_insert dựng tên cột từ array_keys, thiếu cột thật
     // trong bảng là câu INSERT lỗi 1054 và giết cả request.
     permission_ensure_check_db_column();
+    permission_ensure_delete_today_column();
     db_delete('tbl_user_views', "user_id = {$uid}");
 
     // Lọc về int hợp lệ & loại trùng.
@@ -312,6 +321,7 @@ function permission_set_user_views($user_id, array $view_ids, array $view_only_i
     $view_only_set  = array_flip(array_map('intval', $view_only_ids));
     $edit_today_set = array_flip(array_map('intval', $edit_today_ids));
     $check_db_set   = array_flip(array_map('intval', $check_db_ids));
+    $delete_today_set = array_flip(array_map('intval', $delete_today_ids));
     foreach ($ids as $vid) {
         $only = isset($view_only_set[$vid]);
         db_insert('tbl_user_views', [
@@ -322,6 +332,8 @@ function permission_set_user_views($user_id, array $view_ids, array $view_only_i
             // khoá, không phải một mức quyền song song. Tick nó mà không tick "Chỉ xem" thì user
             // vốn đã sửa được mọi ngày — lưu cờ này vào chỉ tạo hiểu nhầm lúc đọc lại dữ liệu.
             'can_edit_today' => ($only && isset($edit_today_set[$vid])) ? 1 : 0,
+            // "Xóa trong ngày" (1/12/2026): cùng lý lẽ — cửa hẹp mở ra từ trạng thái chỉ-xem, không phải mức quyền song song.
+            'can_delete_today' => ($only && isset($delete_today_set[$vid])) ? 1 : 0,
             // "Database" ĐỘC LẬP với chỉ-xem: user chỉ-xem vẫn có thể được cho phép soi bảng.
             'can_check_db'   => isset($check_db_set[$vid]) ? 1 : 0,
         ]);
@@ -465,6 +477,7 @@ function permission_view_only_capable_keys()
         ['module' => 'inventory_management', 'controller' => 'inventory_management', 'action' => 'sales_return_receipt'],
         ['module' => 'inventory_receiving',  'controller' => 'inventory_receiving',  'action' => 'row_material_receiving'],
         ['module' => 'inventory_receiving',  'controller' => 'inventory_receiving',  'action' => 'other_row_material_receiving'],
+        ['module' => 'purchase_photos',      'controller' => 'purchase_photos',      'action' => 'purchase_photos'],
         ['module' => 'warehouse_outbound',   'controller' => 'warehouse_outbound',   'action' => 'sales_delivery_note'],
         ['module' => 'warehouse_outbound',   'controller' => 'warehouse_outbound',   'action' => 'other_warehouse_outbound'],
         ['module' => 'production_formula',   'controller' => 'production_formula',   'action' => 'production_formula'],
@@ -555,15 +568,17 @@ function permission_require_can_edit($module, $controller, $action, $response_ke
 /**
  * Danh mục view hỗ trợ "chỉ sửa trong ngày".
  *
- * HẸP CÓ CHỦ Ý — hiện chỉ "Nhập sản lượng sản xuất" (inventory_management/dashboard), là view mà
- * user yêu cầu uỷ quyền cho nhân viên nhập. Chỉ thêm view vào đây SAU KHI đường ghi của nó đã
- * thật sự gọi permission_require_can_edit_on_date() với đúng ngày của bản ghi — bày ô tick ra mà
- * backend không chặn theo ngày là hứa suông, admin tưởng đã khoá lịch sử trong khi chưa khoá gì.
+ * HẸP CÓ CHỦ Ý — hiện có "Nhập sản lượng sản xuất" (inventory_management/dashboard, user yêu cầu uỷ quyền
+ * cho nhân viên nhập) và "Hình ảnh mua hàng" (purchase_photos, 1/12/2026). Chỉ thêm view vào đây SAU KHI
+ * đường ghi của nó đã thật sự chặn theo ngày của bản ghi (permission_require_can_edit_on_date(), hoặc với
+ * purchase_photos là pph_allow() trong controller, tính theo NGÀY LẬP PHIẾU) — bày ô tick ra mà backend
+ * không chặn theo ngày là hứa suông, admin tưởng đã khoá lịch sử trong khi chưa khoá gì.
  */
 function permission_edit_today_capable_keys()
 {
     return [
         ['module' => 'inventory_management', 'controller' => 'inventory_management', 'action' => 'dashboard'],
+        ['module' => 'purchase_photos',      'controller' => 'purchase_photos',      'action' => 'purchase_photos'],
     ];
 }
 
@@ -663,6 +678,102 @@ function permission_require_can_edit_on_date(
     header('Content-Type: application/json; charset=utf-8');
     echo json_encode([$response_key => false, 'message' => 'Bạn chỉ có quyền xem, không thể ghi/sửa dữ liệu.']);
     exit;
+}
+
+/* =====================================================================
+ *  "CHỈ XÓA TRONG NGÀY" (bổ sung 1/12/2026) — song song với "Sửa trong ngày"
+ *
+ *  Cũng là CỬA HẸP mở ra từ "chỉ xem": can_edit = 0 và can_delete_today = 1 → xóa được dữ liệu của HÔM NAY,
+ *  qua ngày là chặn. Hai cờ độc lập nhau: có thể cho sửa mà không cho xóa, hoặc ngược lại.
+ *  Hiện chỉ "Hình ảnh mua hàng" dùng (ngày của phiếu = NGÀY LẬP phiếu, không phải "Ngày ghi" vì ngày ghi
+ *  chọn lùi được; xem pph_allow() ở purchase_photosController).
+ * ===================================================================== */
+
+/** Cột `can_delete_today` — tạo nếu chưa có, chạy 1 lần/request (cùng lối vá-tại-chỗ như can_edit_today). */
+function permission_ensure_delete_today_column()
+{
+    static $done = false;
+    if ($done) {
+        return;
+    }
+    $done = true;
+    if (db_num_rows("SHOW TABLES LIKE 'tbl_user_views'") <= 0) {
+        return;
+    }
+    if (db_num_rows("SHOW COLUMNS FROM tbl_user_views LIKE 'can_delete_today'") <= 0) {
+        db_query("ALTER TABLE tbl_user_views ADD COLUMN can_delete_today TINYINT(1) NOT NULL DEFAULT 0");
+    }
+}
+
+/** Danh mục view hỗ trợ "xóa trong ngày" — chỉ thêm khi đường xóa của view đã chặn theo ngày ở phía máy chủ. */
+function permission_delete_today_capable_keys()
+{
+    return [
+        ['module' => 'purchase_photos', 'controller' => 'purchase_photos', 'action' => 'purchase_photos'],
+    ];
+}
+
+/** view_id tương ứng danh mục trên, lọc theo view thực có trong DB. */
+function permission_delete_today_capable_ids()
+{
+    $ids = [];
+    foreach (permission_delete_today_capable_keys() as $k) {
+        $v = permission_find_view($k['module'], $k['controller'], $k['action']);
+        if ($v) {
+            $ids[] = (int) $v['id'];
+        }
+    }
+    return $ids;
+}
+
+/** Các view_id user này đang được bật cờ "xóa trong ngày" (để màn Phân quyền tick lại đúng). */
+function permission_user_delete_today_ids($user_id)
+{
+    $uid = (int) $user_id;
+    if ($uid <= 0) {
+        return [];
+    }
+    permission_ensure_delete_today_column();
+    $rows = db_fetch_array(
+        "SELECT view_id FROM tbl_user_views WHERE user_id = {$uid} AND can_delete_today = 1"
+    ) ?: [];
+    return array_map(static fn($r) => (int) $r['view_id'], $rows);
+}
+
+/**
+ * Phạm vi GHI của user ở 1 view có hai cửa hẹp "trong ngày". KHÔNG echo/exit — để controller tự chọn cách trả lỗi.
+ * Trả ['full' => bool, 'edit_today' => bool, 'delete_today' => bool]:
+ *   · full         = ghi/sửa/xóa MỌI ngày (admin, hoặc không ở chế độ chỉ xem);
+ *   · edit_today   = (chỉ khi full = false) được nhập mới + sửa dữ liệu của HÔM NAY;
+ *   · delete_today = (chỉ khi full = false) được xóa dữ liệu của HÔM NAY.
+ * Cùng quy ước với permission_user_can_edit(): view không đăng ký / user chưa được gán → coi như full (đường vào trang
+ * đã bị permission_guard() / pph_guard() chặn từ trước, ở đây không chặn lần hai).
+ */
+function permission_user_write_scope($module, $controller, $action, $user = null)
+{
+    $full = ['full' => true, 'edit_today' => false, 'delete_today' => false];
+    if ($user === null) {
+        $user = permission_current_user();
+    }
+    if (permission_user_can_edit($module, $controller, $action, $user)) {
+        return $full;
+    }
+    $uid  = (int) ($user['id'] ?? 0);
+    $view = permission_find_view($module, $controller, $action);
+    if ($uid <= 0 || !$view) {
+        return $full;
+    }
+    permission_ensure_edit_today_column();
+    permission_ensure_delete_today_column();
+    $row = db_fetch_row(
+        "SELECT can_edit_today, can_delete_today FROM tbl_user_views
+          WHERE user_id = {$uid} AND view_id = " . (int) $view['id'] . " LIMIT 1"
+    );
+    return [
+        'full'         => false,
+        'edit_today'   => $row ? ((int) $row['can_edit_today'] === 1) : false,
+        'delete_today' => $row ? ((int) $row['can_delete_today'] === 1) : false,
+    ];
 }
 
 /**

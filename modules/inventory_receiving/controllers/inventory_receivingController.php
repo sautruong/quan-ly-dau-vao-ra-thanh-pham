@@ -34,7 +34,18 @@ function upload_purchase_invoiceAction()
         echo json_encode(['ok' => false, 'message' => 'Không tìm thấy phiếu nhập kho tương ứng.']);
         exit;
     }
-    echo json_encode(wri_save_uploaded_files($wr_id, 'purchase_invoice', $_FILES['files']), JSON_UNESCAPED_UNICODE);
+    $res = wri_save_uploaded_files($wr_id, 'purchase_invoice', $_FILES['files']);
+    // Đồng bộ sang view "Hình ảnh mua hàng" (cùng ngày + nhà cung cấp). KHÔNG được làm hỏng việc lưu HDMH nếu bước này lỗi.
+    try {
+        if (!empty($res['saved'])) {
+            require_once __DIR__ . '/../../../libraries/purchase_photos.php';
+            $u = permission_current_user();
+            pph_sync_from_receipt($invoice_id, $res['saved'], $u ? (int) $u['id'] : 0);
+        }
+    } catch (\Throwable $e) {
+        error_log('[inventory_receiving] pph_sync_from_receipt: ' . $e->getMessage());
+    }
+    echo json_encode($res, JSON_UNESCAPED_UNICODE);
     exit;
 }
 
@@ -47,13 +58,33 @@ function list_purchase_invoicesAction()
 {
     header('Content-Type: application/json; charset=utf-8');
     $invoice_id = (int) ($_POST['invoice_id'] ?? 0);
-    if ($invoice_id <= 0) {
-        echo json_encode(['ok' => true, 'data' => []]);
-        exit;
+
+    // Nguồn danh sách: (a) đang SỬA 1 phiếu -> HDMH của phiếu đó, ngày + NCC lấy từ chính phiếu;
+    //                   (b) đang GHI MỚI  -> chưa có phiếu, chỉ có NCC + ngày người dùng đang chọn (supplier_id, date).
+    $list = [];
+    $sid  = 0;
+    $date = '';
+    if ($invoice_id > 0) {
+        $wr_id = wri_wr_id_by_invoice($invoice_id);
+        $list  = $wr_id > 0 ? wri_list($wr_id, 'purchase_invoice') : [];
+        $inv   = db_fetch_row("SELECT supplier_id, created_at FROM stock_import_invoices WHERE id = $invoice_id LIMIT 1");
+        if ($inv) { $sid = (int) $inv['supplier_id']; $date = substr((string) $inv['created_at'], 0, 10); }
+    } else {
+        $sid  = (int) ($_POST['supplier_id'] ?? 0);
+        $date = trim((string) ($_POST['date'] ?? ''));
     }
-    $wr_id = wri_wr_id_by_invoice($invoice_id);
-    $list  = $wr_id > 0 ? wri_list($wr_id, 'purchase_invoice') : [];
-    echo json_encode(['ok' => true, 'data' => $list], JSON_UNESCAPED_UNICODE);
+
+    // Ảnh của view "Hình ảnh mua hàng" cùng NGÀY + NHÀ CUNG CẤP cũng hiện ở ô HDMH (đồng bộ 2 chiều).
+    $extra = [];
+    try {
+        if ($sid > 0 && $date !== '') {
+            require_once __DIR__ . '/../../../libraries/purchase_photos.php';
+            $extra = pph_receipt_extra_files($sid, $date);
+        }
+    } catch (\Throwable $e) {
+        error_log('[inventory_receiving] pph_receipt_extra_files: ' . $e->getMessage());
+    }
+    echo json_encode(['ok' => true, 'data' => array_merge($list, $extra)], JSON_UNESCAPED_UNICODE);
     exit;
 }
 

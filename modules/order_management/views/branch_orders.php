@@ -34,15 +34,16 @@ if (!function_exists('om_money')) {
 
         <div class="om-page">
             <div class="om-page-head">
+                <!-- Điện thoại: tiêu đề này trùng với tiêu đề trên header nên ẩn (CSS .om-page-head h1); 2 nút phụ (.om-hide-m) cũng chỉ có ở máy tính. -->
                 <h1>Đơn hàng từ chi nhánh</h1>
                 <div class="om-page-head-actions">
                     <button type="button" class="om-btn om-btn-primary" id="om-new-order-btn">
-                        <i class="fa-solid fa-plus"></i> Thêm đơn hàng thủ công
+                        <i class="fa-solid fa-plus"></i><span>Thêm đơn hàng<span class="om-hide-m"> thủ công</span></span>
                     </button>
-                    <a class="om-btn om-btn-ghost" href="?mod=order_management&controllers=order_management&action=picking_slip">
+                    <a class="om-btn om-btn-ghost om-hide-m" href="?mod=order_management&controllers=order_management&action=picking_slip">
                         <i class="fa-solid fa-pen-to-square"></i> Phiếu soạn nhập tay
                     </a>
-                    <button type="button" class="om-btn om-btn-ghost" id="om-auto-delete-btn" title="Tự xóa đơn đã bốc theo thời gian">
+                    <button type="button" class="om-btn om-btn-ghost om-hide-m" id="om-auto-delete-btn" title="Tự xóa đơn đã bốc theo thời gian">
                         <i class="fa-solid fa-gear"></i> Cài đặt
                     </button>
                 </div>
@@ -98,8 +99,13 @@ if (!function_exists('om_money')) {
                             'is_material' => !empty($it['material_id']),
                         ];
                     }
+                    // Ghi chú chi nhánh gõ khi đặt hàng ("Ghi chú cho nhà máy...") — hiện ở card + trong view Xem đơn.
+                    // Câu mặc định hệ thống tự gán cho đơn thủ công KHÔNG phải ghi chú của ai nên bỏ qua, khỏi làm rối mọi card đơn thủ công.
+                    $order_note = trim((string) ($o['note'] ?? ''));
+                    if ($order_note === 'Đơn thủ công (nhà máy tự nhập)') $order_note = '';
                     $payload = [
                         'id'       => (int) $o['id'],
+                        'note'     => $order_note,
                         'customer' => $cust_label, // ưu tiên tên viết tắt — dùng chung cho cả modal Xem đơn + Hàng thiếu
                         'items'    => $modal_items,
                         'weight'   => (float) $stats['weight_total'],
@@ -138,6 +144,23 @@ if (!function_exists('om_money')) {
                                 <div class="om-card-row"><i class="fa-solid fa-user"></i> <?= htmlspecialchars((string) $o['receiver'], ENT_QUOTES, 'UTF-8') ?></div>
                             <?php endif; ?>
                         </div>
+
+                        <?php if ($order_note !== ''): ?>
+                            <div class="om-card-note" title="Ghi chú của chi nhánh">
+                                <i class="fa-regular fa-note-sticky"></i>
+                                <span><?= nl2br(htmlspecialchars($order_note, ENT_QUOTES, 'UTF-8')) ?></span>
+                            </div>
+                        <?php endif; ?>
+
+                        <?php
+                        // Phản hồi của nhà máy vào ghi chú chi nhánh: thả emoji + nút "Phản hồi". Chỉ đơn có ghi chú VÀ có người đặt
+                        // (đơn nhà máy tự nhập tay không có ai nhận). JS vẽ thanh emoji + tin phản hồi từ JSON này (xem khối "PHẢN HỒI GHI CHÚ" trong branch_orders.js).
+                        if ($order_note !== '' && (int) ($o['user_id'] ?? 0) > 0):
+                            $fb_payload = $data['feedback'][(int) $o['id']] ?? ['emojis' => [], 'replies' => []];
+                        ?>
+                            <div class="om-fb" data-order-id="<?= (int) $o['id'] ?>"
+                                 data-fb='<?= htmlspecialchars(json_encode($fb_payload, JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8') ?>'></div>
+                        <?php endif; ?>
 
                         <div class="om-card-short">
                             <?php if (!empty($shorts)): ?>
@@ -184,7 +207,7 @@ if (!function_exists('om_money')) {
                                     title="<?= htmlspecialchars($send_title, ENT_QUOTES, 'UTF-8') ?>">
                                 <i class="fa-solid <?= $send_icon ?>"></i>
                             </button>
-                            <a class="om-btn om-btn-primary om-btn-sm om-btn-icon"
+                            <a class="om-btn om-btn-primary om-btn-sm om-btn-icon om-hide-m"
                                href="?mod=order_management&controllers=order_management&action=picking_slip&order_id=<?= (int) $o['id'] ?>"
                                title="Tạo phiếu soạn">
                                 <i class="fa-solid fa-clipboard-list"></i>
@@ -236,6 +259,11 @@ if (!function_exists('om_money')) {
         </div>
 
         <div class="app-ov-body">
+            <!-- Ghi chú của chi nhánh (nếu có) — JS đổ vào khi mở đơn, ẩn khi đơn không có ghi chú. -->
+            <div class="om-order-note" id="om-order-note" hidden>
+                <i class="fa-regular fa-note-sticky"></i>
+                <div><b>Ghi chú của chi nhánh</b><span id="om-order-note-text"></span></div>
+            </div>
             <div class="om-modal-warn" id="om-modal-warn" style="display:none;"></div>
             <div class="app-ov-scroll">
                 <table class="om-items om-order-table" id="om-order-table">
@@ -254,9 +282,9 @@ if (!function_exists('om_money')) {
                         <tr>
                             <td class="text-left"><b>Tổng cộng</b></td>
                             <td></td>
-                            <td><b id="om-modal-weight"></b></td>
+                            <td data-label="Khối lượng"><b id="om-modal-weight"></b></td>
                             <td></td>
-                            <td><b id="om-modal-value"></b></td>
+                            <td data-label="Giá trị"><b id="om-modal-value"></b></td>
                             <td class="no-capture"></td>
                         </tr>
                     </tfoot>
@@ -333,52 +361,62 @@ if (!function_exists('om_money')) {
         </div>
     </div>
 
-    <!-- ====== MODAL: THÊM ĐƠN HÀNG THỦ CÔNG ====== -->
-    <div class="om-modal-mask" id="om-new-order-modal" style="display:none;">
-        <div class="om-modal-box">
-            <span class="om-modal-close" id="om-new-order-close">&times;</span>
-            <h3 class="om-modal-title"><i class="fa-solid fa-plus"></i> Thêm đơn hàng thủ công</h3>
-            <div class="om-new-order-row">
-                <select id="om-new-customer">
-                    <option value="">— Chọn chi nhánh —</option>
-                    <?php foreach ($data['customers'] as $c): ?>
-                        <option value="<?= (int) $c['id'] ?>"><?= htmlspecialchars((string) $c['name'], ENT_QUOTES, 'UTF-8') ?></option>
-                    <?php endforeach; ?>
-                </select>
-                <input type="date" id="om-new-order-date" title="Ngày tạo đơn" value="<?= date('Y-m-d') ?>">
+    <!-- ====== VIEW CHỒNG LÊN: THÊM ĐƠN HÀNG THỦ CÔNG (1/12/2026) ======
+         Trước là modal hộp nhỏ; nay phủ kín vùng nội dung giống "Đơn hiện tại" của sell_factory/order_factory (khung .app-ov-*):
+         TRÁI = tồn kho nhà máy (bấm 1 dòng là thêm vào đơn), PHẢI = chi nhánh / ngày / ghi chú + bảng đơn; chân view có tổng + nút
+         "Tạo đơn hàng". Tạo xong vẫn tải lại trang ra danh sách card như logic cũ (xem #om-save-new-order trong branch_orders.js). -->
+    <div class="app-ov-view om-new-view" id="om-new-order-view" style="display:none;">
+        <div class="app-ov-head">
+            <h2 class="app-ov-title"><i class="fa-solid fa-cart-plus"></i> <span>Thêm đơn hàng thủ công</span></h2>
+            <button type="button" class="app-ov-close" id="om-new-order-close" title="Đóng, về danh sách đơn (Esc)">&times;</button>
+        </div>
+
+        <div class="app-ov-body om-no-2col">
+            <aside class="om-no-stock" id="om-no-stock">
+                <div class="om-no-stock-search">
+                    <i class="fa-solid fa-magnifying-glass"></i>
+                    <input type="text" id="om-no-stock-q" autocomplete="off" placeholder="Tìm sản phẩm trong kho...">
+                </div>
+                <div class="om-no-stock-list" id="om-no-stock-list"><p class="om-no-stock-empty">Đang tải tồn kho…</p></div>
+            </aside>
+
+            <div class="om-no-main">
+                <div class="om-no-fields">
+                    <select id="om-new-customer">
+                        <option value="">— Chọn chi nhánh —</option>
+                        <?php foreach ($data['customers'] as $c): ?>
+                            <option value="<?= (int) $c['id'] ?>"><?= htmlspecialchars((string) $c['name'], ENT_QUOTES, 'UTF-8') ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                    <input type="date" id="om-new-order-date" title="Ngày tạo đơn" value="<?= date('Y-m-d') ?>">
+                    <input type="text" id="om-new-order-note" placeholder="Nhập ghi chú..." autocomplete="off">
+                </div>
+
+                <div class="app-ov-scroll om-no-tablewrap">
+                    <table class="om-items om-no-table">
+                        <thead>
+                            <tr>
+                                <th class="text-left">Tên sản phẩm</th>
+                                <th>Số lượng</th>
+                                <th>Giá bán</th>
+                                <th>Giá trị</th>
+                                <th>Trạng thái</th>
+                            </tr>
+                        </thead>
+                        <tbody id="om-new-modal-body"></tbody>
+                    </table>
+                </div>
+                <div class="om-modal-add om-no-add">
+                    <button type="button" class="om-add-row-btn" id="om-new-add-row-btn">
+                        <i class="fa-solid fa-plus"></i> Thêm sản phẩm / NVL
+                    </button>
+                </div>
             </div>
-            <div class="om-new-order-note">
-                <input type="text" id="om-new-order-note" placeholder="Nhập ghi chú..." autocomplete="off">
-            </div>
-            <table class="om-items">
-                <thead>
-                    <tr>
-                        <th class="text-left">Tên sản phẩm</th>
-                        <th>Số lượng</th>
-                        <th>Giá bán</th>
-                        <th>Giá trị</th>
-                        <th>Trạng thái</th>
-                    </tr>
-                </thead>
-                <tbody id="om-new-modal-body"></tbody>
-                <tfoot>
-                    <tr>
-                        <td class="text-left"><b>Tổng cộng</b></td>
-                        <td></td>
-                        <td></td>
-                        <td><b id="om-new-modal-value">0 đ</b></td>
-                        <td></td>
-                    </tr>
-                </tfoot>
-            </table>
-            <div class="om-modal-add">
-                <button type="button" class="om-add-row-btn" id="om-new-add-row-btn">
-                    <i class="fa-solid fa-plus"></i> Thêm sản phẩm / NVL
-                </button>
-            </div>
-            <div class="om-modal-foot">
-                <button type="button" class="om-btn om-btn-primary" id="om-save-new-order"><i class="fa-solid fa-floppy-disk"></i> Tạo đơn hàng</button>
-            </div>
+        </div>
+
+        <div class="app-ov-foot">
+            <div class="om-no-totals"><span>GTHH:</span> <b id="om-new-modal-value">0 đ</b></div>
+            <button type="button" class="om-btn om-btn-primary" id="om-save-new-order"><i class="fa-solid fa-floppy-disk"></i> Tạo đơn hàng</button>
         </div>
     </div>
 
@@ -408,30 +446,37 @@ if (!function_exists('om_money')) {
     <!-- ====== MODAL: XEM PHIẾU SOẠN NHÂN VIÊN KHO ĐÃ CHỐT ======
          Không sửa được ở đây — admin chỉ xem rồi quyết định có lấy số của kho ghi
          đè lên đơn hay không ("Cập nhật đơn hàng"). -->
+    <!-- Máy tính: modal hộp giữa màn hình như cũ. Điện thoại (≤768px): VIEW TOÀN MÀN HÌNH — mũi tên back (#om-picking-back) ở góc trái về danh sách đơn,
+         mỗi dòng sản phẩm là 1 card, chân cố định dưới đáy: "Số kiện dự kiến" 2 dòng (label / số kiện) rồi nút "Cập nhật đơn hàng" riêng 1 dòng (xem order_management.css). -->
     <div class="om-modal-mask" id="om-picking-modal" style="display:none;">
         <div class="om-modal-box om-picking-box">
             <span class="om-modal-close" id="om-picking-close">&times;</span>
-            <h3 class="om-modal-title"><i class="fa-solid fa-dolly"></i> Phiếu soạn — <span id="om-picking-cust"></span></h3>
+            <div class="om-pk-head">
+                <button type="button" class="om-pk-back" id="om-picking-back" title="Quay lại danh sách đơn" aria-label="Quay lại"><i class="fa-solid fa-arrow-left"></i></button>
+                <h3 class="om-modal-title"><i class="fa-solid fa-dolly"></i> Phiếu soạn — <span id="om-picking-cust"></span></h3>
+            </div>
             <p class="om-modal-hint" id="om-picking-state"></p>
-            <table class="om-items om-picking-table">
-                <thead>
-                    <tr>
-                        <th class="text-left">Tên sản phẩm</th>
-                        <th>Đơn đặt</th>
-                        <th>Thực soạn</th>
-                        <th>Chung kiện</th>
-                        <th>Chênh lệch</th>
-                    </tr>
-                </thead>
-                <tbody id="om-picking-body"></tbody>
-            </table>
-            <div class="om-picking-kien" id="om-picking-kien"></div>
-            <div class="om-picking-removed" id="om-picking-removed" style="display:none;">
-                <div class="om-picking-removed-head"><i class="fa-solid fa-trash-can"></i> Nhân viên đã gỡ khỏi phiếu — bấm để cho vào lại</div>
-                <div id="om-picking-removed-list"></div>
+            <div class="om-pk-body">
+                <table class="om-items om-picking-table">
+                    <thead>
+                        <tr>
+                            <th class="text-left">Tên sản phẩm</th>
+                            <th>Đơn đặt</th>
+                            <th>Thực soạn</th>
+                            <th>Chung kiện</th>
+                            <th>Chênh lệch</th>
+                        </tr>
+                    </thead>
+                    <tbody id="om-picking-body"></tbody>
+                </table>
+                <div class="om-picking-kien" id="om-picking-kien"></div>
+                <div class="om-picking-removed" id="om-picking-removed" style="display:none;">
+                    <div class="om-picking-removed-head"><i class="fa-solid fa-trash-can"></i> Nhân viên đã gỡ khỏi phiếu — bấm để cho vào lại</div>
+                    <div id="om-picking-removed-list"></div>
+                </div>
             </div>
             <div class="om-modal-foot">
-                <span class="om-picking-sum" id="om-picking-sum"></span>
+                <span class="om-picking-sum" id="om-picking-sum"><span class="om-pk-sum-lab">Số kiện dự kiến</span><b class="om-pk-sum-val" id="om-picking-sum-val"></b></span>
                 <button type="button" class="om-btn om-btn-primary" id="om-picking-sync">
                     <i class="fa-solid fa-rotate"></i> Cập nhật đơn hàng
                 </button>

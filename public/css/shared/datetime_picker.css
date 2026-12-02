@@ -486,3 +486,7 @@ input.js-green-datetime.gdtp-bound {
     }
     .gdtp-popover[data-mode] .gdtp-btn { padding: 10px 18px; font-size: 15px; }
 }
+
+/* Chế độ CHỈ NGÀY (data-date-only="1" trên ô — vd view Hình ảnh mua hàng): popover bỏ cột giờ và 3 ô giờ/phút/giây ở ô nhập tay. */
+.gdtp-popover.gdtp-date-only .gdtp-time,
+.gdtp-popover.gdtp-date-only [data-grp="time"] { display: none; }

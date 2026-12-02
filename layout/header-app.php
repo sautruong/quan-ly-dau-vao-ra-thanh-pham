@@ -47,6 +47,10 @@ $__hd_home_url = function_exists('nav_url') ? nav_url('home', 'index', 'index') 
     <a href="<?php echo htmlspecialchars($__hd_home_url, ENT_QUOTES, 'UTF-8'); ?>" class="app-header-home" aria-label="Trang chủ">
         <i class="fa-solid fa-house"></i>
     </a>
+    <?php /* Nút Sidebar cạnh Trang chủ (mobile) — giống header thường bên dưới. */ ?>
+    <button type="button" class="app-header-sbtoggle" id="app-header-sbtoggle" aria-label="Mở menu chuyển nhanh" aria-controls="app-sidebar" aria-expanded="false">
+        <i class="fa-solid fa-bars"></i>
+    </button>
     <div class="dd2-hdr-brand">
         <!-- Chỉ bọc LOGO bằng link về trang chủ (không bọc cả cụm): chữ bên cạnh là contenteditable
              sửa-tại-chỗ, bọc chung sẽ biến mỗi lần bấm sửa tên thành một cú điều hướng. -->
@@ -91,6 +95,11 @@ $__hd_home_url = function_exists('nav_url') ? nav_url('home', 'index', 'index') 
         <a href="<?php echo htmlspecialchars($__hd_home_url, ENT_QUOTES, 'UTF-8'); ?>" class="app-header-home" aria-label="Trang chủ">
             <i class="fa-solid fa-house"></i>
         </a>
+        <?php /* MOBILE (≤768px): nút Sidebar NGAY BÊN PHẢI nút Trang chủ — bấm mở ngăn kéo menu để chuyển nhanh sang view khác
+                 (app_shell.js nối với #app-sidebar). Desktop ẩn (CSS); 769–900px dùng nút ☰ ở trên. */ ?>
+        <button type="button" class="app-header-sbtoggle" id="app-header-sbtoggle" aria-label="Mở menu chuyển nhanh" aria-controls="app-sidebar" aria-expanded="false">
+            <i class="fa-solid fa-bars"></i>
+        </button>
     </div>
 
     <div class="app-header-right">

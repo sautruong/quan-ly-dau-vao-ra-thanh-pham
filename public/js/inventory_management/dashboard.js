@@ -2,13 +2,17 @@
     'use strict';
 
     const CFG = window.INVENTORY_CONFIG || { baseUrl: '?mod=inventory_management&controllers=inventory_management&action=' };
-    const INITIAL = window.INVENTORY_DATA || { items: [], planDate: '', history: [], typeImport: 'fg_receipt_production' };
+    const INITIAL = window.INVENTORY_DATA || { planDate: '', history: [], typeImport: 'fg_receipt_production' };
     const TYPE_IMPORT = INITIAL.typeImport || 'fg_receipt_production';
 
     const addedProducts = new Set();
     let dropdownItems = [];
     let activeIdx = -1;
     let editingBatchKey = null; // null = chế độ Ghi mới; chuỗi = đang sửa batch này
+    // Danh sách sản phẩm người dùng đang gõ dở TRƯỚC khi bấm "Sửa" ở bảng Lịch sử. Chế độ Sửa dùng lại
+    // chính khung danh sách này nên phải cất bản đang gõ đi; Hủy / Sửa xong thì trả lại đúng như cũ
+    // (trước đây Hủy xoá sạch rồi nạp lại từ kế hoạch sản xuất -> mất sản phẩm vừa nhập).
+    let draftBeforeEdit = null;
     let historyPage = 1;
     let pageSize = 10; // số dòng/trang — đổi qua select #hf-page-size
     // Bộ lọc lịch sử (client-side trên INITIAL.history đã nạp sẵn).
@@ -351,6 +355,15 @@
         li.setAttribute('data-product-id', pid);
         if (importId) li.setAttribute('data-import-id', importId);
         if (planId)   li.setAttribute('data-plan-id', planId);
+        // Giữ nguyên dữ liệu gốc của dòng để cất / trả lại danh sách đang gõ dở (xem snapshotDraft).
+        li._src = {
+            product_id:     pid,
+            product_name:   name,
+            image_url:      p.image_url,
+            plan_date:      p.plan_date,
+            current_stock:  p.current_stock,
+            interpretation: p.interpretation
+        };
         li.innerHTML = `
             <button type="button" class="btn-remove-product" title="Xóa">×</button>
             <div class="wp-top-product">
@@ -479,7 +492,31 @@
     }
 
     // ---------- Edit batch mode ----------
+    // Cất danh sách đang gõ dở (đúng như người dùng đang thấy: sản phẩm + số lượng đã gõ).
+    function snapshotDraft() {
+        const out = [];
+        $list.querySelectorAll('.product-item').forEach(li => {
+            const src = li._src || {};
+            const inp = li.querySelector('.input-quantity');
+            out.push(Object.assign({}, src, {
+                product_id: parseInt(li.getAttribute('data-product-id'), 10) || src.product_id,
+                quantity:   inp ? inp.value : ''
+            }));
+        });
+        return out;
+    }
+
+    // Trả lại danh sách đã cất (nếu có). Không nạp gì từ kế hoạch sản xuất.
+    function restoreDraft() {
+        const items = draftBeforeEdit || [];
+        draftBeforeEdit = null;
+        items.forEach(it => addProductItem(it));
+    }
+
     function enterEditMode(batch) {
+        // Lần ĐẦU vào chế độ Sửa mới cất; bấm Sửa sang dòng khác khi đang sửa thì danh sách lúc này là
+        // của dòng đang sửa, không phải bản đang gõ dở -> không cất đè.
+        if (editingBatchKey === null) draftBeforeEdit = snapshotDraft();
         editingBatchKey = batch.group_key;
         // Đồng bộ picker về thời điểm gốc của batch
         const localVal = mysqlToLocalValue(batch.created_at);
@@ -501,61 +538,31 @@
         });
         $banner.style.display = 'flex';
         $bannerLb.textContent = batch.date_display;
-        $btnRec.style.display = 'none'; // tránh user ghi nhầm thành batch mới
+        $btnRec.style.display = 'none';  // tránh user ghi nhầm thành batch mới
+        $btnEdit.style.display = '';     // chỉ hiện nút Sửa khi đang ở chế độ sửa
         document.querySelector('.content').scrollIntoView({ behavior: 'smooth' });
     }
 
-    // keepEdits=true → giữ nguyên list-product user vừa sửa (không nạp lại
-    // production_plans từ server). Dùng sau khi user nhấn Sửa thành công.
+    // Thoát chế độ Sửa.
+    //  · Hủy (keepEdits rỗng): bỏ các dòng đang sửa và TRẢ LẠI danh sách đang gõ dở trước khi bấm Sửa
+    //    (rỗng nếu trước đó chưa gõ gì). Không còn nạp danh sách từ kế hoạch sản xuất.
+    //  · Sửa xong (keepEdits = true): giữ nguyên các dòng vừa sửa như trước nay; riêng khi trước đó có
+    //    danh sách đang gõ dở thì trả lại danh sách đó, kẻo mất công người dùng đã nhập.
     function exitEditMode(keepEdits) {
         editingBatchKey = null;
         $banner.style.display = 'none';
         $btnRec.style.display = '';
-        if (keepEdits) return;
-        clearList();
-        reloadInitialPlans();
-    }
-
-    function reloadInitialPlans() {
-        if (Array.isArray(INITIAL.items) && INITIAL.items.length) {
-            INITIAL.items.forEach(it => {
-                addProductItem({
-                    plan_id:       it.plan_id ? parseInt(it.plan_id, 10) : 0,
-                    product_id:    parseInt(it.product_id, 10),
-                    product_name:  it.product_name,
-                    image_url:     it.image_url,
-                    quantity:      it.quantity,
-                    plan_date:     it.plan_date || INITIAL.planDate,
-                    current_stock: it.current_stock
-                });
-            });
+        $btnEdit.style.display = 'none';
+        if (keepEdits && !(draftBeforeEdit && draftBeforeEdit.length)) {
+            draftBeforeEdit = null;
+            return;
         }
+        clearList();
+        restoreDraft();
     }
 
-    // Khi user đổi .input-quantity ở chế độ Ghi (đang hiển thị plans), persist
-    // ngay vào production_plans.quantity. Bỏ qua khi đang sửa batch (input lúc đó
-    // gắn data-import-id, là số lượng của 1 dòng stock_imports — không phải plan).
-    $list.addEventListener('change', (e) => {
-        const $inp = e.target.closest('.input-quantity');
-        if (!$inp) return;
-        const $li = $inp.closest('.product-item');
-        if (!$li || editingBatchKey) return;
-
-        const planId = parseInt($li.getAttribute('data-plan-id'), 10) || 0;
-        const pid    = parseInt($li.getAttribute('data-product-id'), 10) || 0;
-        if (!planId && !pid) return;
-
-        const qty = parseInt($inp.value, 10);
-        if (!isFinite(qty) || qty < 0) return;
-
-        // Sản phẩm có thể nằm ngoài production_plans (user thêm thủ công) — fail
-        // im lặng cũng OK, vì btn-record vẫn ghi được vào stock_imports + tồn kho.
-        postForm('update_plan_quantity', {
-            plan_id:    planId,
-            product_id: pid,
-            quantity:   qty
-        });
-    });
+    // (30/11/2026) ĐÃ BỎ việc "gõ số lượng ở ô này là ghi đè luôn số lượng của Kế hoạch sản xuất hằng ngày":
+    // số lượng ở đây là SẢN LƯỢNG THỰC NHẬP KHO, không phải kế hoạch — chỉ ghi vào stock_imports khi bấm Ghi/Sửa.
 
     $btnCancelEdit.addEventListener('click', (e) => {
         e.preventDefault();
@@ -719,6 +726,25 @@
         if ($hfKeywordBtn) $hfKeywordBtn.classList.toggle('active', active);
     }
 
+    // Người đã nhập nhóm này (avatar + họ tên) — chỉ hiện ở card lịch sử trên điện thoại, nằm cạnh trái
+    // "Sửa | Xóa" (CSS .hist-by ở dashboard.css). Phiếu cũ chưa lưu người nhập thì không hiện gì.
+    function initialOf(name) {
+        const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+        const w = parts.length ? parts[parts.length - 1] : '';
+        return w ? w.charAt(0).toUpperCase() : '?';
+    }
+    function byHtml(b) {
+        const name = String((b && b.by_name) || '').trim();
+        if (!name) return '';
+        const av = b.by_avatar
+            ? '<img src="' + escapeHtml(b.by_avatar) + '" alt="" loading="lazy" draggable="false">'
+            : '<span class="hist-by-ini">' + escapeHtml(initialOf(name)) + '</span>';
+        return '<span class="hist-by" title="Người nhập: ' + escapeHtml(name) + '">'
+             + '<span class="hist-by-av">' + av + '</span>'
+             + '<span class="hist-by-name">' + escapeHtml(name) + '</span>'
+             + '</span>';
+    }
+
     function renderHistoryPage() {
         const total = (INITIAL.history || []).length;
         const data = getFilteredHistory();
@@ -750,9 +776,10 @@
                     <td class="${b.date_color ? 'hist-date-' + b.date_color : ''}">${escapeHtml(b.date_display)}</td>
                     <td title="${escapeHtml(b.summary)}">${escapeHtml(b.summary)}</td>
                     <td class="history-actions">
-                        <a href="#" class="edit-list-import">Sửa</a>
+                        ${byHtml(b)}
+                        <a href="#" class="edit-list-import"><i class="fa-solid fa-pen-to-square" aria-hidden="true"></i> Sửa</a>
                         <span class="sep">|</span>
-                        <a href="#" class="delete-list-import">Xóa</a>
+                        <a href="#" class="delete-list-import"><i class="fa-regular fa-trash-can" aria-hidden="true"></i> Xóa</a>
                     </td>
                 </tr>
             `;
@@ -901,58 +928,14 @@
         INITIAL.planDate = pickerToDateVN();
         $dateTime.addEventListener('change', syncInterpretationsDate);
 
+        // Mặc định chỉ hiện nút Ghi; nút Sửa chỉ hiện khi đang trong chế độ sửa phiếu
+        $btnEdit.style.display = 'none';
+
         setupHistoryFilter();
 
-        // TASK 1: KHÔNG auto-load danh sách thành phẩm theo kế hoạch nữa —
-        // để user tự tìm và chọn ở ô tìm kiếm. (Trước đây gọi reloadInitialPlans()).
+        // Danh sách sản phẩm CHỈ do người dùng tự tìm và chọn ở ô tìm kiếm — màn này không tự nạp
+        // gì từ kế hoạch sản xuất (cả lúc mở trang lẫn khi Hủy sửa).
         renderHistory(INITIAL.history || []);
-
-        wirePlanProductsButton();
-    }
-
-    /**
-     * Nút "DSSP theo kế hoạch" — nạp lại danh sách sản phẩm theo KHSX hôm nay.
-     *
-     * CHỈ THÊM DÒNG CÒN THIẾU, không xoá và không đụng dòng đang có: người dùng bấm nút này
-     * thường là vì kế hoạch vừa đổi hoặc lỡ xoá mất một dòng — dựng lại từ đầu sẽ thổi bay số
-     * lượng họ đang gõ dở ở các dòng khác. Muốn bỏ dòng thừa thì đã có nút × trên từng dòng.
-     */
-    function wirePlanProductsButton() {
-        const $btn = document.getElementById('btn-plan-products');
-        if (!$btn) return;
-
-        $btn.addEventListener('click', () => {
-            $btn.disabled = true;
-            postForm('plan_products_for_inventory', {}).then(res => {
-                $btn.disabled = false;
-                if (!res || !res.success || !Array.isArray(res.data)) {
-                    alert((res && res.message) || 'Không lấy được kế hoạch hôm nay.');
-                    return;
-                }
-                if (!res.data.length) {
-                    alert('Kế hoạch sản xuất hôm nay chưa có sản phẩm nào.');
-                    return;
-                }
-
-                // Dòng đã có trên màn hình -> bỏ qua, tránh nhân đôi sản phẩm.
-                const existing = {};
-                document.querySelectorAll('#list-product .product-item').forEach($li => {
-                    existing[String($li.getAttribute('data-product-id'))] = true;
-                });
-
-                let added = 0;
-                res.data.forEach(p => {
-                    if (existing[String(p.product_id)]) return;
-                    addProductItem(p);
-                    added++;
-                });
-
-                if (added === 0) alert('Danh sách đã có đủ sản phẩm của kế hoạch hôm nay.');
-            }).catch(() => {
-                $btn.disabled = false;
-                alert('Lỗi kết nối khi lấy kế hoạch.');
-            });
-        });
     }
 
     init();

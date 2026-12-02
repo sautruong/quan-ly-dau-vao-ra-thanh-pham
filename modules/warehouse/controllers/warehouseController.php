@@ -87,9 +87,9 @@ function wh_require_editable($slip_id)
 }
 
 /** Trả nguyên trạng thái phiếu sau mỗi thao tác để JS vẽ lại (kể cả tổng kiện). */
-function wh_json_slip($slip_id, $extra = [])
+function wh_json_slip($slip_id, $extra = [], $for_guest = false)
 {
-    $slip = wh_get_slip($slip_id);
+    $slip = wh_get_slip($slip_id, $for_guest);
     if (!$slip) wh_json(['ok' => false, 'msg' => 'Không tìm thấy phiếu soạn.']);
     wh_json(array_merge(['ok' => true, 'slip' => $slip], $extra));
 }
@@ -123,7 +123,7 @@ function picking_taskAction()
     } else {
         $sid = isset($_GET['slip_id']) ? (int) $_GET['slip_id'] : 0;
         if ($sid > 0 && wh_slip_owner_uid($sid) !== $uid) $sid = 0;   // không phải đơn của mình
-        $slip  = $sid > 0 ? wh_get_slip($sid) : null;
+        $slip  = $sid > 0 ? wh_get_slip($sid, true) : null;   // chi nhánh: không thấy hàng ngoài luồng của kho
         $slips = $slip ? wh_list_slips_single($sid) : [];
     }
 
@@ -159,7 +159,7 @@ function slip_dataAction()
     // Chi nhánh xem nhờ: chỉ trả ĐÚNG phiếu đang xem, không lộ các phiếu khác của họ (xem picking_taskAction).
     wh_json_slip($sid, [
         'slips' => $staff ? wh_list_slips_for_staff() : wh_list_slips_single($sid),
-    ]);
+    ], !$staff);
 }
 
 /** Đổi số lượng thực bốc. */
@@ -230,6 +230,56 @@ function add_itemAction()
     $r = wh_add_item($slip_id, $type, $item_id, 0);
     if (empty($r['ok'])) wh_json($r);
     wh_json_slip($slip_id, ['new_item_id' => (int) $r['id']]);
+}
+
+/** POST nhưng PHP bỏ sạch $_POST/$_FILES vì tổng dung lượng vượt post_max_size -> báo rõ thay vì "thiếu dữ liệu" khó hiểu. */
+function wh_upload_overflow_guard()
+{
+    if (empty($_POST) && empty($_FILES) && (int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) {
+        wh_json(['ok' => false, 'msg' => 'Ảnh quá lớn so với giới hạn tải lên của máy chủ — hãy chụp ít ảnh hơn mỗi lần hoặc chụp lại ở độ phân giải thấp hơn.']);
+    }
+}
+
+/**
+ * Thêm HÀNG NGOÀI LUỒNG (multipart): slip_id, name (tên tự gõ), group (số kiện, có thể trống), photos[] (ảnh chụp).
+ * Chỉ nằm trong phiếu soạn — không đồng bộ về đơn, không sang xuất kho bán hàng (xem wh_add_offflow).
+ */
+function add_offflowAction()
+{
+    $u = wh_guard_json();
+    wh_upload_overflow_guard();
+    $slip_id = (int) ($_POST['slip_id'] ?? 0);
+    wh_require_editable($slip_id);
+    $r = wh_add_offflow($slip_id, (string) ($_POST['name'] ?? ''), $_POST['group'] ?? '', $_FILES['photos'] ?? null, (int) ($u['id'] ?? 0));
+    if (empty($r['ok'])) wh_json($r);
+    wh_json_slip($slip_id, ['new_item_id' => (int) $r['id'], 'upload_errors' => $r['errors']]);
+}
+
+/** Chụp bổ sung ảnh cho 1 dòng ngoài luồng (multipart): item_id, photos[]. */
+function offflow_photosAction()
+{
+    $u = wh_guard_json();
+    wh_upload_overflow_guard();
+    $item_id = (int) ($_POST['item_id'] ?? 0);
+    $it = wh_get_item($item_id);
+    if (!$it) wh_json(['ok' => false, 'msg' => 'Không tìm thấy dòng hàng.']);
+    wh_require_editable((int) $it['slip_id']);
+    $r = wh_add_offflow_photos($item_id, $_FILES['photos'] ?? null, (int) ($u['id'] ?? 0));
+    if (empty($r['ok'])) wh_json($r);
+    wh_json_slip((int) $it['slip_id'], ['upload_errors' => $r['errors']]);
+}
+
+/** Xoá 1 ảnh của hàng ngoài luồng: photo_id. */
+function delete_offflow_photoAction()
+{
+    wh_guard_json();
+    $photo_id = (int) ($_POST['photo_id'] ?? 0);
+    $p = $photo_id > 0 ? db_fetch_row('SELECT slip_id FROM wh_picking_photos WHERE id = ' . $photo_id . ' LIMIT 1') : null;
+    if (!$p) wh_json(['ok' => false, 'msg' => 'Không tìm thấy ảnh.']);
+    wh_require_editable((int) $p['slip_id']);
+    $r = wh_delete_photo($photo_id);
+    if (empty($r['ok'])) wh_json($r);
+    wh_json_slip((int) $p['slip_id']);
 }
 
 /** Lưu bảng khai chung kiện. */
@@ -326,8 +376,8 @@ function delete_slipAction()
 function history_detailAction()
 {
     $sid = (int) ($_REQUEST['slip_id'] ?? 0);
-    wh_guard_json_view($sid);
-    $d = wh_history_detail($sid);
+    list($u, $staff) = wh_guard_json_view($sid);
+    $d = wh_history_detail($sid, !$staff);
     if (!$d) wh_json(['ok' => false, 'msg' => 'Không tìm thấy phiếu soạn.']);
     wh_json(['ok' => true, 'data' => $d]);
 }

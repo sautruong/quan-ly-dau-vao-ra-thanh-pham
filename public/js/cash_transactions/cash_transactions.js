@@ -170,6 +170,8 @@
         $dateTime.value = nowLocalValue();
         // Về 1 block bút toán trống.
         if (window.JE && typeof window.JE.reset === 'function') window.JE.reset();
+        // Bỏ các ảnh đang chờ tải lên (chưa bấm Ghi/Sửa).
+        if (window.CtPhotos) window.CtPhotos.clear();
     }
 
     function flashActive(btn) {
@@ -179,6 +181,8 @@
 
     // ---------- Edit mode ----------
     function enterEditMode(row) {
+        // Ảnh đang chờ của phiếu MỚI (chưa bấm Ghi) không được lẫn sang phiếu đang sửa — cùng cách các ô chữ bị nạp đè bên dưới.
+        if (window.CtPhotos) window.CtPhotos.clear();
         editingId = row.id;
         $desc.value = row.description || '';
         $type.value = row.transaction_type === 'Thu' ? 'Thu' : 'Chi';
@@ -223,9 +227,14 @@
         flashActive($btnRec);
         postForm('record', Object.assign(f, jePayload())).then(res => {
             if (res && res.success) {
-                if (window.appFlyToHistory) window.appFlyToHistory($btnRec);
-                // TASK 1: reload lại trang để lấy ngày giờ ghi mới.
-                setTimeout(() => window.location.reload(), 950);
+                // Phiếu đã ghi xong -> tải ảnh đính kèm (nếu có) TRƯỚC khi tải lại trang, kẻo reload cắt ngang việc tải ảnh.
+                const afterPhotos = (window.CtPhotos && window.CtPhotos.hasStaged())
+                    ? window.CtPhotos.upload(res.id) : Promise.resolve(null);
+                afterPhotos.then(() => {
+                    if (window.appFlyToHistory) window.appFlyToHistory($btnRec);
+                    // TASK 1: reload lại trang để lấy ngày giờ ghi mới.
+                    setTimeout(() => window.location.reload(), 950);
+                });
             } else {
                 alert(res && res.message ? res.message : 'Có lỗi xảy ra.');
                 flashActive(null);
@@ -242,12 +251,18 @@
         const err = validateForm(f);
         if (err) { alert(err); return; }
         flashActive($btnEdit);
-        postForm('edit', Object.assign({ id: editingId }, f, jePayload())).then(res => {
+        const editId = editingId;
+        postForm('edit', Object.assign({ id: editId }, f, jePayload())).then(res => {
             if (res && res.success) {
-                if (window.appFlyToHistory) window.appFlyToHistory($btnEdit);
-                history = res.history || [];
-                renderHistoryPage();
-                exitEditMode();
+                // Ảnh thêm lúc sửa: tải lên rồi lấy lịch sử MỚI (đã có số ảnh) thay cho lịch sử trả về từ lệnh sửa.
+                const afterPhotos = (window.CtPhotos && window.CtPhotos.hasStaged())
+                    ? window.CtPhotos.upload(editId) : Promise.resolve(null);
+                afterPhotos.then(up => {
+                    if (window.appFlyToHistory) window.appFlyToHistory($btnEdit);
+                    history = (up && up.history) ? up.history : (res.history || []);
+                    renderHistoryPage();
+                    exitEditMode();
+                });
             } else {
                 alert(res && res.message ? res.message : 'Có lỗi xảy ra.');
                 flashActive(null);
@@ -322,7 +337,7 @@
 
         if (!data.length) {
             const msg = total ? 'Không có phiếu nào khớp bộ lọc.' : 'Chưa có phiếu thu chi nào.';
-            $histBody.innerHTML = '<tr class="history-empty"><td colspan="3">' + msg + '</td></tr>';
+            $histBody.innerHTML = '<tr class="history-empty"><td colspan="4">' + msg + '</td></tr>';
             $histPager.innerHTML = '';
             return;
         }
@@ -338,6 +353,7 @@
                 <tr data-id="${b.id}"${isThu ? ' class="ct-row-thu"' : ''}>
                     <td class="${b.date_color ? 'hist-date-' + b.date_color : ''}">${escapeHtml(b.date_display)}</td>
                     <td class="ct-history-summary${isThu ? ' ct-type-thu' : ''}" title="${escapeHtml(summary)}">${escapeHtml(summary)}</td>
+                    ${window.CtPhotos ? window.CtPhotos.cellHtml(b) : '<td class="ct-photos"></td>'}
                     <td class="history-actions">
                         <a href="#" class="edit-list-import">Sửa</a>
                         <span class="sep">|</span>

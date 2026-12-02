@@ -16,6 +16,9 @@
     <link rel="stylesheet" href="<?php echo asset_ver('public/css/shared/app_shell.css'); ?>">
     <link rel="stylesheet" href="<?php echo asset_ver('public/css/shared/datetime_picker.css'); ?>">
     <link rel="stylesheet" href="<?php echo asset_ver('public/css/shared/history_filter.css'); ?>">
+    <link rel="stylesheet" href="<?php echo asset_ver('public/css/shared/invoice_upload.css'); ?>">
+    <link rel="stylesheet" href="<?php echo asset_ver('public/css/shared/photo_tools.css'); ?>">
+    <link rel="stylesheet" href="<?php echo asset_ver('public/css/cash_transactions/pph_cash.css'); ?>">
 </head>
 
 <body>
@@ -96,6 +99,23 @@
                 </div>
             </div>
 
+            <?php /* Hình ảnh đính kèm khoản thu chi: kéo thả · Ctrl+V · Chọn tệp · (điện thoại) Chụp. Ảnh tải lên sau khi bấm Ghi/Sửa. */ ?>
+            <div class="ct-photos-box">
+                <div class="ct-photos-label"><i class="fa-regular fa-image"></i> Hình ảnh đính kèm <small>(không bắt buộc)</small></div>
+                <div class="wp-invoice-upload" id="ct-photo-drop">
+                    <div class="iu-dropzone">
+                        <p class="ct-photos-hint">Kéo thả ảnh vào đây · bấm vào vùng này rồi <b>Ctrl+V</b> để dán</p>
+                        <div class="ct-photos-btns">
+                            <button type="button" class="iu-btn-choose">Chọn tệp</button>
+                            <button type="button" class="ct-photo-cam-btn" id="ct-photo-cam-btn"><i class="fa-solid fa-camera"></i> Chụp</button>
+                        </div>
+                        <input type="file" class="iu-input" multiple accept="image/*" hidden>
+                        <input type="file" id="ct-photo-cam-input" accept="image/*" capture="environment" hidden>
+                    </div>
+                    <div class="iu-preview"></div>
+                </div>
+            </div>
+
             <div class="wp-button">
                 <div class="btn-record" id="btn-record">
                     <p>Ghi</p>
@@ -109,6 +129,11 @@
                 <div class="history">
                     <p>Lịch sử</p>
                 </div>
+                <?php /* Sổ nhà cung cấp CHI PHÍ (riêng, không lẫn nhà cung cấp mua hàng) — dùng ở view Hình ảnh mua hàng › tab Chi phí.
+                         Đặt NGOÀI .history-filter: nhóm đó bị ẩn hết trên điện thoại (history_filter.css), còn nút này cần dùng được cả ở đó. */ ?>
+                <button type="button" class="pr-manage-btn ct-supplier-book-btn" id="ct-supplier-book-btn" title="Danh sách nhà cung cấp dùng cho chi phí">
+                    <i class="fa-solid fa-address-book"></i> Danh sách nhà cung cấp
+                </button>
                 <div class="history-filter" id="history-filter">
                 <?php /* QL danh sách đề nghị mua đồ: nằm cạnh TRÁI bộ lọc từ ngày–đến ngày (yêu cầu 19/11/2026). */ ?>
                 <button type="button" class="pr-manage-btn" id="pr-manage-btn" title="Thêm / sửa / xóa danh sách đề nghị mua đồ">
@@ -152,6 +177,7 @@
                                 </div>
                             </div>
                         </td>
+                        <td class="ct-photos-th">Hình ảnh</td>
                         <td>Thao tác</td>
                     </tr>
                 </thead>
@@ -165,13 +191,17 @@
 
     <script>
         window.CT_CONFIG = {
-            baseUrl: '?mod=cash_transactions&controllers=cash_transactions&action='
+            baseUrl: '?mod=cash_transactions&controllers=cash_transactions&action=',
+            canEdit: <?php echo !isset($can_edit) || $can_edit ? 'true' : 'false'; ?>
         };
         window.CT_DATA = {
             history: <?php echo json_encode($history ?? [], JSON_UNESCAPED_UNICODE); ?>
         };
     </script>
     <script src="<?php echo asset_ver('public/js/accounting/journal_entry.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/shared/invoice_dropzone.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/shared/photo_tools.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/cash_transactions/pph_cash.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/cash_transactions/cash_transactions.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/cash_transactions/pr_common.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/cash_transactions/pr_catalog.js'); ?>"></script>

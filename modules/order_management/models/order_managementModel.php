@@ -425,6 +425,51 @@ function om_get_customers()
     ) ?: [];
 }
 
+/**
+ * Tồn kho thành phẩm nhóm theo danh mục — cột trái của view "Thêm đơn hàng thủ công" (giống cột tồn của "Đơn hiện tại" ở
+ * sell_factory/order_factory: cùng nguồn finished_goods_inventory, cùng thứ tự hiển thị sf_product_display_order nếu có).
+ * Chỉ SP còn tồn > 0. Trả [{category_id, category_name, products:[{product_id, name, unit, qty, inv}]}].
+ */
+function om_stock_groups_for_new_order()
+{
+    pack_heal_outer_specs();   // điền quy cách (chữ -> bảng cấu trúc) cho SP còn trống, 1 lần/request
+    $has_order = db_num_rows("SHOW TABLES LIKE 'sf_product_display_order'") > 0;
+    $rows = db_fetch_array(
+        "SELECT p.id AS product_id,
+                COALESCE(NULLIF(p.common_product_name, ''), p.product_name) AS product_name,
+                COALESCE(NULLIF(p.unit, ''), pib.unit) AS unit,
+                pc.id AS category_id, pc.category_name,
+                fgi.quantity AS qt_fgi,
+                ops.outer_packaging_short_name AS short_name,
+                ops.quantity AS ops_qty
+         FROM finished_goods_inventory fgi
+         INNER JOIN products p            ON p.id  = fgi.product_id
+         INNER JOIN product_categories pc ON pc.id = p.category_id
+         LEFT JOIN outer_packaging_specifications ops ON ops.product_id = p.id
+         LEFT JOIN product_info_basic pib ON pib.product_id = p.id
+         " . ($has_order ? "LEFT JOIN sf_product_display_order pdo ON pdo.product_id = p.id" : "") . "
+         WHERE fgi.quantity > 0
+         ORDER BY pc.id ASC, " . ($has_order ? "(pdo.sort_order IS NULL) ASC, pdo.sort_order ASC, " : "") . "p.product_name ASC"
+    ) ?: [];
+
+    $groups = [];
+    foreach ($rows as $r) {
+        $cid = (int) $r['category_id'];
+        if (!isset($groups[$cid])) {
+            $groups[$cid] = ['category_id' => $cid, 'category_name' => (string) $r['category_name'], 'products' => []];
+        }
+        $ops = ($r['ops_qty'] !== null) ? (int) $r['ops_qty'] : 0;
+        $groups[$cid]['products'][] = [
+            'product_id' => (int) $r['product_id'],
+            'name'       => (string) $r['product_name'],
+            'unit'       => (string) $r['unit'],
+            'qty'        => (int) $r['qt_fgi'],
+            'inv'        => om_inventory_kien((float) $r['qt_fgi'], $ops, (string) $r['short_name'], (string) $r['unit']),
+        ];
+    }
+    return array_values($groups);
+}
+
 /* =====================================================================
  *  ĐƠN HÀNG TỪ CHI NHÁNH
  * ===================================================================== */

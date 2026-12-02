@@ -201,14 +201,16 @@
                 <span class="material-drag-handle" title="Kéo để sắp xếp">⋮⋮</span>
                 <div class="name-material">
                     <div class="material-name-field">
-                        <input type="text" class="input-material-name"
-                               value="${escapeHtml(mat.material_name || '')}"
-                               placeholder="Tên thành phần" autocomplete="off">
+                        <textarea rows="1" class="input-material-name"
+                               placeholder="Tên thành phần" autocomplete="off">${escapeHtml(mat.material_name || '')}</textarea>
                         <ul class="material-dropdown"></ul>
                     </div>
                     <input type="text" class="input-formula" value="${hasQty ? formatQR2(qr) + 'x' + productQty : ''}" readonly>
                     <input type="text" class="input-total-qty" value="${totalQty ? formatTotalQty(totalQty) : ''}">
-                    <input type="text" class="input-cost" value="${formatMoney(totalCost)}">
+                    <div class="mat-cost-wrap">
+                        <span class="mat-cost-label">Tổng:</span>
+                        <input type="text" class="input-cost" value="${formatMoney(totalCost)}">
+                    </div>
                 </div>
                 <button type="button" class="btn-remove-material" title="Loại bỏ thành phần">×</button>
             </li>
@@ -229,13 +231,16 @@
                 <span class="material-drag-handle" style="visibility:hidden;">⋮⋮</span>
                 <div class="name-material">
                     <div class="material-name-field">
-                        <input type="text" class="input-material-name" value="Chi phí sản xuất"
-                               readonly title="Chi phí sản xuất trung bình (mặt bằng, nhân công, điện nước...)">
+                        <textarea rows="1" class="input-material-name" readonly
+                               title="Chi phí sản xuất trung bình (mặt bằng, nhân công, điện nước...)">Chi phí sản xuất</textarea>
                     </div>
                     <input type="text" class="input-formula" value="${qty ? '1x' + qty : ''}" readonly>
                     <input type="text" class="input-total-qty" value="${qty ? formatTotalQty(qty) : ''}" readonly>
-                    <input type="text" class="input-cost" value="${formatMoney(cost)}"
-                           title="Đơn giá ${formatMoney(prodCostRate)}/đơn vị — sửa để đổi đơn giá">
+                    <div class="mat-cost-wrap">
+                        <span class="mat-cost-label">Tổng:</span>
+                        <input type="text" class="input-cost" value="${formatMoney(cost)}"
+                               title="Đơn giá ${formatMoney(prodCostRate)}/đơn vị — sửa để đổi đơn giá">
+                    </div>
                 </div>
                 <button type="button" class="btn-remove-production-cost" title="Gỡ khỏi sản phẩm này (vd hàng mẫu không tính chi phí sản xuất)">×</button>
             </li>
@@ -264,12 +269,13 @@
                     <p>${escapeHtml(p.product_name || '')}</p>
                 </div>
                 <input type="text" class="input-quantity" value="${productQty}" placeholder="SL" readonly>
+                <span class="ip-qty-text">Sản lượng: ${productQty} gói</span>
             </div>
             <div class="interpretation">
                 <p class="interp-text">Nhập giá vốn sản xuất ${escapeHtml(p.product_name || '')}</p>
             </div>
-            <div class="material-faq">
-                <button type="button" class="material-faq-header" aria-expanded="false">
+            <div class="material-faq open">
+                <button type="button" class="material-faq-header" aria-expanded="true">
                     <span class="faq-label">Chi tiết nguyên liệu (${materials.length})</span>
                     <span class="faq-icon">▾</span>
                 </button>
@@ -363,6 +369,10 @@
         }
 
         $list.appendChild(li);
+        li.querySelectorAll('textarea.input-material-name').forEach(function($ta) {
+            $ta.style.height = 'auto';
+            $ta.style.height = $ta.scrollHeight + 'px';
+        });
         recomputeProductSubtotals(li);
         // Tính giá vốn 2 lớp cho từng NVL đã có sẵn (không cảnh báo khi nạp danh sách).
         // Bỏ qua dòng "Chi phí sản xuất" (không phải material).
@@ -888,6 +898,10 @@
     $list.addEventListener('input', (e) => {
         const $name = e.target.closest('.input-material-name');
         if (!$name) return;
+        if ($name.tagName === 'TEXTAREA') {
+            $name.style.height = 'auto';
+            $name.style.height = $name.scrollHeight + 'px';
+        }
         const $li = $name.closest('.material-item');
         $li.setAttribute('data-material-id', '0');
         clearLineCost($li);
@@ -909,7 +923,12 @@
         if (!$name) return;
         const $field = $name.closest('.material-name-field');
         const $dd = $field ? $field.querySelector('.material-dropdown') : null;
-        if (!$dd || !$dd.classList.contains('active')) return;
+        const ddActive = $dd && $dd.classList.contains('active');
+        if ($name.tagName === 'TEXTAREA' && e.key === 'Enter' && !ddActive) {
+            e.preventDefault();
+            return;
+        }
+        if (!ddActive) return;
         const items = $dd.querySelectorAll('li:not(.empty)');
         if (!items.length) return;
         if (e.key === 'ArrowDown') {
@@ -1749,6 +1768,107 @@
             });
         }
     }
+
+    // ---------- Nút "..." gom: bút toán, ngày, database (mobile) ----------
+    (function () {
+        var $jeCard    = document.getElementById('je-card');
+        var $appHeader = document.querySelector('.app-header');
+        if (!$appHeader) return;
+
+        // Nút "..."
+        var $btn = document.createElement('button');
+        $btn.type = 'button';
+        $btn.className = 'ip-more-btn';
+        $btn.id = 'ip-more-btn';
+        $btn.title = 'Thêm thao tác';
+        $btn.setAttribute('aria-label', 'Thêm thao tác');
+        $btn.setAttribute('aria-expanded', 'false');
+        $btn.innerHTML = '<i class="fa-solid fa-ellipsis-vertical"></i>';
+        $appHeader.appendChild($btn);
+
+        // Panel popover
+        var $panel = document.createElement('div');
+        $panel.id = 'ip-more-panel';
+        $panel.className = 'ip-more-panel';
+        $panel.setAttribute('role', 'menu');
+        document.body.appendChild($panel);
+
+        function makeItem(iconCls, label, onClick) {
+            var $item = document.createElement('button');
+            $item.type = 'button';
+            $item.className = 'ip-more-item';
+            $item.setAttribute('role', 'menuitem');
+            $item.innerHTML = '<i class="fa-solid ' + iconCls + '"></i><span>' + label + '</span>';
+            $item.addEventListener('click', onClick);
+            $panel.appendChild($item);
+        }
+
+        // 1. Bút toán kế toán
+        makeItem('fa-file-pen', 'Bút toán kế toán', function () {
+            closePanel();
+            if (!$jeCard) return;
+            $jeCard.style.top = Math.round($appHeader.getBoundingClientRect().bottom) + 'px';
+            $jeCard.classList.toggle('ip-je-open');
+        });
+
+        // 2. Ngày giờ ghi — kích vào gdtp-m-hdr-btn do datetime_picker tạo
+        makeItem('fa-clock', 'Ngày giờ ghi', function () {
+            closePanel();
+            var $dtBtn = document.getElementById('gdtp-m-hdr-btn');
+            if ($dtBtn) { $dtBtn.click(); return; }
+            var $dt = document.getElementById('record-datetime');
+            if ($dt) {
+                $dt.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                setTimeout(function () { $dt.click(); }, 300);
+            }
+        });
+
+        // 3. Check Database – thêm sau setTimeout để đảm bảo DOM đã load đủ
+        setTimeout(function () {
+            var $btnDb = document.querySelector('.btn-check-db');
+            if ($btnDb) {
+                makeItem('fa-database', 'Check Database', function () {
+                    closePanel();
+                    $btnDb.click();
+                });
+            }
+        }, 0);
+
+        function positionPanel() {
+            var hRect = $appHeader.getBoundingClientRect();
+            $panel.style.top = (Math.round(hRect.bottom) + 8) + 'px';
+        }
+
+        function openPanel() {
+            positionPanel();
+            $btn.setAttribute('aria-expanded', 'true');
+            $panel.classList.add('ip-more-open');
+        }
+
+        function closePanel() {
+            $btn.setAttribute('aria-expanded', 'false');
+            $panel.classList.remove('ip-more-open');
+        }
+
+        $btn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            if ($panel.classList.contains('ip-more-open')) closePanel();
+            else openPanel();
+        });
+
+        document.addEventListener('click', function (e) {
+            if ($panel.classList.contains('ip-more-open')
+                    && !$panel.contains(e.target)
+                    && !$btn.contains(e.target)) {
+                closePanel();
+            }
+            if ($jeCard && $jeCard.classList.contains('ip-je-open')
+                    && !$jeCard.contains(e.target)
+                    && !$btn.contains(e.target)) {
+                $jeCard.classList.remove('ip-je-open');
+            }
+        });
+    })();
 
     // ---------- Init ----------
     function init() {

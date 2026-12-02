@@ -58,64 +58,17 @@ function im_history_limit($scope)
 
 function dashboardAction()
 {
-    $plans       = im_get_plans_for_inventory();
     $plan_date   = date('d/m/Y');
     $type_import = 'fg_receipt_production';
 
-    $items = [];
-    foreach ($plans as $p) {
-        $pid = (int) $p['product_id'];
-        $items[] = [
-            'plan_id'       => (int) $p['plan_id'],
-            'product_id'    => $pid,
-            'product_name'  => $p['product_name'],
-            'image_url'     => (string) ($p['image_url'] ?? ''),
-            'quantity'      => (int) $p['quantity'],
-            'plan_date'     => $plan_date,
-            'current_stock' => im_get_current_stock($pid),
-        ];
-    }
-
+    // KHÔNG nạp danh sách sản phẩm từ kế hoạch sản xuất: người dùng tự tìm và chọn sản phẩm ở ô tìm kiếm.
     $history = im_get_recent_batches(100, $type_import);
 
     load_view('dashboard', [
-        'items'       => $items,
         'plan_date'   => $plan_date,
         'history'     => $history,
         'type_import' => $type_import,
     ]);
-}
-
-/**
- * AJAX: danh sách sản phẩm theo KẾ HOẠCH SẢN XUẤT HÔM NAY — nút "DSSP theo kế hoạch"
- * cạnh ô tìm kiếm ở view dashboard (user chốt 5/8/2026).
- *
- * Cùng nguồn với lúc mở trang (im_get_plans_for_inventory) nên bấm nút = quay về đúng danh sách
- * ban đầu. Có nút này vì kế hoạch có thể ĐỔI sau khi trang đã mở (bên Kế hoạch sản xuất hằng
- * ngày sửa/xuất KH mới), hoặc người dùng lỡ xoá bớt dòng và muốn lấy lại mà không phải F5 —
- * F5 sẽ mất luôn những dòng đã gõ dở.
- */
-function plan_products_for_inventoryAction()
-{
-    header('Content-Type: application/json; charset=utf-8');
-
-    $plan_date = date('d/m/Y');
-    $items = [];
-    foreach (im_get_plans_for_inventory() as $p) {
-        $pid = (int) $p['product_id'];
-        $items[] = [
-            'plan_id'       => (int) $p['plan_id'],
-            'product_id'    => $pid,
-            'product_name'  => $p['product_name'],
-            'image_url'     => (string) ($p['image_url'] ?? ''),
-            'quantity'      => (int) $p['quantity'],
-            'plan_date'     => $plan_date,
-            'current_stock' => im_get_current_stock($pid),
-        ];
-    }
-
-    echo json_encode(['success' => true, 'data' => $items], JSON_UNESCAPED_UNICODE);
-    exit;
 }
 
 /**
@@ -364,30 +317,6 @@ function iac_after_production_change($type_import, array $dates)
         $norm[] = ($d === '') ? date('Y-m-d') : $d;
     }
     iac_sync_dates($norm);
-}
-
-/**
- * Cập nhật production_plans.quantity theo plan_id (ưu tiên) hoặc product_id.
- * Input: plan_id (int), product_id (int, fallback), quantity (int).
- */
-function update_plan_quantityAction()
-{
-    header('Content-Type: application/json');
-    $plan_id    = (int) ($_POST['plan_id']    ?? 0);
-    $product_id = (int) ($_POST['product_id'] ?? 0);
-    $quantity   = (int) ($_POST['quantity']   ?? 0);
-
-    if ($plan_id <= 0 && $product_id <= 0) {
-        echo json_encode(['success' => false, 'message' => 'Thiếu plan_id/product_id.']);
-        exit;
-    }
-    if ($quantity < 0) {
-        echo json_encode(['success' => false, 'message' => 'Quantity không hợp lệ.']);
-        exit;
-    }
-    $ok = im_update_plan_quantity($plan_id, $product_id, $quantity);
-    echo json_encode(['success' => (bool) $ok]);
-    exit;
 }
 
 /**
@@ -863,6 +792,14 @@ function search_customerAction()
     header('Content-Type: application/json');
     $keyword = $_POST['keyword'] ?? '';
     echo json_encode(['data' => im_search_customers($keyword)], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+/** Lấy toàn bộ danh sách khách hàng (cho nút xổ nhanh bên cạnh ô tìm kiếm). */
+function get_all_customersAction()
+{
+    header('Content-Type: application/json');
+    echo json_encode(['data' => im_get_all_customers()], JSON_UNESCAPED_UNICODE);
     exit;
 }
 

@@ -2568,3 +2568,102 @@ body.app-ov-open .of-cart-dropdown { display: none !important; }
    sell_factory (order_factory/order_history/production_forecast) nên không ảnh hưởng view
    "Xem đơn hàng" phía nhà máy (order_management dùng file CSS khác dù chung tên class body). */
 body.app-ov-open .chat-launcher { display: none !important; }
+
+/* ---- Phản hồi của nhà máy vào ghi chú đơn (2/12/2026) ----
+   Ô Ghi chú = MỘT hàng: chữ ghi chú + emoji cạnh phải chữ + icon bình luận ở sát mép phải ô. Mọi tin phản hồi gom vào icon,
+   bấm mở DRAWER (cuối khối) xem lại + trả lời nhà máy. */
+.of-history-table td.ofh-note-cell { min-width: 220px; }
+.ofh-note-row { display: flex; align-items: center; gap: 8px; }
+.ofh-note-text { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.ofh-fb-emos { flex: 0 0 auto; display: inline-flex; flex-wrap: nowrap; gap: 4px; }
+.ofh-fb-emo {
+    display: inline-flex; align-items: center; gap: 3px; padding: 1px 8px; border-radius: 999px;
+    background: var(--color-green-soft, #dcfce7); border: 1px solid #bbf7d0; font-size: 15px; line-height: 1.5;
+}
+.ofh-fb-emo b { font-size: 12px; font-weight: 700; color: var(--color-green-dark, #15803d); }
+
+/* Icon bình luận: dạt sát mép phải của hàng; số tin ở góc trên phải. */
+.ofh-fb-open {
+    position: relative; flex: 0 0 auto; margin-left: auto;
+    width: 34px; height: 34px; padding: 0; border: 1px solid #bfdbfe; border-radius: 50%;
+    background: #eff6ff; color: #1d4ed8; font-size: 15px; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center;
+    -webkit-tap-highlight-color: transparent; transition: background .12s, border-color .12s;
+}
+.ofh-fb-open:hover { background: #dbeafe; border-color: #93c5fd; }
+.ofh-fb-badge {
+    position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box;
+    border-radius: 999px; background: #dc2626; color: #fff; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center;
+}
+.ofh-fb-badge[hidden] { display: none; }
+
+/* Tin phản hồi (dùng trong drawer). Nhà máy = xanh dương, chi nhánh (tôi) = xanh lá. */
+.ofh-fb-thread { display: flex; flex-direction: column; gap: 8px; }
+.ofh-fb-thread:empty { display: none; }
+.ofh-fb-msg { padding: 8px 11px; border-radius: 12px; background: #eff6ff; border: 1px solid #dbeafe; text-align: left; }
+.ofh-fb-msg-top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 8px; }
+.ofh-fb-msg-top b { font-size: 12.5px; color: #1e40af; }
+.ofh-fb-msg-top b i { margin-right: 3px; }
+.ofh-fb-msg-top time { font-size: 11px; color: var(--color-gray-500, #6b7280); font-weight: 400; }
+.ofh-fb-msg-text { font-size: 13.5px; line-height: 1.45; color: #374151; white-space: pre-wrap; word-break: break-word; font-weight: 400; }
+.ofh-fb-msg.is-branch { background: #f0fdf4; border-color: #bbf7d0; }
+.ofh-fb-msg.is-branch .ofh-fb-msg-top b { color: #15803d; }
+
+/* ---- DRAWER xem lại phản hồi: máy tính trượt từ mép phải, điện thoại trượt từ đáy lên ---- */
+body.ofh-drawer-open { overflow: hidden; }
+body.ofh-drawer-open .chat-launcher { display: none !important; }   /* bong bóng chat nổi che nút "Trả lời" ở góc phải dưới */
+.ofh-drawer-mask { position: fixed; inset: 0; z-index: 1490; background: rgba(17, 24, 39, .45); }
+.ofh-drawer-mask[hidden] { display: none; }
+.ofh-drawer {
+    position: fixed; top: 0; right: 0; bottom: 0; z-index: 1500;
+    width: min(420px, 100vw); display: flex; flex-direction: column;
+    background: #fff; box-shadow: -8px 0 28px rgba(0, 0, 0, .16);
+    transform: translateX(105%); visibility: hidden;
+    transition: transform .22s ease, visibility 0s linear .22s;
+}
+.ofh-drawer.is-open { transform: none; visibility: visible; transition: transform .22s ease, visibility 0s; }
+.ofh-drawer.is-busy { opacity: .7; pointer-events: none; }
+.ofh-drawer-head {
+    flex: 0 0 auto; display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+    padding: 14px 14px 12px 18px; border-bottom: 1px solid #e5e7eb;
+}
+.ofh-drawer-titles { min-width: 0; }
+.ofh-drawer-title { margin: 0; font-size: 16px; font-weight: 700; color: #111827; }
+.ofh-drawer-title i { color: #1d4ed8; margin-right: 6px; }
+.ofh-drawer-sub { display: block; margin-top: 2px; font-size: 12.5px; color: #6b7280; }
+.ofh-drawer-close {
+    flex: 0 0 auto; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%;
+    background: #f3f4f6; color: #374151; font-size: 24px; line-height: 1; cursor: pointer;
+}
+.ofh-drawer-close:hover { background: #fee2e2; color: #dc2626; }
+.ofh-drawer-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 14px 18px; display: flex; flex-direction: column; gap: 10px; background: #f9fafb; }
+.ofh-drawer-note {
+    padding: 9px 12px; border-radius: 10px; background: #fffbeb; border: 1px solid #fde68a; color: #92400e;
+    font-size: 13.5px; line-height: 1.45; white-space: pre-wrap; word-break: break-word;
+}
+.ofh-drawer-note:empty { display: none; }
+.ofh-drawer-emos { flex-wrap: wrap; }
+.ofh-drawer-emos:empty { display: none; }
+.ofh-drawer-foot {
+    flex: 0 0 auto; display: flex; flex-direction: column; gap: 8px;
+    padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid #e5e7eb; background: #fff;
+}
+.ofh-drawer-foot textarea {
+    display: block; width: 100%; min-height: 56px; max-height: 130px; resize: vertical; box-sizing: border-box;
+    padding: 8px 11px; border: 1px solid #d1d5db; border-radius: 10px; font: inherit; font-size: 14px; line-height: 1.4; background: #fff;
+}
+.ofh-drawer-foot textarea:focus { outline: none; border-color: var(--color-green, #16a34a); }
+.ofh-drawer-send {
+    align-self: flex-end; display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    height: 38px; padding: 0 18px; border: 0; border-radius: 10px;
+    background: var(--color-green, #16a34a); color: #fff; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer;
+}
+.ofh-drawer-send:hover { background: var(--color-green-dark, #15803d); }
+@media (max-width: 768px) {
+    .ofh-drawer {
+        top: auto; left: 0; right: 0; width: 100%; height: 86vh; max-height: 86vh;
+        border-radius: 18px 18px 0 0; box-shadow: 0 -8px 28px rgba(0, 0, 0, .18);
+        transform: translateY(105%);
+    }
+    .ofh-drawer-send { align-self: stretch; height: 44px; }
+}

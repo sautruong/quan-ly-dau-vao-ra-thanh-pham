@@ -251,8 +251,10 @@ function manage_permissionsAction()
         'classifications'        => $is_admin ? admin_get_user_classifications() : [],
         'deputies'               => $is_admin ? permission_deputy_list() : [],
         'view_only_capable_ids'  => permission_view_only_capable_ids(),
-        // View hỗ trợ "chỉ sửa trong ngày" (5/8/2026) — hiện chỉ Nhập sản lượng sản xuất.
+        // View hỗ trợ "chỉ sửa trong ngày" (5/8/2026) — Nhập sản lượng sản xuất + Hình ảnh mua hàng (1/12/2026).
         'edit_today_capable_ids' => permission_edit_today_capable_ids(),
+        // View hỗ trợ "chỉ xóa trong ngày" (1/12/2026) — hiện chỉ Hình ảnh mua hàng.
+        'delete_today_capable_ids' => permission_delete_today_capable_ids(),
     ]);
 }
 
@@ -596,6 +598,7 @@ function user_views_getAction()
         'view_ids'       => permission_granted_view_ids($uid),
         'view_only_ids'  => $view_only_ids,
         'edit_today_ids' => permission_user_edit_today_ids($uid),
+        'delete_today_ids' => permission_user_delete_today_ids($uid),
         'check_db_ids'   => permission_user_check_db_ids($uid),
     ]);
     exit;
@@ -697,13 +700,20 @@ function user_views_saveAction()
         $check_db_ids = [];
     }
 
+    // "Xóa trong ngày" (1/12/2026) — cũng là tập con của view_only_ids, ép lại ở permission_set_user_views().
+    $delete_today_ids = $_POST['delete_today_ids'] ?? [];
+    if (!is_array($delete_today_ids)) {
+        $delete_today_ids = [];
+    }
+
     $view_ids       = array_map('intval', $view_ids);
     $view_only_ids  = array_map('intval', $view_only_ids);
     $edit_today_ids = array_map('intval', $edit_today_ids);
     $check_db_ids   = array_map('intval', $check_db_ids);
+    $delete_today_ids = array_map('intval', $delete_today_ids);
 
     if (permission_is_admin($me)) {
-        permission_set_user_views($uid, $view_ids, $view_only_ids, $edit_today_ids, $check_db_ids);
+        permission_set_user_views($uid, $view_ids, $view_only_ids, $edit_today_ids, $check_db_ids, $delete_today_ids);
         echo json_encode(['ok' => true, 'count' => count($view_ids)]);
         exit;
     }
@@ -744,6 +754,15 @@ function user_views_saveAction()
     $keep_edit_today_out_of_scope = array_values(array_filter($existing_edit_today, static fn($v) => !isset($scope_set[$v])));
     $final_edit_today = array_values(array_unique(array_merge($keep_edit_today_out_of_scope, $submitted_edit_today_in_scope)));
 
+    // "Xóa trong ngày": cùng luật giữ-ngoài-phạm-vi như "Sửa trong ngày".
+    $submitted_delete_today_in_scope = array_values(array_filter(
+        $delete_today_ids,
+        static fn($v) => isset($scope_set[$v]) && in_array($v, $submitted_in_scope, true)
+    ));
+    $existing_delete_today = permission_user_delete_today_ids($uid);
+    $keep_delete_today_out_of_scope = array_values(array_filter($existing_delete_today, static fn($v) => !isset($scope_set[$v])));
+    $final_delete_today = array_values(array_unique(array_merge($keep_delete_today_out_of_scope, $submitted_delete_today_in_scope)));
+
     // "Database": cùng luật giữ-ngoài-phạm-vi như 2 cờ trên — nếu không, admin phó lưu 1 phát là
     // xoá mất cờ do admin trưởng đặt ở nhóm khác.
     $submitted_check_db_in_scope = array_values(array_filter(
@@ -754,7 +773,7 @@ function user_views_saveAction()
     $keep_check_db_out_of_scope = array_values(array_filter($existing_check_db, static fn($v) => !isset($scope_set[$v])));
     $final_check_db = array_values(array_unique(array_merge($keep_check_db_out_of_scope, $submitted_check_db_in_scope)));
 
-    permission_set_user_views($uid, $final, $final_view_only, $final_edit_today, $final_check_db);
+    permission_set_user_views($uid, $final, $final_view_only, $final_edit_today, $final_check_db, $final_delete_today);
 
     // Đẩy chuông cho admin trưởng tại thời điểm lưu.
     $target = admin_get_user_by_id($uid);

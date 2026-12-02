@@ -96,6 +96,21 @@ function wh_ensure_tables()
     if (!db_fetch_row("SHOW COLUMNS FROM wh_picking_items LIKE 'picked_by'")) {
         db_query("ALTER TABLE wh_picking_items ADD picked_by INT(11) NOT NULL DEFAULT 0");
     }
+
+    // ẢNH của "hàng ngoài luồng" (1/12/2026): hàng kho tự ghi tên + chụp ảnh, KHÔNG thuộc đơn gốc. Mỗi dòng ngoài luồng là một
+    // wh_picking_items có item_type = 'offflow'; ảnh đính kèm nằm ở bảng này (nhiều ảnh / dòng), file lưu ở public/uploads/picking_offflow.
+    db_query("CREATE TABLE IF NOT EXISTS wh_picking_photos (
+        id         INT(11) NOT NULL AUTO_INCREMENT,
+        slip_id    INT(11) NOT NULL,
+        item_id    INT(11) NOT NULL,
+        file_url   VARCHAR(255) NOT NULL,
+        file_name  VARCHAR(255) DEFAULT NULL,
+        created_by INT(11) NOT NULL DEFAULT 0,
+        created_at DATETIME DEFAULT NULL,
+        PRIMARY KEY (id),
+        KEY idx_item (item_id),
+        KEY idx_slip (slip_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
 }
 
 /** Đăng ký view "Soạn hàng" vào danh mục phân quyền (idempotent). */
@@ -189,13 +204,19 @@ function wh_create_slip_from_order($order_id, $sent_by = 0)
  */
 function wh_enrich_item($r)
 {
+    /* HÀNG NGOÀI LUỒNG (item_type = 'offflow'): kho tự gõ tên + đánh số kiện + chụp ảnh, không thuộc SP/NVL nào của hệ thống nên KHÔNG
+       tra quy cách / tồn / nhắc nhở, và KHÔNG BAO GIỜ thiếu tồn. Chỉ nằm trong phiếu soạn — không đồng bộ về đơn (wh_sync_to_order)
+       và không sang xuất kho bán hàng. */
+    $isOff = ((string) ($r['item_type'] ?? 'product')) === 'offflow';
     $isMat = ((string) ($r['item_type'] ?? 'product')) === 'material';
     $id    = (int) ($r['item_id'] ?? 0);
     $name  = (string) ($r['product_name'] ?? '');
     $unit  = (string) ($r['unit'] ?? '');
 
     $ops = 0; $short = ''; $stock = 0.0;
-    if ($isMat) {
+    if ($isOff) {
+        // không tra gì cả
+    } elseif ($isMat) {
         $m = om_get_material_for_slip($id);
         if ($m) {
             $stock = (float) $m['stock'];
@@ -222,7 +243,7 @@ function wh_enrich_item($r)
     return [
         'id'           => (int) $r['id'],
         'source_index' => ($r['source_index'] === null || $r['source_index'] === '') ? null : (int) $r['source_index'],
-        'item_type'    => $isMat ? 'material' : 'product',
+        'item_type'    => $isOff ? 'offflow' : ($isMat ? 'material' : 'product'),
         'item_id'      => $id,
         'product_name' => $name,
         'unit'         => $unit,
@@ -245,16 +266,22 @@ function wh_enrich_item($r)
         'kien_whole'   => (int) $k['whole'],
         'kien_rem'     => (float) $k['rem'],
         'order_kien'   => $ko['text'],
-        'inv_kien'     => om_inventory_kien($stock, $ops, $short, $unit),
+        'inv_kien'     => $isOff ? '' : om_inventory_kien($stock, $ops, $short, $unit),   // hàng ngoài luồng không có tồn kho -> không hiện "TK: 0"
         'pack_label'   => ($ops > 0 && $short !== '') ? ($ops . ' ' . $unit . '/' . mb_strtolower($short, 'UTF-8')) : '',
-        'is_short'     => (!$isMat && $qty_actual > $stock),
-        'reminder_note' => (!$isMat && $id > 0) ? om_get_product_pickup_note($id) : '',
+        'is_short'     => (!$isOff && !$isMat && $qty_actual > $stock),
+        'reminder_note' => (!$isOff && !$isMat && $id > 0) ? om_get_product_pickup_note($id) : '',
+        'off_flow'     => $isOff,
+        'photos'       => [],     // gắn ở wh_get_slip() (hàng ngoài luồng): [{id, url}]
         'sort_order'   => null,   // gắn ở wh_get_slip()
     ];
 }
 
-/** 1 phiếu soạn + toàn bộ dòng (kể cả dòng nhân viên đã xóa, để admin xem lại). */
-function wh_get_slip($slip_id)
+/**
+ * 1 phiếu soạn + toàn bộ dòng (kể cả dòng nhân viên đã xóa, để admin xem lại).
+ * $for_guest = true (chi nhánh ĐẶT HÀNG xem nhờ tiến độ): BỎ hàng ngoài luồng — nó không thuộc đơn của họ và kèm ảnh nội bộ của kho,
+ * không nên lộ ra ngoài; tổng kiện cũng tính lại không có nó.
+ */
+function wh_get_slip($slip_id, $for_guest = false)
 {
     wh_ensure_tables();
     $slip_id = (int) $slip_id;
@@ -265,6 +292,17 @@ function wh_get_slip($slip_id)
     $rows = db_fetch_array("SELECT * FROM wh_picking_items WHERE slip_id = $slip_id ORDER BY seq ASC, id ASC") ?: [];
     $items = [];
     foreach ($rows as $r) $items[] = wh_enrich_item($r);
+
+    // Ảnh của hàng ngoài luồng: 1 truy vấn cho cả phiếu rồi gắn theo item_id.
+    $photo_map = [];
+    foreach ((db_fetch_array("SELECT id, item_id, file_url FROM wh_picking_photos WHERE slip_id = $slip_id ORDER BY id ASC") ?: []) as $p) {
+        $photo_map[(int) $p['item_id']][] = ['id' => (int) $p['id'], 'url' => (string) $p['file_url']];
+    }
+    foreach ($items as &$it0) {
+        if (!empty($it0['off_flow'])) $it0['photos'] = $photo_map[(int) $it0['id']] ?? [];
+    }
+    unset($it0);
+    if ($for_guest) $items = array_values(array_filter($items, static fn($i) => empty($i['off_flow'])));
 
     // Thứ tự hiển thị phiếu soạn (om_slip_display_order) — dùng CHUNG cấu hình với phiếu A4.
     $pids = [];
@@ -278,6 +316,10 @@ function wh_get_slip($slip_id)
 
     $kien_map = json_decode((string) ($s['kien_map'] ?? '{}'), true);
     if (!is_array($kien_map)) $kien_map = [];
+
+    // Cột finish_snapshot (bản chụp lúc báo xong) có sẵn dòng ngoài luồng + đường dẫn ảnh -> KHÔNG gửi cho chi nhánh. Lịch sử của chi nhánh
+    // đi đường khác (wh_history_detail đọc phiếu đầy đủ rồi tự lọc), nên bỏ cột này ở đây là an toàn.
+    if ($for_guest) unset($s['finish_snapshot']);
 
     $s['items']    = $items;
     $s['kien_map'] = $kien_map;
@@ -359,8 +401,8 @@ function wh_list_slips_single($slip_id)
     wh_ensure_tables();
     $r = db_fetch_row(
         "SELECT s.id, s.order_id, s.customer_name, s.customer_short, s.status, s.sent_at, s.done_at, s.accent,
-                (SELECT COUNT(*) FROM wh_picking_items i WHERE i.slip_id = s.id AND i.removed = 0) AS total_items,
-                (SELECT COUNT(*) FROM wh_picking_items i WHERE i.slip_id = s.id AND i.removed = 0 AND i.picked = 1) AS picked_items
+                (SELECT COUNT(*) FROM wh_picking_items i WHERE i.slip_id = s.id AND i.removed = 0 AND i.item_type <> 'offflow') AS total_items,
+                (SELECT COUNT(*) FROM wh_picking_items i WHERE i.slip_id = s.id AND i.removed = 0 AND i.picked = 1 AND i.item_type <> 'offflow') AS picked_items
          FROM wh_picking_slips s
          WHERE s.id = $sid LIMIT 1"
     );
@@ -444,6 +486,13 @@ function wh_kien_summary($items, $kien_map)
 
     foreach ($items as $it) {
         if (!empty($it['removed'])) continue;
+        // Hàng ngoài luồng không có số lượng/khối lượng: chỉ cần số KIỆN mà kho đánh cho nó, để nó được tính vào "Kiện (N) = 1T" chung
+        // với hàng khác (không cộng SP lẻ, không cộng khối lượng — nó không thuộc đơn).
+        if (($it['item_type'] ?? '') === 'offflow') {
+            $go = $it['kien_group'];
+            if ($go !== null && (int) $go > 0) $groups[(int) $go] = true;
+            continue;
+        }
         $qty = (float) $it['qty_actual'];
         if ($qty <= 0) continue;
         $weight += $qty * (float) $it['weight_kg'];
@@ -623,6 +672,177 @@ function wh_add_item($slip_id, $type, $item_id, $qty = 0)
     return ['ok' => true, 'id' => (int) $new_id];
 }
 
+/* =====================================================================
+ *  HÀNG NGOÀI LUỒNG (1/12/2026, anh Sáu yêu cầu)
+ * ---------------------------------------------------------------------
+ *  Kho đóng thêm hàng KHÔNG nằm trong đơn (quà tặng, hàng đổi trả, hàng nhờ gửi...). Kho tự gõ tên, đánh số kiện chung với hàng khác và
+ *  chụp ảnh làm bằng chứng. LUẬT:
+ *    · Chỉ sống trong phiếu soạn (wh_picking_items.item_type = 'offflow'), nằm CHUNG danh sách với hàng của đơn.
+ *    · KHÔNG đồng bộ về đơn gốc (wh_sync_to_order bỏ qua) -> "Cập nhật đơn hàng" không đụng tới, và vì order_items của đơn không có nó
+ *      nên chuyển sang xuất kho bán hàng (om_get_order_prefill) cũng không lấy.
+ *    · "Soạn xong" mà phiếu có hàng ngoài luồng thì phải có ÍT NHẤT 1 ảnh đính kèm (wh_finish_slip).
+ *    · Bản chụp lịch sử mang theo tên + kiện + đường dẫn ảnh, để xem lại được từ Lịch sử soạn hàng.
+ * ===================================================================== */
+
+if (!defined('WH_OFF_MAX_BYTES'))  define('WH_OFF_MAX_BYTES', 20 * 1024 * 1024);   // mỗi ảnh
+if (!defined('WH_OFF_MAX_PHOTOS')) define('WH_OFF_MAX_PHOTOS', 12);                // mỗi lần tải
+
+/** $_FILES['x'] (mảng song song) -> danh sách file phẳng; nhận cả trường hợp 1 file đơn. */
+function wh_normalize_files($files)
+{
+    $out = [];
+    if (!is_array($files) || !isset($files['name'])) return $out;
+    if (is_array($files['name'])) {
+        foreach ($files['name'] as $i => $n) {
+            $out[] = [
+                'name'     => $n,
+                'type'     => $files['type'][$i] ?? '',
+                'tmp_name' => $files['tmp_name'][$i] ?? '',
+                'error'    => $files['error'][$i] ?? UPLOAD_ERR_NO_FILE,
+                'size'     => $files['size'][$i] ?? 0,
+            ];
+        }
+    } else {
+        $out[] = $files;
+    }
+    return $out;
+}
+
+/** Thư mục lưu ảnh (tuyệt đối) theo tháng; tự tạo. */
+function wh_storage_dir()
+{
+    $abs = APPPATH . DIRECTORY_SEPARATOR . 'public' . DIRECTORY_SEPARATOR . 'uploads'
+         . DIRECTORY_SEPARATOR . 'picking_offflow' . DIRECTORY_SEPARATOR . date('Y') . DIRECTORY_SEPARATOR . date('m');
+    if (!is_dir($abs)) @mkdir($abs, 0777, true);
+    return $abs;
+}
+
+/** Xoá file ảnh nếu nằm trong thư mục của module (không bao giờ xoá file ngoài thư mục đó). */
+function wh_unlink_url($url)
+{
+    $rel = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, ltrim((string) $url, '/\\'));
+    if (strpos($rel, 'uploads' . DIRECTORY_SEPARATOR . 'picking_offflow' . DIRECTORY_SEPARATOR) === false) return;
+    if (strpos($rel, '..') !== false) return;
+    $abs = APPPATH . DIRECTORY_SEPARATOR . $rel;
+    if (is_file($abs)) @unlink($abs);
+}
+
+/**
+ * Lưu ảnh tải lên cho 1 dòng ngoài luồng. Kiểm NỘI DUNG THẬT (getimagesize), không tin đuôi file: chỉ nhận JPG/PNG/GIF/WEBP.
+ * Trả ['saved' => [{id,url}], 'errors' => [thông báo]].
+ */
+function wh_save_photos($slip_id, $item_id, $files, $user_id)
+{
+    wh_ensure_tables();
+    $saved = []; $errors = [];
+    $mime_ext = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/gif' => 'gif', 'image/webp' => 'webp'];
+    $abs_dir  = wh_storage_dir();
+    $rel_web  = 'public/uploads/picking_offflow/' . date('Y') . '/' . date('m');
+    $n = 0;
+
+    foreach (wh_normalize_files($files) as $f) {
+        $err = $f['error'] ?? UPLOAD_ERR_NO_FILE;
+        if ($err === UPLOAD_ERR_NO_FILE) continue;
+        $label = (string) ($f['name'] ?? '');
+        if ($err === UPLOAD_ERR_INI_SIZE || $err === UPLOAD_ERR_FORM_SIZE) { $errors[] = 'Ảnh quá lớn so với giới hạn của máy chủ: ' . $label; continue; }
+        if ($err !== UPLOAD_ERR_OK) { $errors[] = 'Tải thất bại: ' . $label; continue; }
+        if ($n >= WH_OFF_MAX_PHOTOS) { $errors[] = 'Mỗi lần chỉ nhận tối đa ' . WH_OFF_MAX_PHOTOS . ' ảnh.'; break; }
+        if ((int) ($f['size'] ?? 0) > WH_OFF_MAX_BYTES) { $errors[] = 'Ảnh quá lớn (tối đa 20 MB): ' . $label; continue; }
+        $tmp  = (string) ($f['tmp_name'] ?? '');
+        $info = $tmp !== '' ? @getimagesize($tmp) : false;
+        $mime = $info ? (string) ($info['mime'] ?? '') : '';
+        if (!isset($mime_ext[$mime])) { $errors[] = 'Không phải ảnh JPG/PNG/GIF/WEBP: ' . $label; continue; }
+
+        $name = 's' . (int) $slip_id . '_i' . (int) $item_id . '_' . time() . '_' . substr(md5($label . mt_rand() . microtime(true)), 0, 8) . '.' . $mime_ext[$mime];
+        $dest = $abs_dir . DIRECTORY_SEPARATOR . $name;
+        $moved = is_uploaded_file($tmp) ? move_uploaded_file($tmp, $dest) : @rename($tmp, $dest);
+        if (!$moved) { $errors[] = 'Không lưu được: ' . $label; continue; }
+
+        $url = $rel_web . '/' . $name;
+        $pid = (int) db_insert('wh_picking_photos', [
+            'slip_id'    => (int) $slip_id,
+            'item_id'    => (int) $item_id,
+            'file_url'   => $url,
+            'file_name'  => mb_substr($label, 0, 255, 'UTF-8'),
+            'created_by' => (int) $user_id,
+            'created_at' => date('Y-m-d H:i:s'),
+        ]);
+        $saved[] = ['id' => $pid, 'url' => $url];
+        $n++;
+    }
+    return ['saved' => $saved, 'errors' => $errors];
+}
+
+/**
+ * Thêm 1 dòng HÀNG NGOÀI LUỒNG vào phiếu: tên tự gõ + số kiện (chung kiện, có thể để trống) + ảnh (có thể thêm sau, nhưng "Soạn xong"
+ * cần ít nhất 1 ảnh cho cả phiếu). Dòng mới nằm cuối danh sách, chưa tích.
+ */
+function wh_add_offflow($slip_id, $name, $group, $files, $user_id = 0)
+{
+    wh_ensure_tables();
+    $slip_id = (int) $slip_id;
+    $slip = $slip_id > 0 ? db_fetch_row("SELECT * FROM wh_picking_slips WHERE id = $slip_id LIMIT 1") : null;
+    if (!wh_slip_editable($slip)) return ['ok' => false, 'msg' => 'Phiếu này không còn sửa được.'];
+
+    $name = trim((string) preg_replace('/\s+/u', ' ', (string) $name));
+    if ($name === '') return ['ok' => false, 'msg' => 'Hãy nhập tên hàng ngoài luồng.'];
+    if (mb_strlen($name, 'UTF-8') > 255) return ['ok' => false, 'msg' => 'Tên hàng quá dài (tối đa 255 ký tự).'];
+    $g = ($group === '' || $group === null) ? null : (int) $group;
+    if ($g !== null && ($g <= 0 || $g > 9999)) return ['ok' => false, 'msg' => 'Số kiện phải là số nguyên dương (hoặc để trống).'];
+
+    $max = db_fetch_row("SELECT COALESCE(MAX(seq), 0) AS mx FROM wh_picking_items WHERE slip_id = $slip_id");
+    $new_id = db_insert('wh_picking_items', [
+        'slip_id'        => $slip_id,
+        'source_index'   => null,
+        'item_type'      => 'offflow',
+        'item_id'        => 0,
+        'product_name'   => $name,
+        'unit'           => '',
+        'weight_kg'      => 0,
+        'system_price'   => 0,
+        'qty_order'      => 0,
+        'qty_actual'     => 0,
+        'kien_group'     => $g,
+        'added_by_staff' => 1,
+        'seq'            => (int) ($max['mx'] ?? 0) + 10,
+    ]);
+    if (!$new_id) return ['ok' => false, 'msg' => 'Không thêm được hàng ngoài luồng.'];
+
+    $res = wh_save_photos($slip_id, (int) $new_id, $files, $user_id);
+    wh_touch_slip($slip_id);
+    return ['ok' => true, 'id' => (int) $new_id, 'saved' => count($res['saved']), 'errors' => $res['errors']];
+}
+
+/** Thêm ảnh cho 1 dòng ngoài luồng đã có (chụp bổ sung, hoặc quên chụp lúc thêm). */
+function wh_add_offflow_photos($item_id, $files, $user_id = 0)
+{
+    $it = wh_get_item($item_id);
+    if (!$it || (string) $it['item_type'] !== 'offflow') return ['ok' => false, 'msg' => 'Không phải hàng ngoài luồng.'];
+    $slip_id = (int) $it['slip_id'];
+    $slip = db_fetch_row("SELECT * FROM wh_picking_slips WHERE id = $slip_id LIMIT 1");
+    if (!wh_slip_editable($slip)) return ['ok' => false, 'msg' => 'Phiếu này không còn sửa được.'];
+    $res = wh_save_photos($slip_id, (int) $it['id'], $files, $user_id);
+    if ($res['saved']) wh_touch_slip($slip_id);
+    return ['ok' => (bool) $res['saved'], 'slip_id' => $slip_id, 'saved' => count($res['saved']), 'errors' => $res['errors'],
+            'msg' => $res['saved'] ? '' : ($res['errors'] ? implode("\n", $res['errors']) : 'Chưa có ảnh nào được tải lên.')];
+}
+
+/** Xoá 1 ảnh của hàng ngoài luồng (file vật lý + dòng). */
+function wh_delete_photo($photo_id)
+{
+    wh_ensure_tables();
+    $photo_id = (int) $photo_id;
+    $p = $photo_id > 0 ? db_fetch_row("SELECT * FROM wh_picking_photos WHERE id = $photo_id LIMIT 1") : null;
+    if (!$p) return ['ok' => false, 'msg' => 'Không tìm thấy ảnh.'];
+    $slip_id = (int) $p['slip_id'];
+    $slip = db_fetch_row("SELECT * FROM wh_picking_slips WHERE id = $slip_id LIMIT 1");
+    if (!wh_slip_editable($slip)) return ['ok' => false, 'msg' => 'Phiếu này không còn sửa được.'];
+    wh_unlink_url((string) $p['file_url']);
+    db_query("DELETE FROM wh_picking_photos WHERE id = $photo_id");
+    wh_touch_slip($slip_id);
+    return ['ok' => true, 'slip_id' => $slip_id];
+}
+
 /** Lưu bảng khai chung kiện ['1'=>'1T', ...]. Trả kèm danh sách nhóm khai sai. */
 function wh_save_kien_map($slip_id, $map)
 {
@@ -675,6 +895,22 @@ function wh_finish_slip($slip_id, $user_id = 0)
                      . (count($left) > 5 ? '…' : ''),
         ];
     }
+    /* HÀNG NGOÀI LUỒNG: phiếu có dòng ngoài luồng (còn trong phiếu, chưa gỡ) thì PHẢI có ít nhất 1 ảnh đính kèm — ảnh là bằng chứng
+       của thứ hàng không có trong đơn. Không có ảnh nào thì chặn + nói rõ để kho biết phải chụp. */
+    $off_live = array_values(array_filter($slip['items'], static fn($i) => empty($i['removed']) && !empty($i['off_flow'])));
+    if ($off_live) {
+        $n_photos = 0;
+        foreach ($off_live as $i) $n_photos += count($i['photos'] ?? []);
+        if ($n_photos === 0) {
+            $names = array_map(static fn($i) => (string) $i['product_name'], $off_live);
+            return [
+                'ok'   => false,
+                'code' => 'offflow_photo',
+                'msg'  => 'Phiếu có hàng ngoài luồng (' . implode(', ', array_slice($names, 0, 5)) . (count($names) > 5 ? '…' : '')
+                          . ') nhưng chưa có hình ảnh đính kèm. Hãy chụp ít nhất 1 hình cho hàng ngoài luồng rồi bấm "Soạn xong" lại.',
+            ];
+        }
+    }
     if (!empty($slip['summary']['invalid'])) {
         return [
             'ok'  => false,
@@ -715,6 +951,9 @@ function wh_finish_slip($slip_id, $user_id = 0)
             'tk'    => (string) $i['inv_kien'],
             'short' => !empty($i['is_short']),
             'stock' => (float) $i['stock'],
+            // Hàng ngoài luồng: đánh dấu + đường dẫn ảnh, để xem lại từ Lịch sử soạn hàng.
+            'off'    => !empty($i['off_flow']) ? 1 : 0,
+            'photos' => array_map(static fn($p) => (string) $p['url'], (array) ($i['photos'] ?? [])),
         ], $live),
     ];
 
@@ -825,6 +1064,10 @@ function wh_history_slips($from = '', $to = '', $page = 1, $per_page = 10, $owne
         }
         $r['kien']    = (string) ($snap['kien'] ?? '');
         $r['lines']   = (int) ($snap['lines'] ?? 0);
+        // Chi nhánh (owner_uid > 0) không thấy hàng ngoài luồng -> số SP của họ không tính nó (xem wh_get_slip $for_guest).
+        if ($owner_uid > 0 && !empty($snap['items']) && is_array($snap['items'])) {
+            $r['lines'] = max(0, $r['lines'] - count(array_filter($snap['items'], static fn($i) => !empty($i['off']))));
+        }
         $r['weight']  = (float) ($snap['weight'] ?? 0);
         // Nhiều người cùng soạn 1 phiếu -> trả cả danh sách để hiện nhiều avatar.
         $r['pickers'] = wh_slip_pickers((int) $r['id'], (int) $r['done_by']);
@@ -842,9 +1085,10 @@ function wh_history_slips($from = '', $to = '', $page = 1, $per_page = 10, $owne
     ];
 }
 
-/** Chi tiết 1 phiếu trong lịch sử: ưu tiên bản chụp lúc báo xong, chưa có thì đọc dòng hiện tại. */
-function wh_history_detail($slip_id)
+/** Chi tiết 1 phiếu trong lịch sử: ưu tiên bản chụp lúc báo xong, chưa có thì đọc dòng hiện tại. $for_guest: chi nhánh xem -> bỏ hàng ngoài luồng. */
+function wh_history_detail($slip_id, $for_guest = false)
 {
+    // Đọc phiếu ĐẦY ĐỦ (cần cột finish_snapshot); chi nhánh thì lọc hàng ngoài luồng ở khối $for_guest phía dưới.
     $slip = wh_get_slip($slip_id);
     if (!$slip) return null;
     $snap = json_decode((string) ($slip['finish_snapshot'] ?? ''), true);
@@ -891,8 +1135,16 @@ function wh_history_detail($slip_id)
                 'tk'    => (string) $i['inv_kien'],
                 'short' => !empty($i['is_short']),
                 'stock' => (float) $i['stock'],
+                'off'    => !empty($i['off_flow']) ? 1 : 0,
+                'photos' => array_map(static fn($p) => (string) $p['url'], (array) ($i['photos'] ?? [])),
             ], $live),
         ];
+    }
+
+    // Bản chụp lúc báo xong có sẵn dòng ngoài luồng (+ ảnh) -> chi nhánh xem thì lọc ra, kẻo lộ hàng/ảnh nội bộ của kho.
+    if ($for_guest && is_array($snap) && !empty($snap['items'])) {
+        $snap['items'] = array_values(array_filter($snap['items'], static fn($i) => empty($i['off'])));
+        $snap['lines'] = count($snap['items']);
     }
 
     return [
@@ -936,6 +1188,8 @@ function wh_sync_to_order($slip_id)
     $wt = 0.0; $val = 0.0;
     foreach ($slip['items'] as $it) {
         if (!empty($it['removed'])) continue;
+        // HÀNG NGOÀI LUỒNG chỉ nằm ở phiếu soạn: không ghi đè vào đơn gốc (nên cũng không sang xuất kho bán hàng).
+        if (($it['item_type'] ?? '') === 'offflow' || !empty($it['off_flow'])) continue;
         $q = (float) $it['qty_actual'];
         if ($q <= 0) continue;
         $isMat = ($it['item_type'] === 'material');
@@ -987,6 +1241,9 @@ function wh_delete_slip($slip_id)
     $slip_id = (int) $slip_id;
     if ($slip_id <= 0) return false;
     if (!db_fetch_row("SELECT id FROM wh_picking_slips WHERE id = $slip_id LIMIT 1")) return false;
+    // Ảnh hàng ngoài luồng đi theo phiếu: xoá file vật lý rồi mới xoá dòng.
+    foreach ((db_fetch_array("SELECT file_url FROM wh_picking_photos WHERE slip_id = $slip_id") ?: []) as $p) wh_unlink_url((string) $p['file_url']);
+    db_query("DELETE FROM wh_picking_photos WHERE slip_id = $slip_id");
     db_query("DELETE FROM wh_picking_items WHERE slip_id = $slip_id");
     db_query("DELETE FROM wh_picking_slips WHERE id = $slip_id");
     return true;

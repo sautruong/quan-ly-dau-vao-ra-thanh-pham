@@ -122,7 +122,7 @@
             var inner = iuIsImg(url)
                 ? '<img src="' + url + '" data-view="' + url + '" alt="hóa đơn">'
                 : '<i class="fa-solid fa-file-pdf iu-file-ico" data-view="' + url + '"></i>';
-            return '<div class="iu-thumb">' + inner + '</div>';
+            return '<div class="iu-thumb"' + (it.source === 'photos' ? ' title="Ảnh từ view Hình ảnh mua hàng"' : '') + '>' + inner + '</div>';
         }).join('');
     }
 
@@ -131,6 +131,18 @@
         if (!invoiceId) return;
         postForm('list_purchase_invoices', { invoice_id: invoiceId })
             .then(function (res) { if (res && res.ok) renderSavedInvoices(res.data || []); })
+            .catch(function () {});
+    }
+
+    /* Đồng bộ với view "Hình ảnh mua hàng": đang GHI MỚI mà đã chọn nhà cung cấp + ngày, thì các ảnh đã chụp ở view đó
+       (cùng ngày + NCC) hiện luôn ở ô HDMH này để dùng ngay. Đang SỬA phiếu thì danh sách lấy theo phiếu (loadSavedInvoices). */
+    let photosSeq = 0;
+    function refreshPhotosFromView() {
+        if (editingGroupKey) return;
+        const mine = ++photosSeq;
+        if (!selectedSupplier || !$dateTime || !$dateTime.value) { renderSavedInvoices([]); return; }
+        postForm('list_purchase_invoices', { supplier_id: selectedSupplier.id, date: String($dateTime.value).slice(0, 10) })
+            .then(function (res) { if (mine === photosSeq && !editingGroupKey && res && res.ok) renderSavedInvoices(res.data || []); })
             .catch(function () {});
     }
 
@@ -306,6 +318,7 @@
     function setSelectedSupplier(sup) {
         selectedSupplier = sup;
         renderSupplierPill();
+        refreshPhotosFromView();
     }
 
     function renderSupplierPill() {
@@ -1616,7 +1629,7 @@
         });
 
         // Datetime change → resync interpretation auto-built ở backend; ko cần xử lý client
-        $dateTime.addEventListener('change', () => {});
+        $dateTime.addEventListener('change', refreshPhotosFromView);
 
         // Add row
         $btnAddRow.addEventListener('click', () => {

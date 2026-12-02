@@ -57,67 +57,8 @@ function im_je_resolve($je, $default_debit, $default_credit, $default_amount)
     ];
 }
 
-/**
- * Lấy kế hoạch sản xuất (NVSX đã gửi xuống) để NV kho nhập vào tồn.
- */
-function im_get_plans_for_inventory()
-{
-    // Ẩn các sản phẩm đã bị gỡ (nút ×) trong NGÀY hôm nay — cùng dấu "đã gỡ" mà
-    // investment_products dùng, nên gỡ ở 1 trang là ẩn ở cả 2 (xem im_remove_day_product).
-    im_ensure_dismissed_products_table();
-    $today = escape_string(date('Y-m-d'));
-    $sql = "SELECT pp.id AS plan_id,
-                   pp.product_id,
-                   pp.quantity,
-                   p.product_name,
-                   p.image_url
-            FROM production_plans pp
-            LEFT JOIN products p ON p.id = pp.product_id
-            WHERE pp.product_id NOT IN (
-                SELECT product_id FROM im_dismissed_fg_products WHERE dismiss_date = '$today'
-            )
-            ORDER BY pp.id ASC";
-    return db_fetch_array($sql) ?: [];
-}
-
-/**
- * Cập nhật production_plans.quantity theo plan_id (ưu tiên) hoặc product_id (fallback).
- * Trả true nếu có ít nhất 1 dòng được cập nhật, false nếu không tìm thấy/không hợp lệ.
- */
-function im_update_plan_quantity($plan_id, $product_id, $quantity)
-{
-    $pid_plan = (int) $plan_id;
-    $pid_prod = (int) $product_id;
-    $q        = (int) $quantity;
-    if ($q < 0) return false;
-
-    if ($pid_plan > 0) {
-        db_update('production_plans', ['quantity' => $q], "id = $pid_plan");
-        im_plan_history_touch();
-        return true;
-    }
-    if ($pid_prod > 0) {
-        $row = db_fetch_row("SELECT id FROM production_plans WHERE product_id = $pid_prod ORDER BY id ASC LIMIT 1");
-        if (!$row) return false;
-        db_update('production_plans', ['quantity' => $q], 'id = ' . (int) $row['id']);
-        im_plan_history_touch();
-        return true;
-    }
-    return false;
-}
-
-/**
- * Số lượng kế hoạch vừa đổi từ màn kho → cập nhật bản lưu lịch sử của "Kế hoạch sản xuất hằng ngày"
- * (production_staff/plan_for_staff), nếu không trang đó và lịch sử sẽ lệch nhau.
- * Không bao giờ làm hỏng thao tác chính — xem quy tắc ở libraries/plan_history.php.
- */
-function im_plan_history_touch()
-{
-    $f = __DIR__ . '/../../../libraries/plan_history.php';
-    if (!is_file($f)) return;
-    require_once $f;
-    if (function_exists('phs_touch')) phs_touch('edit');
-}
+/* (30/11/2026) Đã gỡ im_get_plans_for_inventory / im_update_plan_quantity / im_plan_history_touch: view Nhập sản lượng
+   không còn nạp danh sách từ Kế hoạch sản xuất hằng ngày và cũng KHÔNG còn ghi đè số lượng kế hoạch khi gõ số lượng nhập kho. */
 
 /** Toàn bộ sản phẩm (dùng cho dropdown arrow). */
 function im_get_all_products()
@@ -498,6 +439,12 @@ function im_get_recent_batches($limit = 5, $type_import = null)
                    LIMIT $limit";
     $groups = db_fetch_array($sql_groups) ?: [];
 
+    // Người nhập (avatar + họ tên) cho card lịch sử trên điện thoại. Cột created_by do im_ensure_created_by_column()
+    // lo; không có cột / phiếu cũ chưa lưu người ghi thì để rỗng và giao diện không hiện gì.
+    $has_by  = im_ensure_created_by_column();
+    $sel_by  = $has_by ? ", si.created_by AS by_id, u.fullname AS by_fullname, u.username AS by_username, u.avatar AS by_avatar" : '';
+    $join_by = $has_by ? " LEFT JOIN tbl_users u ON u.id = si.created_by" : '';
+
     $batches = [];
     foreach ($groups as $g) {
         $key_safe = escape_string($g['group_key']);
@@ -508,12 +455,26 @@ function im_get_recent_batches($limit = 5, $type_import = null)
                              si.created_at,
                              p.product_name,
                              p.image_url
+                             $sel_by
                       FROM stock_imports si
                       LEFT JOIN products p ON p.id = si.product_id
+                      $join_by
                       WHERE DATE_FORMAT(si.created_at, '%Y-%m-%d %H:%i:%s') = '$key_safe'
                       $where_type_item
                       ORDER BY si.id ASC";
         $items = db_fetch_array($sql_items) ?: [];
+
+        // Một nhóm = các dòng ghi cùng một giây, gần như luôn do cùng một người: lấy người của dòng đầu có lưu.
+        $by_id = 0; $by_name = ''; $by_avatar = '';
+        foreach ($items as $it) {
+            if ((int) ($it['by_id'] ?? 0) > 0) {
+                $by_id     = (int) $it['by_id'];
+                $by_name   = trim((string) ($it['by_fullname'] ?? '')) !== '' ? trim((string) $it['by_fullname']) : trim((string) ($it['by_username'] ?? ''));
+                $av        = trim((string) ($it['by_avatar'] ?? ''));
+                $by_avatar = $av !== '' ? 'public/images/avatar/' . $av : '';
+                break;
+            }
+        }
 
         // "Tên SP {số lượng}" — số lượng bỏ số 0 thừa (142 thay vì 142.00).
         $names = array_map(function ($it) {
@@ -549,6 +510,9 @@ function im_get_recent_batches($limit = 5, $type_import = null)
             'date_display' => $date_display,
             'date_color'   => $date_color,
             'summary'      => $summary,
+            'by_id'        => $by_id,
+            'by_name'      => $by_name,
+            'by_avatar'    => $by_avatar,
             'items'        => array_map(function ($it) {
                 return [
                     'import_id'      => (int) $it['import_id'],
@@ -837,6 +801,16 @@ function im_search_customers($keyword)
             WHERE name LIKE '%$kw%' OR short_name LIKE '%$kw%'
             ORDER BY name ASC
             LIMIT 15";
+    return db_fetch_array($sql) ?: [];
+}
+
+/** Lấy toàn bộ danh sách khách hàng (tối đa 200, sắp xếp theo tên). */
+function im_get_all_customers()
+{
+    $sql = "SELECT id, name, short_name
+            FROM customers
+            ORDER BY name ASC
+            LIMIT 200";
     return db_fetch_array($sql) ?: [];
 }
 
