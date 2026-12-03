@@ -1215,7 +1215,25 @@ function delete_productAction()
         echo json_encode(['ok' => false, 'message' => 'Thiếu tham số.']);
         exit;
     }
-    echo json_encode(admin_delete_product($id));
+    echo json_encode(admin_delete_product($id), JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+/**
+ * AJAX: NGƯNG BÁN / BÁN LẠI một sản phẩm (thẻ dùng chung với Báo cáo tồn kho thành phẩm). Không xoá gì.
+ * Tham số POST: product_id, on (1 = ngưng, 0 = bán lại).
+ */
+function set_product_discontinuedAction()
+{
+    header('Content-Type: application/json; charset=utf-8');
+    permission_require_can_edit('admin_factory', 'admin', 'manage_product_list', 'ok');
+    $id = (int) ($_POST['product_id'] ?? 0);
+    if ($id <= 0) {
+        echo json_encode(['ok' => false, 'message' => 'Thiếu tham số.']);
+        exit;
+    }
+    $on = !empty($_POST['on']) && $_POST['on'] !== '0';
+    echo json_encode(admin_set_product_discontinued($id, $on), JSON_UNESCAPED_UNICODE);
     exit;
 }
 

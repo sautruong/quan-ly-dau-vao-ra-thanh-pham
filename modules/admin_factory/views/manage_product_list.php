@@ -167,7 +167,30 @@ $ajax_base  = '?mod=admin_factory&controllers=admin&action=';
             border-radius: 4px; cursor: pointer; font-size: 13px;
         }
         .btn-merge:hover { background: #e3eefb; }
-        .col-action { min-width: 80px; text-align: center; white-space: nowrap; }
+        .col-action { min-width: 150px; text-align: center; white-space: nowrap; }
+
+        /* Nút Ngưng / Bán lại (thẻ "Ngưng bán" dùng chung với Báo cáo tồn kho thành phẩm) */
+        .btn-stop {
+            display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+            height: 30px; padding: 0 9px; margin-right: 4px;
+            background: #fff; color: #92400e; border: 1px solid #e8cf94;
+            border-radius: 4px; cursor: pointer; font-size: 12px; white-space: nowrap;
+        }
+        .btn-stop::after { content: 'Ngưng'; }
+        .btn-stop.is-on::after { content: 'Bán lại'; }
+        .btn-stop:hover { background: #fff6e0; }
+        .btn-stop:disabled { opacity: .6; cursor: wait; }
+        .btn-stop.is-on { background: #fff3cd; color: #7a4b00; border-color: #e0b64d; font-weight: 600; }
+        .disc-badge {
+            display: none; margin-top: 3px; padding: 1px 8px; font-size: 11px; font-weight: 600;
+            color: #92400e; background: #fff3cd; border: 1px solid #e8cf94; border-radius: 10px;
+        }
+        /* Dòng đang ngưng bán: nền xám, chữ nhạt (không dùng opacity vì cột đầu có thể dính khi cuộn ngang). */
+        .product-table tr.is-discontinued > td { background: #f1f2f4; }
+        .product-table tr.is-discontinued > td input[type="text"],
+        .product-table tr.is-discontinued > td input[type="number"],
+        .product-table tr.is-discontinued > td select { color: #868c96; background: #f1f2f4; }
+        .product-table tr.is-discontinued .disc-badge { display: inline-block; }
 
         /* Modal Gộp sản phẩm */
         .merge-modal .modal { width: 560px; }
@@ -306,10 +329,12 @@ $ajax_base  = '?mod=admin_factory&controllers=admin&action=';
                     $type         = (string) ($p['type'] ?? 'Sản xuất');
                     $supplier_id  = (int) ($p['supplier_id'] ?? 0);
                     $supplier_name= htmlspecialchars((string) ($p['supplier_name'] ?? ''), ENT_QUOTES, 'UTF-8');
+                    $is_disc      = (int) ($p['is_discontinued'] ?? 0) === 1;
                 ?>
-                    <tr data-product-id="<?php echo $pid; ?>">
+                    <tr data-product-id="<?php echo $pid; ?>"<?php echo $is_disc ? ' class="is-discontinued"' : ''; ?>>
                         <td class="col-name">
                             <input type="text" data-field="product_name" value="<?php echo $name; ?>">
+                            <span class="disc-badge">Ngưng bán</span>
                         </td>
                         <td class="col-common-name">
                             <input type="text" data-field="common_product_name" value="<?php echo $common_name; ?>" placeholder="Tên thường gọi...">
@@ -375,6 +400,12 @@ $ajax_base  = '?mod=admin_factory&controllers=admin&action=';
                             </div>
                         </td>
                         <td class="col-action">
+                            <!-- Chữ "Ngưng" / "Bán lại" do CSS (::after) vẽ, không nằm trong text của ô — để xuất Excel không lẫn chữ này vào cột Thao tác. -->
+                            <button type="button" class="btn-stop<?php echo $is_disc ? ' is-on' : ''; ?>" data-action="toggle-discontinued"
+                                title="<?php echo $is_disc ? 'Đang ngưng bán — bấm để bán lại' : 'Ngưng bán sản phẩm này (chỉ gắn thẻ, giữ nguyên lịch sử)'; ?>"
+                                aria-label="<?php echo $is_disc ? 'Bán lại' : 'Ngưng bán'; ?>">
+                                <i class="fa-solid <?php echo $is_disc ? 'fa-rotate-left' : 'fa-ban'; ?>"></i>
+                            </button>
                             <button type="button" class="btn-merge" data-action="merge-product" title="Gộp vào sản phẩm khác (chuyển toàn bộ lịch sử sang sản phẩm kia rồi xóa bản này)">
                                 <i class="fa-solid fa-code-merge"></i>
                             </button>
@@ -735,8 +766,11 @@ $ajax_base  = '?mod=admin_factory&controllers=admin&action=';
                     .then(function (r) { return r.json(); })
                     .then(function (res) {
                         if (res && res.ok) {
-                            showToast('Đã xóa sản phẩm');
-                            setTimeout(function () { location.reload(); }, 350);
+                            // Phiếu soạn / đơn cũ đã xong còn trỏ về SP này: vẫn đọc được vì mỗi dòng tự lưu tên, đơn vị, giá.
+                            var kept = (res.kept || []).length
+                                ? ' — ' + res.kept.join(', ') + ' vẫn giữ tên cũ' : '';
+                            showToast('Đã xóa sản phẩm' + kept, false, kept ? 3500 : 1800);
+                            setTimeout(function () { location.reload(); }, kept ? 2600 : 350);
                         } else if (res && res.blocked) {
                             // Đã có phát sinh nghiệp vụ: KHÔNG xóa, dữ liệu giữ nguyên. Gợi ý gộp.
                             var same = res.same_name || [];
@@ -749,14 +783,55 @@ $ajax_base  = '?mod=admin_factory&controllers=admin&action=';
                                     openMerge(pid, parseInt(same[0].id, 10));
                                 }
                             } else {
-                                alert(res.message + '\n\nSản phẩm đã có lịch sử nên không thể xóa. ' +
-                                      'Nếu đây là bản trùng, dùng nút Gộp (biểu tượng ⤵ cạnh nút xóa) để chuyển lịch sử sang sản phẩm đúng.');
+                                alert(res.message + '\n\nSản phẩm đã có chứng từ (hoặc phiếu soạn / đơn còn dang dở) nên không thể xóa. ' +
+                                      'Nếu đây là bản trùng, dùng nút Gộp (biểu tượng ⤵ cạnh nút xóa) để chuyển lịch sử sang sản phẩm đúng. ' +
+                                      'Nếu chỉ muốn ngừng bán, bấm nút Ngưng.');
                             }
                         } else {
                             showToast((res && res.message) || 'Xóa thất bại', true, 6000);
                         }
                     })
                     .catch(function () { showToast('Lỗi kết nối', true); });
+            });
+        });
+
+        /* ----------- Ngưng bán / Bán lại ----------- */
+        function applyDiscontinued(tr, on) {
+            tr.classList.toggle('is-discontinued', on);
+            var b = tr.querySelector('[data-action="toggle-discontinued"]');
+            if (!b) return;
+            b.classList.toggle('is-on', on);
+            b.setAttribute('aria-label', on ? 'Bán lại' : 'Ngưng bán');
+            b.title = on ? 'Đang ngưng bán — bấm để bán lại' : 'Ngưng bán sản phẩm này (chỉ gắn thẻ, giữ nguyên lịch sử)';
+            var ic = b.querySelector('i');
+            if (ic) ic.className = 'fa-solid ' + (on ? 'fa-rotate-left' : 'fa-ban');
+        }
+        document.querySelectorAll('[data-action="toggle-discontinued"]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                var pid = rowProductId(btn);
+                if (!pid) return;
+                var tr = btn.closest('tr');
+                var turnOn = !tr.classList.contains('is-discontinued');
+                var nameInput = tr.querySelector('input[data-field="product_name"]');
+                var name = nameInput ? nameInput.value : ('#' + pid);
+                if (turnOn && !confirm('Ngưng bán "' + name + '"?\n\nChỉ gắn thẻ "Ngưng bán" (cùng thẻ với Báo cáo tồn kho thành phẩm). ' +
+                                       'Lịch sử và tồn kho giữ nguyên; bấm "Bán lại" để bỏ thẻ.')) return;
+                btn.disabled = true;
+                var fd = new FormData();
+                fd.append('product_id', pid);
+                fd.append('on', turnOn ? '1' : '0');
+                fetch(AJAX_BASE + 'set_product_discontinued', { method: 'POST', body: fd, credentials: 'same-origin' })
+                    .then(function (r) { return r.json(); })
+                    .then(function (res) {
+                        btn.disabled = false;
+                        if (res && res.ok) {
+                            applyDiscontinued(tr, !!res.discontinued);
+                            showToast(res.discontinued ? 'Đã ngưng bán "' + name + '"' : 'Đã bán lại "' + name + '"');
+                        } else {
+                            showToast((res && res.message) || 'Không thực hiện được', true, 6000);
+                        }
+                    })
+                    .catch(function () { btn.disabled = false; showToast('Lỗi kết nối', true); });
             });
         });
 

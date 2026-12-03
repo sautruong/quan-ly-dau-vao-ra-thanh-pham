@@ -38,9 +38,11 @@ function admin_get_product_list()
 {
     admin_ensure_product_common_name_column();
     admin_ensure_product_is_new_column();
+    admin_ensure_discontinued_table();
     $sql = "
         SELECT
             p.id,
+            (d.product_id IS NOT NULL) AS is_discontinued,
             p.product_name,
             p.common_product_name,
             p.unit,
@@ -65,9 +67,46 @@ function admin_get_product_list()
         LEFT JOIN product_weights pw               ON pw.product_id  = p.id
         LEFT JOIN branch_product_selling_prices bsp ON bsp.product_id = p.id
         LEFT JOIN suppliers s                      ON p.supplier_id  = s.id
+        LEFT JOIN fgi_discontinued_products d      ON d.product_id   = p.id
         ORDER BY p.id ASC
     ";
     return db_fetch_array($sql);
+}
+
+/* ---------------------------------------------------------------------
+ *  NGƯNG BÁN sản phẩm (3/12/2026)
+ *  Dùng CHUNG thẻ "Ngưng bán" của Báo cáo tồn kho thành phẩm (bảng fgi_discontinued_products,
+ *  xem rp_fgi_set_discontinued ở modules/report) — gắn ở đây thì danh sách "Ngưng bán" bên báo cáo
+ *  cũng thấy, và ngược lại. Giữ nguyên toàn bộ lịch sử; chỉ là thẻ, không xoá gì.
+ *  Cùng câu CREATE với báo cáo (IF NOT EXISTS) nên ai chạy trước cũng được.
+ * ------------------------------------------------------------------- */
+function admin_ensure_discontinued_table()
+{
+    static $done = false;
+    if ($done) return;
+    $done = true;
+    db_query("CREATE TABLE IF NOT EXISTS fgi_discontinued_products (
+        product_id INT NOT NULL PRIMARY KEY,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
+}
+
+/** Gắn / bỏ thẻ "Ngưng bán" cho 1 sản phẩm. @return array ['ok'=>bool, 'discontinued'=>bool, 'message'=>string] */
+function admin_set_product_discontinued($product_id, $on)
+{
+    $pid = (int) $product_id;
+    if ($pid <= 0 || !admin_get_product_by_id($pid)) {
+        return ['ok' => false, 'message' => 'Sản phẩm không tồn tại.'];
+    }
+    admin_ensure_discontinued_table();
+    if ($on) {
+        if (db_num_rows("SELECT 1 FROM fgi_discontinued_products WHERE product_id = $pid") === 0) {
+            db_insert('fgi_discontinued_products', ['product_id' => $pid]);
+        }
+    } else {
+        db_delete('fgi_discontinued_products', "product_id = $pid");
+    }
+    return ['ok' => true, 'discontinued' => (bool) $on];
 }
 
 function admin_get_categories()
@@ -1169,14 +1208,42 @@ function admin_factory_order_regex($product_id)
     return "order_items REGEXP '\"product_id\":\"?{$pid}\"?[,}]'";
 }
 
+/** Bảng có cột này không (cache theo request). */
+function admin_column_exists($table, $column)
+{
+    static $cache = [];
+    $k = (string) $table . '.' . (string) $column;
+    if (!array_key_exists($k, $cache)) {
+        $t = escape_string((string) $table);
+        $c = escape_string((string) $column);
+        $cache[$k] = db_num_rows(
+            "SELECT 1 FROM information_schema.columns
+             WHERE table_schema = DATABASE() AND table_name = '$t' AND column_name = '$c' LIMIT 1"
+        ) > 0;
+    }
+    return $cache[$k];
+}
+
 /**
  * Phát sinh nghiệp vụ đang gắn với 1 sản phẩm — những thứ KHÔNG được xoá mất.
- * @return array ['counts' => [nhãn => số dòng], 'lines' => ['25 phiếu xuất kho', ...], 'stock' => int]
+ *
+ * SỬA 3/12/2026 — "phát sinh chứng từ" tính theo CHỨNG TỪ THẬT, mà trung tâm là view Xuất kho bán hàng
+ * (ghi stock_exports type_export='sales_issue' + sales_inventory_issue_data) cùng các phiếu nhập/trả/sản xuất.
+ * Bản cũ còn đếm cả dòng phiếu soạn hàng + đơn đặt hàng nhà máy là "phát sinh" -> dòng "Hàng VAT" (nhân viên
+ * thêm tay vào phiếu soạn, giá 0, không bao giờ xuất kho) bị chặn xoá oan vì 19 dòng phiếu soạn + 14 đơn cũ.
+ * Hai thứ đó KHÔNG phải chứng từ: phiếu soạn / đơn tự lưu sẵn tên, đơn vị, giá của dòng (không JOIN sang bảng
+ * products) nên xoá SP xong vẫn đọc được. Chỉ còn chặn khi chúng CHƯA xong (phiếu new/doing, đơn chưa bốc) vì
+ * lúc soạn/bốc xong còn ghi xuất kho theo product_id.
+ *
+ * @return array ['counts' => [nhãn => số dòng],   // thứ CHẶN xoá
+ *                'lines'  => ['25 phiếu xuất kho', ...],
+ *                'stock'  => int,
+ *                'history'=> [nhãn => số dòng]]    // dấu vết đã xong: KHÔNG chặn, chỉ báo cho người xoá biết
  */
 function admin_product_usage($product_id)
 {
     $pid = (int) $product_id;
-    // nhãn => [bảng, cột, điều kiện thêm]
+    // CHỨNG TỪ — nhãn => [bảng, cột, điều kiện thêm]
     $spec = [
         'phiếu xuất kho'                     => ['stock_exports', 'product_id', ''],
         'phiếu nhập kho'                     => ['stock_imports', 'product_id', ''],
@@ -1189,7 +1256,6 @@ function admin_product_usage($product_id)
         'dòng bán hàng / xuất bán'           => ['sales_inventory_issue_data', 'product_id', ''],
         'lần nhập thành phẩm mua ngoài'      => ['purchased_finished_product_data', 'product_id', ''],
         'ghi chú trước sản xuất'             => ['pre_production_notes', 'product_id', ''],
-        'dòng phiếu soạn hàng'               => ['wh_picking_items', 'item_id', "item_type = 'product'"],
         'dòng sổ bao bì khách hàng'          => ['cp_packaging_ledger', 'product_id', ''],
         'dòng sổ nhóm hương trà'             => ['tsg_ledger', 'product_id', ''],
         'mục trong Thảo luận'                => ['de_items', 'product_id', ''],
@@ -1199,10 +1265,43 @@ function admin_product_usage($product_id)
         $n = admin_count_refs($s[0], $s[1], $pid, $s[2]);
         if ($n > 0) $counts[$label] = $n;
     }
+
+    // Luồng ĐẶT HÀNG / SOẠN HÀNG: chặn khi còn dang dở, còn lại chỉ là lịch sử.
+    $history = [];
+
+    // Phiếu soạn hàng: dòng còn trên phiếu chưa xong (new / doing).
+    if (admin_table_exists('wh_picking_items')) {
+        $total = admin_count_refs('wh_picking_items', 'item_id', $pid, "item_type = 'product'");
+        $open  = 0;
+        if ($total > 0 && admin_table_exists('wh_picking_slips')) {
+            $r = db_fetch_row(
+                "SELECT COUNT(*) AS c FROM wh_picking_items i
+                 INNER JOIN wh_picking_slips s ON s.id = i.slip_id
+                 WHERE i.item_type = 'product' AND i.item_id = $pid AND i.removed = 0
+                   AND s.status IN ('new', 'doing')"
+            );
+            $open = (int) ($r['c'] ?? 0);
+        }
+        if ($open > 0)           $counts['dòng phiếu soạn hàng CHƯA soạn xong'] = $open;
+        if ($total - $open > 0)  $history['dòng phiếu soạn hàng đã xong'] = $total - $open;
+    }
+
+    // Đơn đặt hàng nhà máy (order_items là JSON): đơn chưa bốc và chưa bị nhà máy ẩn.
     if (admin_table_exists('factory_order_sales_history')) {
-        $r = db_fetch_row("SELECT COUNT(*) AS c FROM factory_order_sales_history WHERE " . admin_factory_order_regex($pid));
-        $n = (int) ($r['c'] ?? 0);
-        if ($n > 0) $counts['đơn đặt hàng nhà máy'] = $n;
+        $regex = admin_factory_order_regex($pid);
+        $r     = db_fetch_row("SELECT COUNT(*) AS c FROM factory_order_sales_history WHERE " . $regex);
+        $total = (int) ($r['c'] ?? 0);
+        $open  = 0;
+        if ($total > 0) {
+            $cond = $regex;
+            if (admin_column_exists('factory_order_sales_history', 'picked'))         $cond .= ' AND picked = 0';
+            if (admin_column_exists('factory_order_sales_history', 'factory_hidden')) $cond .= ' AND factory_hidden = 0';
+            // Không có cột picked (DB rất cũ) -> coi mọi đơn là còn dang dở, giữ hành vi chặn như trước.
+            $r    = db_fetch_row("SELECT COUNT(*) AS c FROM factory_order_sales_history WHERE " . $cond);
+            $open = (int) ($r['c'] ?? 0);
+        }
+        if ($open > 0)           $counts['đơn đặt hàng nhà máy CHƯA bốc'] = $open;
+        if ($total - $open > 0)  $history['đơn đặt hàng nhà máy đã bốc / đã ẩn'] = $total - $open;
     }
 
     $stock = 0;
@@ -1215,7 +1314,7 @@ function admin_product_usage($product_id)
     foreach ($counts as $label => $n) $lines[] = $n . ' ' . $label;
     if ($stock !== 0) $lines[] = 'tồn kho còn ' . $stock;
 
-    return ['counts' => $counts, 'lines' => $lines, 'stock' => $stock];
+    return ['counts' => $counts, 'lines' => $lines, 'stock' => $stock, 'history' => $history];
 }
 
 /**
@@ -1272,6 +1371,7 @@ function admin_delete_product($id)
             'blocked'   => true,
             'message'   => 'Không thể xoá "' . $name . '" vì đã có phát sinh: ' . implode('; ', $usage['lines']) . '.',
             'usage'     => $usage['counts'],
+            'history'   => $usage['history'],
             'same_name' => admin_find_same_name_products($p['product_name'], $id),
         ];
     }
@@ -1300,7 +1400,10 @@ function admin_delete_product($id)
             @unlink($abs);
         }
     }
-    return ['ok' => true];
+    // 'kept': lịch sử phiếu soạn / đơn đã xong còn trỏ về SP này — vẫn giữ nguyên tên, đơn vị, giá đã lưu trên từng dòng.
+    $kept = [];
+    foreach ($usage['history'] as $label => $n) $kept[] = $n . ' ' . $label;
+    return ['ok' => true, 'kept' => $kept];
 }
 
 /**
