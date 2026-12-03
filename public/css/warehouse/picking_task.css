@@ -448,6 +448,16 @@
 
 .wpk-foot-note label { margin: 0; font-size: 13px; font-weight: 700; color: #6b7280; }
 
+/* Có ghi chú -> TÔ NỔI chính chuỗi "Ghi chú của chi nhánh" (kiểu bút dạ quang) để kho không bỏ sót.
+   Ghi chú trống thì cả khối bị ẩn (JS dungGhiChu) nên giữ nguyên như bình thường. */
+.wpk-foot-note.has-note label {
+    align-self: flex-start;      /* chỉ tô đúng bề rộng chữ, không kéo dài hết hàng */
+    padding: 2px 9px;
+    border-radius: 6px;
+    background: #fde68a;
+    color: #92400e;
+}
+
 .wpk-foot-note textarea {
     display: block;
     width: 100%;
@@ -600,6 +610,15 @@
 }
 
 .hf-pager .page-btn:disabled { opacity: .4; cursor: not-allowed; }
+
+/* Dấu "…" của dãy trang rút gọn (JS dayTrang). */
+.hf-pager .page-ellipsis { align-self: center; padding: 0 2px; font-size: 13px; color: #9ca3af; }
+
+@media (max-width: 768px) {
+    /* Điện thoại: « 1 2 3 … 12 … 20 » có ~9 phần tử — thu nhỏ nút + khe để nằm gọn 1 hàng ở màn 360px. */
+    .hf-pager { gap: 4px; }
+    .hf-pager .page-btn { min-width: 32px; padding: 0 6px; }
+}
 
 /* Modal xem lại phiếu cũ */
 .wpk-hist-box { max-width: 560px; }

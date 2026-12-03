@@ -320,19 +320,11 @@
                 '</button>';
         }).join(''));
     }
-    /* ---- Nhắc còn phiếu chưa bấm "Soạn xong" ----
-       Bấm "Soạn xong" mới là lúc chuông báo về cho admin. Rời trang khi còn phiếu dở thì
-       admin không hề biết kho đã bốc tới đâu. Chỉ chặn ở beforeunload — dải nhắc trong trang
-       đã bỏ theo yêu cầu, hàng chip vốn đã cho thấy còn mấy phiếu chưa xong. */
-    function soPhieuChuaXong() {
-        return SLIPS.filter(function (s) { return String(s.status) !== 'done'; }).length;
-    }
-    window.addEventListener('beforeunload', function (e) {
-        if (!soPhieuChuaXong()) return;      // xong hết thì đi thoải mái
-        e.preventDefault();
-        e.returnValue = '';                  // trình duyệt tự hiện hộp xác nhận (không sửa được chữ)
-        return '';
-    });
+    /* ---- KHÔNG còn hộp "Các thay đổi bạn đã thực hiện có thể không được lưu" khi rời trang (bỏ 3/12/2026) ----
+       Bản cũ chặn beforeunload mỗi khi còn phiếu chưa "Soạn xong". Hộp đó SAI NGHĨA: trang này lưu NGAY từng thao tác
+       (tích dòng, đổi số, chung kiện, thêm/gỡ hàng... đều qua post() lên máy chủ liền) nên không có gì "chưa lưu"; chữ trong hộp do
+       trình duyệt tự đặt, không sửa được; lại còn nhảy ra cả với chi nhánh chỉ xem hay khi chưa đụng vào gì. Điều nó thật sự nhắc là
+       "còn phiếu chưa bấm Soạn xong" (chuông chỉ báo admin lúc đó) — hàng chip ở đầu trang đã cho thấy còn mấy phiếu dở. */
 
     /** Đồng bộ bộ đếm của phiếu đang mở từ dữ liệu vừa nhận (không đợi tải lại trang). */
     function capNhatChipHienTai() {
@@ -570,7 +562,9 @@
         var v = String((SLIP && SLIP.note) || '').trim();
         if (v === GHI_CHU_MAC_DINH) v = '';
         $('#wpk-note').val(v);
-        $('#wpk-note-wrap').prop('hidden', v === '');
+        // Có ghi chú -> hiện khối và TÔ NỔI chuỗi "Ghi chú của chi nhánh" (class has-note, CSS .wpk-foot-note.has-note label);
+        // ghi chú trống -> khối vẫn ẩn như cũ, gỡ luôn class để lần sau mở phiếu khác không bị dính màu.
+        $('#wpk-note-wrap').prop('hidden', v === '').toggleClass('has-note', v !== '');
         if (v !== '') tuCaoGhiChu();
     }
     $(window).on('resize', tuCaoGhiChu);
@@ -809,16 +803,58 @@
         });
     }
 
+    /* Dãy số trang RÚT GỌN — cùng kiểu chuẩn của các danh sách khác trong app (pageRange ở inventory_management/dashboard.js,
+       yêu cầu R2-4): cửa sổ vài trang quanh trang hiện tại + 1 số nhảy ở giữa phần bị ẩn + trang cuối.
+       Trước đây vẽ ĐỦ mọi trang nên 20 trang = 20 nút tràn màn hình điện thoại.
+       Điện thoại: cửa sổ 3 trang  ->  « 1 2 3 … 12 … 20 »;  máy tính: 4 trang  ->  « 1 2 3 4 … 12 … 20 ». */
+    function dayTrang(current, total, win) {
+        var out = [], keep = [], i;
+        if (total <= 7) { for (i = 1; i <= total; i++) out.push(i); return out; }
+        var start = current <= 1 ? 1 : current - 1;
+        var end   = start + win - 1;
+        if (end >= total - 1) {                       // đang ở cuối: hiện luôn win+1 trang cuối
+            start = Math.max(1, total - win);
+            for (i = start; i <= total; i++) keep.push(i);
+        } else {
+            for (i = start; i <= end; i++) keep.push(i);
+            var mid = Math.round((end + total) / 2);  // số nhảy: giữa phần bị ẩn
+            if (mid > end + 1 && mid < total - 1) keep.push(mid);
+            keep.push(total);
+        }
+        // Nối bằng "…" chỉ khi hở từ 2 trang trở lên; hở đúng 1 trang thì hiện luôn trang đó (đừng vẽ "…" che có 1 trang).
+        for (i = 0; i < keep.length; i++) {
+            if (i > 0) {
+                var gap = keep[i] - keep[i - 1];
+                if (gap === 2) out.push(keep[i] - 1);
+                else if (gap > 2) out.push('...');
+            }
+            out.push(keep[i]);
+        }
+        return out;
+    }
+
+    var mqDienThoai = window.matchMedia ? window.matchMedia('(max-width: 768px)') : null;
+    var histTotalPages = 0;
     function renderHistPager(totalPages) {
         var $p = $('#wpk-hist-pager');
         if (!$p.length) return;
-        if (totalPages <= 1) { $p.empty(); return; }
+        histTotalPages = Number(totalPages) || 0;
+        if (histTotalPages <= 1) { $p.empty(); return; }
+        var win = (mqDienThoai && mqDienThoai.matches) ? 3 : 4;
         var out = '<button type="button" class="page-btn page-prev"' + (histPage === 1 ? ' disabled' : '') + '>«</button>';
-        for (var i = 1; i <= totalPages; i++) {
-            out += '<button type="button" class="page-btn page-num' + (i === histPage ? ' active' : '') + '" data-page="' + i + '">' + i + '</button>';
-        }
-        out += '<button type="button" class="page-btn page-next"' + (histPage === totalPages ? ' disabled' : '') + '>»</button>';
+        dayTrang(histPage, histTotalPages, win).forEach(function (p) {
+            out += (p === '...')
+                ? '<span class="page-ellipsis">…</span>'
+                : '<button type="button" class="page-btn page-num' + (p === histPage ? ' active' : '') + '" data-page="' + p + '">' + p + '</button>';
+        });
+        out += '<button type="button" class="page-btn page-next"' + (histPage === histTotalPages ? ' disabled' : '') + '>»</button>';
         $p.html(out);
+    }
+    // Xoay ngang / đổi cỡ cửa sổ qua mốc 768px -> vẽ lại với cỡ cửa sổ phù hợp.
+    if (mqDienThoai) {
+        var veLaiPager = function () { if (histTotalPages > 1) renderHistPager(histTotalPages); };
+        if (mqDienThoai.addEventListener) mqDienThoai.addEventListener('change', veLaiPager);
+        else if (mqDienThoai.addListener) mqDienThoai.addListener(veLaiPager);
     }
 
     $(document).on('click', '#wpk-hist-pager .page-num', function () {

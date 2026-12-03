@@ -427,8 +427,12 @@ function send_picking_slipAction()
     if (empty($r['ok'])) { echo json_encode($r, JSON_UNESCAPED_UNICODE); return; }
 
     $meta  = om_get_order_meta($order_id);
-    // Tên khách trên chuông/phiếu soạn: ƯU TIÊN KHÁCH CON nếu đơn có (wh_create_slip_from_order trả đúng tên đã ghi vào phiếu), không thì khách mẹ.
-    $label = (string) (($r['customer_name'] ?? '') !== '' ? $r['customer_name'] : ($meta['customer_name'] ?? ''));
+    // Tên khách trên chuông / thông báo nổi / push: TÊN VIẾT TẮT (PLHCM...) như tiêu đề phiếu soạn và thông báo "Kho đã soạn xong đơn ..."
+    // (warehouseController::finish_slipAction) — chưa có tên viết tắt thì mới dùng tên đầy đủ. ƯU TIÊN KHÁCH CON nếu đơn có:
+    // wh_create_slip_from_order trả đúng tên + tên viết tắt đã ghi vào phiếu; thiếu nữa thì lấy tên khách mẹ của đơn.
+    $short = trim((string) ($r['customer_short'] ?? ''));
+    $full  = (string) (($r['customer_name'] ?? '') !== '' ? $r['customer_name'] : ($meta['customer_name'] ?? ''));
+    $label = $short !== '' ? $short : $full;
     $link  = '?mod=warehouse&controllers=warehouse&action=picking_task&slip_id=' . (int) $r['id'];
     $seen  = [];
     foreach (om_picking_receiver_ids() as $uid) {

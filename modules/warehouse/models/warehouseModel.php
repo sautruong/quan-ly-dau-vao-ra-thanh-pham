@@ -227,8 +227,9 @@ function wh_create_slip_from_order($order_id, $sent_by = 0)
         ]);
     }
 
-    // customer_name = tên ĐÃ GHI vào phiếu (khách con nếu có, không thì khách mẹ) — chuông "Có phiếu soạn mới" dùng đúng tên này.
-    return ['ok' => true, 'id' => (int) $slip_id, 'customer_name' => $slip_name];
+    // customer_name / customer_short = tên + TÊN VIẾT TẮT ĐÃ GHI vào phiếu (khách con nếu có, không thì khách mẹ) — chuông "Có phiếu soạn mới"
+    // gọi khách theo tên viết tắt (PLHCM...) giống tiêu đề phiếu soạn; chưa có tên viết tắt mới dùng tên đầy đủ.
+    return ['ok' => true, 'id' => (int) $slip_id, 'customer_name' => $slip_name, 'customer_short' => $slip_short];
 }
 
 /* =====================================================================
