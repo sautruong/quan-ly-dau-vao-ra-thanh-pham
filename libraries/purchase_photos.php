@@ -37,6 +37,9 @@ if (!function_exists('pph_ensure_tables')) {
     if (!defined('PPH_MAX_BYTES')) define('PPH_MAX_BYTES', 20 * 1024 * 1024);   // 20 MB / ảnh (php.ini cho 40M)
     if (!defined('PPH_LIST_LIMIT')) define('PPH_LIST_LIMIT', 300);
     if (!defined('PPH_KEYWORD_SCAN')) define('PPH_KEYWORD_SCAN', 1000);   // lọc từ khoá: quét tối đa N phiếu mới nhất
+    // Tên hiển thị của phiếu CHƯA có nhà cung cấp (để trống lúc lưu, bổ sung sau bằng nút Sửa). MỘT nguồn duy nhất: dùng ở mô tả (pph_make_description)
+    // và được view truyền sang JS (window.PPH.noSupplier) cho cột NCC / tiêu đề hộp Xem — đổi tên ở đây là đổi cả hai.
+    if (!defined('PPH_NO_SUPPLIER')) define('PPH_NO_SUPPLIER', 'Không xác định ncc');
 
     /* ============================================================
      *  SCHEMA
@@ -585,7 +588,7 @@ if (!function_exists('pph_ensure_tables')) {
             if ($sup !== '')  $s .= ($desc !== '' ? ' của ' : ' ') . $sup;
             return $s . $on;
         }
-        if ($sup === '') $sup = '(chưa chọn nhà cung cấp)';
+        if ($sup === '') $sup = PPH_NO_SUPPLIER;      // phiếu chưa có NCC (để trống lúc lưu) — bổ sung sau bằng nút Sửa
         $phrase = pph_items_phrase($items);
         return $phrase !== ''
             ? 'Hình ảnh mua hàng ' . $phrase . ' của ' . $sup . $on

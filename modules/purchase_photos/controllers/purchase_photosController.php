@@ -214,8 +214,8 @@ function saveAction()
 
         $sid = (int) ($_POST['supplier_id'] ?? 0);
         if ($sid > 0 && !pph_supplier_get($kind, $sid)) return ['ok' => false, 'message' => 'Không tìm thấy nhà cung cấp đã chọn.'];
-        // Phiếu mới bắt buộc có NCC; phiếu cũ do "Nhập thu chi" tạo (chưa có NCC) được phép giữ nguyên chưa có.
-        if ($sid <= 0 && (!$old || (int) $old['supplier_id'] > 0)) return ['ok' => false, 'message' => 'Hãy chọn nhà cung cấp.'];
+        // NCC có thể ĐỂ TRỐNG (user chốt 3/12/2026): phiếu lưu với supplier_id NULL, hiển thị PPH_NO_SUPPLIER ("Không xác định ncc"); bổ sung tên sau bằng nút Sửa.
+        // (Trước đó phiếu mới bắt buộc có NCC, chỉ phiếu do "Nhập thu chi" tạo mới được chưa có.) Chỉ còn kiểm khi CÓ chọn (dòng trên).
 
         $has_new = !empty($_FILES['files']) && is_array($_FILES['files']['name'] ?? null) && count(array_filter($_FILES['files']['name'], 'strlen')) > 0;
         $remove  = json_decode((string) ($_POST['remove'] ?? '[]'), true);

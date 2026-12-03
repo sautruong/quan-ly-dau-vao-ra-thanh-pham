@@ -12,6 +12,9 @@
     // Thiết bị chạm là chính (điện thoại / máy tính bảng): xem lazyKeyboard() và luật Share.
     var COARSE = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
     var P0 = CFG.paging || {};
+    // Tên hiển thị của phiếu CHƯA có nhà cung cấp (để trống lúc lưu, bổ sung sau bằng nút Sửa). Nguồn: hằng PPH_NO_SUPPLIER của máy chủ
+    // (truyền qua window.PPH.noSupplier) để khớp từng chữ với mô tả do pph_make_description dựng; chữ dự phòng chỉ dùng khi view chưa truyền.
+    var NO_SUP = CFG.noSupplier || 'Không xác định ncc';
 
     /* ------------------------------------------------------------ trạng thái */
     var S = {
@@ -310,6 +313,54 @@
         T.toast('Đã dán ' + files.length + ' ảnh — nhớ bấm Lưu phiếu.', 'ok', 2200);
     });
 
+    /* ------------------------------------------------------------ cảnh báo MỀM: ảnh mới chụp chưa lưu phiếu */
+    /**
+     * "Ảnh chờ lưu" = ảnh vừa chụp / dán / chọn đang nằm ở khung xem trước mà CHƯA bấm Lưu phiếu (dz.count() > 0) — rời đi lúc đó là
+     * MẤT ảnh. Nhắc MỀM (hỏi lại, vẫn cho đi) khi: đóng tab / tải lại / quay lại / sang view khác (beforeunload + bấm liên kết menu),
+     * đổi tab Mua hàng ⇄ Chi phí, mở phiếu khác để Sửa, bấm Hủy sửa. CHƯA có ảnh nào thì mọi thao tác đi thẳng, không hỏi gì.
+     */
+    function pendingCount() { return dz ? dz.getFiles().length : 0; }
+    // true = không có ảnh chờ lưu, hoặc người dùng đã bấm OK "vẫn tiếp tục". `doing` = việc sắp làm, viết sẵn để ghép vào câu hỏi.
+    function okToDiscard(doing) {
+        var n = pendingCount();
+        if (!n) return true;
+        return window.confirm('Có ' + n + ' ảnh mới chụp chưa lưu vào phiếu.\n\n' + doing + ' sẽ làm mất các ảnh này. Vẫn tiếp tục?\n\n'
+            + '(OK = tiếp tục · Hủy = ở lại để bấm Lưu phiếu)');
+    }
+    var leaveOk = false;          // người dùng đã bấm OK ở câu hỏi bên trên -> đừng hiện thêm hộp xác nhận của trình duyệt
+    // Cờ chỉ có nghĩa trong lúc việc rời trang khởi động (beforeunload nổ NGAY khi gán location). Trang vẫn còn sau 2 giây (mất mạng, bị
+    // chặn…) tức là chưa đi được -> bật lại lớp bảo vệ, kẻo sau đó đóng tab mất ảnh mà không ai hỏi.
+    function allowLeave() { leaveOk = true; setTimeout(function () { leaveOk = false; }, 2000); }
+    // Đóng tab / tải lại / nút Quay lại / chuyển trang bằng JS: trình duyệt tự hiện hộp xác nhận (chữ do trình duyệt đặt, không sửa được).
+    window.addEventListener('beforeunload', function (e) {
+        if (leaveOk || !pendingCount()) return;
+        e.preventDefault();
+        e.returnValue = '';
+        return '';
+    });
+    // Bấm LIÊN KẾT sang view khác (menu bên trái, Trang chủ…): hỏi bằng câu tiếng Việt rõ ràng — cũng chạy trên iOS Safari, nơi hộp
+    // beforeunload không hiện. Bỏ qua: bấm có phím bổ trợ (mở tab mới), liên kết mở tab mới/tải về, neo # cùng trang, javascript:/mailto:/tel:.
+    document.addEventListener('click', function (e) {
+        if (e.defaultPrevented || !pendingCount()) return;
+        if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+        // Nút mũi tên "Quay lại" trên header điện thoại (app_shell: history.back / về trang chủ) không phải thẻ <a> nên cần bắt riêng.
+        // Cho phép thì để lượt bấm đi tiếp tới handler của chính nút; không thì chặn lại ở đây.
+        if (e.target && e.target.closest && e.target.closest('#app-header-back')) {
+            if (okToDiscard('Quay lại')) allowLeave(); else { e.preventDefault(); e.stopPropagation(); }
+            return;
+        }
+        var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+        if (!a || (a.target && a.target !== '_self') || a.hasAttribute('download')) return;
+        var raw = a.getAttribute('href') || '';
+        if (!raw || raw.charAt(0) === '#' || /^(javascript|mailto|tel):/i.test(raw)) return;
+        var to;
+        try { to = new URL(a.href, window.location.href); } catch (err) { return; }
+        if (to.origin === window.location.origin && to.pathname === window.location.pathname && to.search === window.location.search && to.hash) return;   // chỉ nhảy neo trong trang
+        e.preventDefault();
+        e.stopPropagation();
+        if (okToDiscard('Rời trang này')) { allowLeave(); window.location.href = a.href; }
+    }, true);
+
     /* ------------------------------------------------------------ form: mới / sửa */
     function resetForm() {
         S.editing = null; S.remove = {};
@@ -336,7 +387,10 @@
         el.form.classList.add('is-editing');
         el.form.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
-    el.formCancel.addEventListener('click', resetForm);
+    el.formCancel.addEventListener('click', function () {
+        if (!okToDiscard('Hủy sửa')) return;           // "Hủy sửa" bỏ luôn cả ảnh mới đang chờ lưu
+        resetForm();
+    });
 
     function renderExisting() {
         var t = S.editing;
@@ -374,7 +428,7 @@
         if (S.saving) return;
         if (!CFG.canCreate) { T.toast('Bạn chỉ có quyền xem.', 'warn'); return; }
         if (!getDate()) { T.toast('Hãy chọn ngày ghi.', 'warn'); return; }
-        if (!S.sup && !(S.editing && !S.editing.supplier_id)) { T.toast('Hãy chọn nhà cung cấp.', 'warn'); el.supInput.focus(); return; }
+        // Nhà cung cấp KHÔNG bắt buộc (user chốt 3/12/2026): để trống thì phiếu lưu là "Không xác định ncc" (NO_SUP), bổ sung tên sau bằng nút Sửa.
         var staged = dz ? dz.getFiles() : [];
         var keepExisting = S.editing ? S.editing.files.filter(function (f) { return !S.remove[f.src + ':' + f.id]; }).length : 0;
         if (!staged.length && !keepExisting) { T.toast('Chưa có ảnh nào — hãy chụp, dán hoặc chọn ảnh.', 'warn'); return; }
@@ -398,6 +452,7 @@
             if (!res || !res.ok) { T.toast((res && res.message) || 'Không lưu được phiếu.', 'err', 5000); return; }
             var t = res.ticket;
             if (res.errors && res.errors.length) T.toast('Đã lưu, nhưng có ảnh bị bỏ qua: ' + res.errors.join('; '), 'warn', 6000);
+            else if (!t.supplier_id) T.toast('Đã lưu phiếu ảnh — nhà cung cấp đang là “' + NO_SUP + '”, bấm Sửa để bổ sung sau.', 'warn', 4800);
             else T.toast(res.dup > 0
                 ? 'Đã lưu. Lưu ý: đây là phiếu thứ ' + (res.dup + 1) + ' của “' + (t.supplier_short || 'nhà cung cấp') + '” trong ngày.'
                 : 'Đã lưu phiếu ảnh.', res.dup > 0 ? 'warn' : 'ok', res.dup > 0 ? 4500 : 2600);
@@ -412,7 +467,9 @@
 
     /* ------------------------------------------------------------ lịch sử (phân trang phía máy chủ) */
     // Tải đúng MỘT trang theo bộ lọc + trang + số dòng hiện tại. focusId: nhảy tới trang chứa phiếu đó.
-    function reload(focusId) {
+    // Máy tính: danh sách là vùng CUỘN RIÊNG trong thẻ Lịch sử nên đổi trang / bộ lọc phải đưa nó về đầu; keepScroll = true (xóa / liên kết
+    // một phiếu giữa danh sách) thì giữ nguyên vị trí cuộn. Điện thoại: danh sách không phải vùng cuộn nên dòng này vô hại.
+    function reload(focusId, keepScroll) {
         var f = S.filter;
         el.list.classList.add('is-loading');
         return post('list', {
@@ -430,6 +487,7 @@
                 T.toast(res.message, 'err');
             }
             renderList();
+            if (!focusId && !keepScroll) el.list.scrollTop = 0;
         });
     }
 
@@ -488,15 +546,17 @@
         // Hàng chữ ở chân thẻ. Tab Chi phí có thêm "Liên kết" (nối với khoản thu chi) ở cuối hàng — không còn là nút to ở hàng trên.
         // Sửa / Xóa / Liên kết hiện theo QUYỀN TỪNG PHIẾU (t.can_edit / t.can_del, máy chủ tính theo ngày lập phiếu): người chỉ có
         // "Sửa/Xóa trong ngày" thấy nút ở phiếu lập hôm nay, sang ngày hôm sau nút biến mất (máy chủ cũng chặn lại).
-        var acts = '<a href="#" data-act="view">Xem</a>'
-                 + (t.can_edit ? '<span class="sep">|</span><a href="#" data-act="edit">Sửa</a>' : '')
-                 + (t.can_del ? '<span class="sep">|</span><a href="#" data-act="del" class="del">Xóa</a>' : '')
+        // Icon .pph-act-ic CHỈ hiện ở bảng trên máy tính (4 nút xếp dọc, CSS @container); điện thoại / dạng thẻ vẫn là chữ "Xem | Sửa | Xóa".
+        function ic(cls) { return '<i class="' + cls + ' pph-act-ic" aria-hidden="true"></i>'; }
+        var acts = '<a href="#" data-act="view">' + ic('fa-regular fa-eye') + 'Xem</a>'
+                 + (t.can_edit ? '<span class="sep">|</span><a href="#" data-act="edit">' + ic('fa-regular fa-pen-to-square') + 'Sửa</a>' : '')
+                 + (t.can_del ? '<span class="sep">|</span><a href="#" data-act="del" class="del">' + ic('fa-regular fa-trash-can') + 'Xóa</a>' : '')
                  + ((t.kind === 'expense' && t.can_edit)
-                    ? '<span class="sep">|</span><a href="#" data-act="link" class="lnk" title="' + (t.cash ? 'Đổi khoản thu chi đã liên kết' : 'Liên kết với khoản thu chi') + '">Liên kết</a>' : '');
+                    ? '<span class="sep">|</span><a href="#" data-act="link" class="lnk" title="' + (t.cash ? 'Đổi khoản thu chi đã liên kết' : 'Liên kết với khoản thu chi') + '">' + ic('fa-solid fa-link') + 'Liên kết</a>' : '');
         var short = t.supplier_short || t.supplier_name;
         var sup = t.supplier_id
             ? '<button type="button" class="pph-sup-tag" data-act="supname" data-name="' + esc(t.supplier_name || short) + '" aria-label="Nhà cung cấp: ' + esc(t.supplier_name || short) + '">' + esc(short) + '</button>'
-            : '<span class="pph-muted">(chưa chọn nhà cung cấp)</span>';
+            : '<span class="pph-muted pph-sup-none">' + NO_SUP + '</span>';   // pph-sup-none: máy tính vẽ thành viên thuốc xanh (CSS); điện thoại giữ chữ xám
         return '<article class="pph-item" data-id="' + t.id + '">'
              +   '<div class="pph-i-date"><b>' + esc(t.date_vn) + '</b><small title="Lập lúc ' + esc(t.created_text) + '">lập ' + esc(t.created_time || t.created_text) + '</small></div>'
              +   '<div class="pph-i-sup">' + sup + '</div>'
@@ -728,7 +788,7 @@
             if (!t) return;
             renderList();
             var m = T.modal({
-                title: (t.supplier_short || t.supplier_name || 'Phiếu ảnh') + ' · ' + t.date_vn,
+                title: (t.supplier_short || t.supplier_name || NO_SUP) + ' · ' + t.date_vn,
                 wide: true,
                 html: '<p class="pph-desc pph-desc-big">' + esc(t.description) + '</p>'
                     + '<div class="pph-badges">' + statusHtml(t) + '</div>'
@@ -751,18 +811,19 @@
     }
 
     function doEdit(id) {
+        if (!okToDiscard('Mở phiếu khác để sửa')) return;   // startEdit dọn sạch khung ảnh xem trước
         fresh(id).then(function (t) { if (t) startEdit(t); });
     }
 
     function doDelete(id) {
         var t = byId(id);
         if (!t) return;
-        if (!window.confirm('Xóa phiếu ảnh ' + (t.supplier_short || '') + ' ngày ' + t.date_vn + ' (' + t.file_count + ' ảnh)?\n\nẢnh của phiếu sẽ bị xóa. Hóa đơn (HDMH) đã gắn ở phiếu Nhập mua hàng hóa vẫn được giữ.')) return;
+        if (!window.confirm('Xóa phiếu ảnh ' + (t.supplier_short || t.supplier_name || NO_SUP) + ' ngày ' + t.date_vn + ' (' + t.file_count + ' ảnh)?\n\nẢnh của phiếu sẽ bị xóa. Hóa đơn (HDMH) đã gắn ở phiếu Nhập mua hàng hóa vẫn được giữ.')) return;
         post('delete', { id: id }).then(function (res) {
             if (!res || !res.ok) { T.toast((res && res.message) || 'Không xóa được.', 'err'); return; }
             if (S.editing && S.editing.id === id) resetForm();
             T.toast('Đã xóa phiếu.', 'ok', 2200);
-            reload();
+            reload(0, true);
         });
     }
 
@@ -802,7 +863,7 @@
                 if (!res || !res.ok) { T.toast((res && res.message) || 'Không liên kết được.', 'err'); return; }
                 m.close();
                 T.toast(cashId ? 'Đã liên kết với khoản chi.' : 'Đã bỏ liên kết.', 'ok', 2200);
-                reload();
+                reload(0, true);
             });
         }
         if (un) un.addEventListener('click', function () { apply(0); });
@@ -860,7 +921,9 @@
     el.tabs.addEventListener('click', function (e) {
         var b = e.target.closest('.pph-tab');
         if (!b || b.getAttribute('data-kind') === S.kind) return;
-        if (S.editing && !window.confirm('Đang sửa một phiếu — chuyển tab sẽ bỏ phần đang sửa. Chuyển?')) return;
+        // Có ảnh chờ lưu -> câu hỏi nêu rõ số ảnh (kèm "bỏ phần đang sửa" nếu đang sửa); chưa có ảnh mà đang sửa -> câu hỏi cũ.
+        if (pendingCount()) { if (!okToDiscard('Chuyển tab' + (S.editing ? ' (và bỏ phần đang sửa)' : ''))) return; }
+        else if (S.editing && !window.confirm('Đang sửa một phiếu — chuyển tab sẽ bỏ phần đang sửa. Chuyển?')) return;
         S.kind = b.getAttribute('data-kind');
         el.tabs.querySelectorAll('.pph-tab').forEach(function (x) {
             var on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-selected', on ? 'true' : 'false');
@@ -886,7 +949,7 @@
             note.innerHTML = 'Bạn đang ở chế độ <b>chỉ xem</b> — xem, sao chép ảnh và mô tả được; không tạo/sửa/xóa phiếu.';
             el.form.parentNode.insertBefore(note, el.form);
         }
-        if (!CFG.canCreate) el.form.hidden = true;
+        if (!CFG.canCreate) { el.form.hidden = true; document.body.classList.add('pph-readonly'); }   // lớp chỉ để CSS không kéo dãn thẻ trái khi không có form
     }
     document.body.setAttribute('data-pph-kind', S.kind);
     applyKindText();

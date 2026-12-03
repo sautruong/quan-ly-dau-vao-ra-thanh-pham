@@ -18,12 +18,24 @@
 }
 .pph-tab.on { background: #fff; color: var(--color-green-dark, #15803d); box-shadow: 0 1px 4px rgba(0, 0, 0, .12); }
 
+/* Cột trái = 2 tab + form (view bọc trong .pph-left). Điện thoại: không khung, chỉ xếp dọc với khe 14px (đúng như trước khi bọc). */
+.pph-left { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .pph-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (min-width: 769px) {
+    /* Vùng nội dung là "container": chuyển sang 2 cột theo BỀ RỘNG THẬT của vùng nội dung chứ không theo bề rộng màn hình — thanh menu trái
+       đang mở ăn ~350px nên màn 1280px chỉ còn ~860px cho nội dung. (Điện thoại không bật để khỏi đổi containing block của phần tử fixed.) */
+    .content.pph { container-type: inline-size; container-name: pphc; }
+}
 @media (min-width: 1100px) {
-    .content.pph { max-width: 1500px; width: 100%; margin: 0 auto; }
-    .pph-tabs { max-width: 420px; }
-    .pph-grid { grid-template-columns: 400px minmax(0, 1fr); gap: 22px; }
-    .pph-form { position: sticky; top: 0; }
+    .content.pph { max-width: 1680px; width: 100%; margin: 0 auto; }
+}
+@container pphc (min-width: 860px) {
+    /* 2 khối song song ~29% / 71% (khe 14px), cao bằng nhau (stretch). Cột trái có sàn 300px để form không bị ép hẹp; mọi cột là minmax(…) và
+       mọi khối con có min-width:0 nên không bao giờ tràn ngang. Nội dung hẹp hơn 860px thì xếp dọc (form trên, lịch sử dưới) như trước. */
+    /* min-height: min(100%, 880px) = lấp đầy chiều cao còn lại của vùng nội dung (hai thẻ gần chạm đáy màn hình, vùng danh sách rộng rãi) nhưng
+       không quá 880px để màn rất cao không kéo form thành một khung tải ảnh khổng lồ. Là SÀN chứ không phải TRẦN nên form dài hơn (đang sửa phiếu có
+       nhiều ảnh) vẫn tự cao thêm, không bao giờ tràn; màn thấp thì vùng nội dung cuộn dọc như trước. */
+    .pph-grid { flex: 0 0 auto; min-height: min(100%, 880px); grid-template-columns: minmax(300px, 29fr) minmax(0, 71fr); gap: 14px; align-items: stretch; }
 }
 
 /* ---------- thẻ + ô nhập ---------- */
@@ -53,7 +65,8 @@
 select.pph-input { cursor: pointer; }
 
 /* Ô "Ngày ghi" là bộ chọn ngày chung (gdtp-trigger): cho vừa khung form */
-.pph-field .gdtp-trigger { width: 100%; min-height: 46px; }
+/* min-width:0 — nút ngày dùng chung có min-width: 230px cứng (datetime_picker.css) nên thẻ form hẹp bị nút tràn ra ngoài khung */
+.pph-field .gdtp-trigger { width: 100%; min-width: 0; max-width: 100%; min-height: 46px; }
 
 /* ---------- combobox nhà cung cấp ---------- */
 .pph-combo { position: relative; }
@@ -212,9 +225,13 @@ select.pph-input { cursor: pointer; }
 .pph-f-reset { grid-column: 1 / -1; width: 100%; }
 @media (min-width: 769px) {
     #pph-filter-toggle { display: none; }
-    .pph-filter { display: grid; grid-template-columns: 1.3fr 1.3fr 1fr 1fr .6fr auto; align-items: end; gap: 0 10px; }
-    .pph-filter .pph-field, .pph-filter .pph-field-half { grid-column: auto; margin-bottom: 0; }
-    .pph-f-reset { grid-column: auto; width: auto; }
+    /* Bộ lọc máy tính: các ô co giãn theo bề rộng khả dụng và TỰ XUỐNG DÒNG khi thẻ hẹp. Trước đây là lưới 6 cột 'fr' cứng: cột 'fr' không
+       co dưới bề rộng tối thiểu của ô ngày/chọn nên thẻ hẹp bị tràn ngang — nay mỗi ô có min-width:0 + flex-basis, không có bề rộng cố định. */
+    .pph-filter, .pph-filter.open { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+    .pph-filter .pph-field, .pph-filter .pph-field-half { grid-column: auto; margin-bottom: 0; min-width: 0; flex: 1 1 140px; }   /* Từ ngày, Đến ngày */
+    .pph-filter .pph-field:not(.pph-field-half) { flex: 1.3 1 130px; }          /* Nhà cung cấp, Diễn giải: rộng hơn một chút (tổng cơ số 6 ô ≈ 770px: cột lịch sử ≥ ~840px thì vừa MỘT hàng) */
+    .pph-filter .pph-field.pph-f-per { flex: 0 1 76px; }                         /* Số dòng: hẹp */
+    .pph-f-reset { grid-column: auto; width: auto; flex: 0 0 auto; }
 }
 
 .pph-cols { display: none; }
@@ -233,6 +250,11 @@ select.pph-input { cursor: pointer; }
     grid-template-areas: "date sup" "desc desc" "thumbs thumbs" "foot foot" "bottom bottom";
     padding: 14px; background: #fff; border: 1px solid var(--color-gray-200, #e5e7eb); border-radius: 16px;
     box-shadow: 0 1px 4px rgba(0, 0, 0, .05);
+}
+@media (min-width: 769px) {
+    /* Máy tính, dạng THẺ (cột lịch sử chưa đủ rộng cho bảng): thẻ phiếu nằm trong thẻ Lịch sử nên bo gọn + bỏ bóng. Khối @container bên dưới
+       (nằm SAU quy tắc này) ghi đè lại khi đủ rộng để thành dòng bảng. */
+    .pph-item { border-radius: 12px; box-shadow: none; }
 }
 .pph-item.pph-flash { animation: pphFlash 2.2s ease; }
 @keyframes pphFlash { 0%, 55% { background: #dcfce7; border-color: #16a34a; } 100% { background: #fff; } }
@@ -296,24 +318,43 @@ select.pph-input { cursor: pointer; }
    Trình duyệt cũ không có container query -> luôn dạng thẻ. */
 .pph-hist { container-type: inline-size; container-name: pphh; min-width: 0; }
 @container pphh (min-width: 820px) {
+    /* Tiêu đề bảng + vùng danh sách ghép thành MỘT hộp bảng có viền (3/12/2026, mockup): tiêu đề xám ở trên, mỗi phiếu là một dòng bên dưới. */
     .pph-cols {
-        display: grid; grid-template-columns: 140px 220px minmax(0, 1fr) 140px; gap: 12px;
-        padding: 10px 14px; margin-bottom: 8px; border-radius: 12px; background: var(--color-gray-50, #f9fafb);
-        border: 1px solid var(--color-gray-200, #e5e7eb);
-        font-size: 12px; font-weight: 800; letter-spacing: .4px; text-transform: uppercase; color: var(--color-gray-700, #374151);
+        display: grid; grid-template-columns: 144px 210px minmax(0, 1fr) 132px; column-gap: 16px;
+        margin: 0; padding: 12px 18px; border: 1px solid #e5e7eb; border-radius: 10px 10px 0 0; background: #f3f4f6;
+        font-size: 12.5px; font-weight: 700; letter-spacing: .5px; text-transform: uppercase; color: #374151;
     }
+    .pph-cols span { min-width: 0; }
     .pph-cols span:last-child { text-align: center; }
+    .pph-list { gap: 0; border: 1px solid #e5e7eb; border-top: 0; border-radius: 0 0 10px 10px; background: #fff; }
     .pph-item {
-        grid-template-columns: 140px 220px minmax(0, 1fr) 140px;
-        grid-template-areas: "date sup desc act" "thumbs thumbs thumbs thumbs" "foot foot foot by";
-        align-items: start;
+        grid-template-columns: 144px 210px minmax(0, 1fr) 132px;
+        /* cột Thao tác (act) kéo qua cả dòng nội dung lẫn dòng ảnh; "line" là đường kẻ mảnh phân cách; chân phiếu: 3 nút trái, avatar phải */
+        grid-template-areas: "date sup desc act" "thumbs thumbs thumbs act" "line line line line" "foot foot foot by";
+        gap: 10px 16px; align-items: start; padding: 16px 18px;
+        border: 0; border-bottom: 1px solid #eceff3; border-radius: 0; box-shadow: none; background: transparent;
     }
+    .pph-item:last-child { border-bottom: 0; }
+    .pph-item::after { content: ""; grid-area: line; height: 1px; margin-top: 2px; background: #eceff3; }
     .pph-i-bottom { display: contents; }
     .pph-i-sup { justify-self: start; text-align: left; }
-    .pph-i-act { grid-area: act; justify-content: center; }
-    .pph-i-act a:first-child { padding-left: 6px; }
+    /* 4 thao tác xếp DỌC thành nút cùng cỡ, không dấu "|" */
+    .pph-i-act { grid-area: act; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 8px; }
+    .pph-i-act .sep { display: none; }
+    .pph-i-act a, .pph-i-act a:first-child {
+        display: flex; align-items: center; justify-content: center; gap: 8px;
+        height: 38px; padding: 0 12px; border: 1px solid #c3e9d1; border-radius: 10px;
+        background: #e6f7ed; color: #15803d; font-size: 14px; font-weight: 700; line-height: 1; text-decoration: none;
+        box-shadow: 0 1px 2px rgba(16, 24, 40, .05);
+    }
+    .pph-i-act a:hover { background: #d2f1e0; }
+    .pph-i-act a.del { background: #fdecec; border-color: #f6c6c6; color: #dc2626; }
+    .pph-i-act a.del:hover { background: #fbdada; }
+    .pph-i-act a.lnk { background: #e8f3fc; border-color: #bddcf3; color: #1a85cc; }
+    .pph-i-act a.lnk:hover { background: #d6eaf9; }
+    .pph-i-act .pph-act-ic { display: inline-block; flex: 0 0 auto; font-size: 14px; }
     .pph-i-by { grid-area: by; justify-self: end; align-self: center; }
-    .pph-i-foot { display: flex; flex-wrap: wrap; align-items: center; }
+    .pph-i-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding-top: 0; border-top: 0; }
     .pph-i-foot .pph-vbtn { width: auto; }
 }
 
@@ -381,3 +422,87 @@ select.pph-input { cursor: pointer; }
 .pph-lk-main b { font-size: 14px; color: #111827; overflow: hidden; text-overflow: ellipsis; }
 .pph-lk-main small { font-size: 12px; color: #6b7280; }
 .pph-lk-amt { flex: 0 0 auto; font-size: 14px; font-weight: 800; color: #b45309; }
+
+/* =====================================================================
+   MÁY TÍNH (>= 769px) — giao diện mới theo mockup (user 3/12/2026: "Fix style màn này trên desktop").
+   CHỈ đổi bố cục + kiểu dáng; dữ liệu / nghiệp vụ / phân quyền / chức năng giữ nguyên. ĐIỆN THOẠI (<= 768px) KHÔNG đổi:
+   mọi quy tắc dưới đây nằm trong @media (min-width: 769px) (cùng khối @container ở trên cho dạng bảng).
+   Chống tràn ngang từ GỐC: lưới dùng minmax(0, …), mọi khối con có min-width:0, bộ lọc là flex-wrap không có bề rộng cố định — KHÔNG che
+   lỗi bằng overflow-x: hidden.
+   ===================================================================== */
+/* icon nút "Chọn tệp": chỉ máy tính. Selector dài có chủ ý: `.pph-drop .iu-dropzone i` (font 30px) và `.iu-dropzone i` của invoice_upload.css có độ ưu tiên
+   cao hơn một selector lớp đơn, ẩn bằng `.pph-choose-ic` thôi thì điện thoại vẫn thấy icon (bắt được bằng so ảnh trước/sau). */
+.pph-drop .iu-dropzone .iu-btn-choose .pph-choose-ic { display: none; }
+.pph-act-ic { display: none; }               /* icon Xem/Sửa/Xóa/Liên kết: chỉ hiện ở dạng bảng (khối @container ở trên) */
+
+@media (min-width: 769px) {
+    /* nền vùng nội dung xám rất nhạt; thẻ nền trắng, viền xám nhẹ, bóng rất nhẹ. CHỈ giao diện SÁNG: giao diện TỐI do app_shell.css lo
+       (body.app-view-dark: nền #181818 + bộ lọc đảo màu lên nội dung) — quy tắc này nằm SAU nó trong cascade nên nếu không loại trừ sẽ đè mất nền tối. */
+    body.pph-page:not(.app-view-dark), body.pph-page:not(.app-view-dark) #wrapper { background: #f5f6f8; }
+    .pph-left, .pph-hist, .pph-form, .pph-field { min-width: 0; }
+
+    /* ---- cột trái: MỘT thẻ cha chứa 2 tab + form ---- */
+    .pph-left { padding: 14px; background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; box-shadow: 0 1px 2px rgba(16, 24, 40, .04); }
+    .pph-tabs { max-width: none; padding: 4px; gap: 4px; border-radius: 12px; background: #f1f3f5; }
+    .pph-tab { min-height: 44px; border-radius: 9px; font-size: 15px; font-weight: 700; color: #6b7280; }
+    .pph-tab.on { background: #fff; color: #15803d; box-shadow: 0 1px 3px rgba(16, 24, 40, .12); }
+    .pph-left .pph-form { padding: 16px; border: 1px solid #eceff3; border-radius: 12px; box-shadow: none; }
+    .pph-card-head h2 { font-size: 18px; font-weight: 600; color: #111827; }
+    .pph-field > label { font-size: 13.5px; font-weight: 600; color: #374151; }
+    .pph-input { border-width: 1px; border-color: #d8dce2; }
+
+    /* vùng tải ảnh: nền xám rất nhẹ, viền nét đứt, bo góc; "Chọn tệp" nền xanh nhạt + chữ/icon xanh lá */
+    .pph-drop .iu-dropzone { padding: 22px 16px; border: 1.5px dashed #cfd5dc; border-radius: 12px; background: #f9fafb; }
+    .pph-drop .iu-btn-choose { min-height: 40px; padding: 0 20px; border: 1px solid #bbf7d0; border-radius: 10px; background: #dcfce7; color: #15803d; font-size: 14px; font-weight: 700; }
+    .pph-drop .iu-btn-choose:hover { background: #c6f3d8; }
+    .pph-drop .iu-dropzone .iu-btn-choose .pph-choose-ic { display: inline; margin: 0; font-size: inherit; color: inherit; }
+    .pph-form-foot .pph-btn { border-radius: 12px; }
+    /* Thẻ trái được kéo dãn cho bằng thẻ Lịch sử (hai khối cao bằng nhau): phần dư dồn vào VÙNG TẢI ẢNH (cao hơn một chút, đúng mockup) và nút
+       Lưu phiếu nằm sát đáy thẻ — thay vì để trống một khoảng dưới form. Chưa bị kéo dãn thì mọi thứ giữ chiều cao tự nhiên. */
+    .pph-left .pph-form { flex: 1 1 auto; display: flex; flex-direction: column; }
+    .pph-left .pph-form .pph-drop { flex: 1 1 auto; display: flex; flex-direction: column; }
+    .pph-left .pph-form .pph-drop .iu-dropzone { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; max-height: 560px; }
+
+    /* ---- cột phải: MỘT thẻ cha chứa tiêu đề + bộ lọc + danh sách ---- */
+    .pph-hist { display: flex; flex-direction: column; padding: 16px; background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; box-shadow: 0 1px 2px rgba(16, 24, 40, .04); }
+    .pph-hist-head { flex: 0 0 auto; margin-bottom: 12px; }
+    .pph-hist-head h2 { font-size: 20px; font-weight: 700; color: #111827; }
+    .pph-hist-ic { width: 42px; height: 42px; }
+    .pph-count { font-size: 13.5px; }
+    .pph-filter { flex: 0 0 auto; margin-bottom: 14px; padding: 12px 14px; border: 1px solid #e8eaee; border-radius: 12px; background: #f6f7f9; }
+    .pph-filter .pph-field > label { font-size: 13px; }
+    .pph-filter .pph-input, .pph-f-reset { min-height: 44px; }                    /* mọi ô nhập + nút Bỏ lọc cùng một chiều cao */
+    /* ô trực tiếp (Diễn giải, Từ ngày, Đến ngày, Số dòng) đệm + chữ gọn để ô ngày không bị cụt "mm/dd/yyyy"; ô NCC có icon kính lúp nên giữ đệm riêng */
+    .pph-filter .pph-field > .pph-input { padding-left: 10px; padding-right: 10px; font-size: 15px; }
+    .pph-f-reset { padding: 0 16px; border: 1px solid #d8dce2; border-radius: 12px; background: #fff; color: #374151; }
+    .pph-list { flex: 0 0 auto; }
+    .pph-pager { margin: 14px 0 0; }
+
+    /* ---- nội dung một phiếu ---- */
+    /* Phiếu CHƯA có NCC ("Không xác định ncc"): máy tính vẽ thành viên thuốc xanh nhạt chữ xanh lá như mockup (điện thoại vẫn là chữ xám nhỏ) */
+    .pph-sup-none { display: inline-block; max-width: 100%; padding: 6px 14px; border-radius: 999px; background: var(--color-green-soft, #dcfce7); color: var(--color-green-dark, #15803d); font-size: 14px; font-weight: 800; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: top; }
+    .pph-i-date b { font-size: 16.5px; font-weight: 700; }
+    .pph-i-date small { font-size: 13px; }
+    .pph-desc { font-size: 15px; }
+    .pph-badge { padding: 4px 10px; font-size: 12.5px; font-weight: 600; }
+    .pph-badge-wait { background: #fef0dc; color: #b45309; }                      /* "Chưa liên kết thu chi" / "Chưa có phiếu nhập mua": nền cam nhạt, chữ cam nâu */
+    .pph-i-thumbs { flex-wrap: wrap; overflow: visible; gap: 10px; padding-bottom: 0; }   /* nhiều ảnh tự xuống dòng trong thẻ */
+    .pph-th { width: 84px; height: 84px; border-radius: 10px; }
+    .pph-by-av { width: 34px; height: 34px; font-size: 13px; }
+
+    /* ---- chân phiếu: 3 nút (2 nút sao chép trắng viền xám, Share XANH LÁ) ---- */
+    .pph-vbtn { min-height: 40px; padding: 0 16px; border: 1px solid #d8dce2; border-radius: 10px; background: #fff; color: #111827; font-size: 14px; font-weight: 600; box-shadow: 0 1px 2px rgba(16, 24, 40, .05); }
+    .pph-vbtn:hover { border-color: #16a34a; color: #15803d; }
+    .pph-btn-share, .pph-btn-share:hover { border-color: #16a34a; background: #16a34a; color: #fff; }
+    .pph-btn-share:hover { border-color: #15803d; background: #15803d; }
+}
+
+@container pphc (min-width: 860px) {
+    /* Thẻ Lịch sử cao đúng bằng thẻ cha bên trái (lưới stretch) mà KHÔNG làm hàng lưới cao thêm: contain:size bỏ phần nội dung khỏi phép đo
+       chiều cao nên hàng lưới do thẻ trái quyết định. Nhiều phiếu thì CHỈ vùng danh sách cuộn dọc; tiêu đề + bộ lọc + tiêu đề bảng đứng yên.
+       min-height: phòng khi thẻ trái thấp (người chỉ xem — không có form) để danh sách vẫn đủ chỗ. */
+    .pph-hist { contain: size; min-height: 640px; }
+    .pph-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+    .pph-pager { flex: 0 0 auto; }
+    .pph-readonly .pph-left { align-self: start; }          /* không có form thì đừng kéo dãn thẻ trái cho bằng lịch sử */
+}

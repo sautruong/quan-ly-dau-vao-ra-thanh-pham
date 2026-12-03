@@ -17,24 +17,28 @@
     <link rel="stylesheet" href="<?php echo asset_ver('public/css/purchase_photos/purchase_photos.css'); ?>">
 </head>
 
-<body>
+<body class="pph-page">
     <div id="wrapper">
         <?php get_sidebar('app'); ?>
         <?php get_header('app'); ?>
 
         <div class="content pph">
 
-            <!-- Hai tab: Mua hàng (ảnh liên quan phiếu Nhập mua hàng hóa) | Chi phí (ảnh liên quan khoản chi ở Nhập thu chi) -->
-            <div class="pph-tabs" id="pph-tabs" role="tablist">
-                <button type="button" class="pph-tab on" data-kind="purchase" role="tab" aria-selected="true">
-                    <i class="fa-solid fa-cart-flatbed"></i> Mua hàng
-                </button>
-                <button type="button" class="pph-tab" data-kind="expense" role="tab" aria-selected="false">
-                    <i class="fa-solid fa-receipt"></i> Chi phí
-                </button>
-            </div>
-
             <div class="pph-grid">
+
+                <?php /* Cột TRÁI = một thẻ cha gồm 2 tab + form (máy tính: khung trắng bo góc; điện thoại: không khung, chỉ xếp dọc như trước).
+                         Trước 3/12/2026 hai tab nằm NGOÀI lưới nên không thể gom chung một thẻ với form. */ ?>
+                <div class="pph-left" id="pph-left">
+
+                <!-- Hai tab: Mua hàng (ảnh liên quan phiếu Nhập mua hàng hóa) | Chi phí (ảnh liên quan khoản chi ở Nhập thu chi) -->
+                <div class="pph-tabs" id="pph-tabs" role="tablist">
+                    <button type="button" class="pph-tab on" data-kind="purchase" role="tab" aria-selected="true">
+                        <i class="fa-solid fa-cart-flatbed"></i> Mua hàng
+                    </button>
+                    <button type="button" class="pph-tab" data-kind="expense" role="tab" aria-selected="false">
+                        <i class="fa-solid fa-receipt"></i> Chi phí
+                    </button>
+                </div>
 
                 <!-- ============ FORM: tạo / sửa phiếu ảnh ============ -->
                 <section class="pph-card pph-form" id="pph-form">
@@ -86,7 +90,7 @@
                             <i class="fa-solid fa-images"></i>
                             <p class="pph-drop-hint">Kéo thả ảnh vào đây · bấm vào vùng này rồi <b>Ctrl+V</b> để dán</p>
                             <div class="pph-drop-btns">
-                                <button type="button" class="iu-btn-choose">Chọn tệp</button>
+                                <button type="button" class="iu-btn-choose"><i class="fa-solid fa-cloud-arrow-up pph-choose-ic" aria-hidden="true"></i> Chọn tệp</button>
                                 <button type="button" class="pph-cam-btn" id="pph-cam-btn"><i class="fa-solid fa-camera"></i> Chụp</button>
                             </div>
                             <input type="file" class="iu-input" multiple accept="image/*" hidden>
@@ -108,6 +112,7 @@
                         </button>
                     </div>
                 </section>
+                </div><!-- /.pph-left -->
 
                 <!-- ============ LỊCH SỬ ============ -->
                 <section class="pph-hist" id="pph-hist">
@@ -169,6 +174,7 @@
 
     <script>
         window.PPH = {
+            noSupplier: <?php echo json_encode(defined('PPH_NO_SUPPLIER') ? PPH_NO_SUPPLIER : 'Không xác định ncc', JSON_UNESCAPED_UNICODE); ?>,   // tên hiển thị khi phiếu chưa có NCC (cùng chữ với mô tả của máy chủ)
             baseUrl: '?mod=purchase_photos&controllers=purchase_photos&action=',
             cashUrl: '?mod=cash_transactions&controllers=cash_transactions&action=',
             canEdit: <?php echo !empty($can_edit) ? 'true' : 'false'; ?>,        // ghi/sửa/xóa MỌI ngày (admin hoặc không "chỉ xem")
