@@ -46,6 +46,21 @@
     };
     var dz = window.InvoiceDropzone ? window.InvoiceDropzone.create(el.drop) : null;
 
+    // Ảnh vừa chọn/chụp/dán, CHƯA lưu phiếu (hình thu nhỏ trong khung tải ảnh): ở máy tính mở bằng chính khung xem ảnh của view này
+    // (lăn chuột phóng/thu, kéo xê dịch, xoay trái/phải, tải xuống, qua lại giữa các ảnh) thay cho lightbox chung của InvoiceDropzone
+    // (chỉ phóng + kéo + xoay phải, 1 ảnh). Móc __iuView do invoice_dropzone.js gọi; điện thoại trả undefined -> vẫn dùng lightbox cũ.
+    if (dz && el.drop) {
+        el.drop.__iuView = function (im) {
+            if (!T.isDesk || !T.isDesk()) return undefined;
+            var all = [].slice.call(el.drop.querySelectorAll('.iu-preview img[data-view]'));
+            T.gallery(all.map(function (x) {
+                var nm = x.parentNode ? x.parentNode.querySelector('.iu-file-name') : null;
+                return { url: x.getAttribute('data-view'), is_image: true, name: nm ? nm.textContent : '' };
+            }), Math.max(0, all.indexOf(im)));
+            return false;
+        };
+    }
+
     /* ------------------------------------------------------------ mạng + tiện ích */
     function post(action, data, isForm) {
         var opt = { method: 'POST', credentials: 'same-origin' };

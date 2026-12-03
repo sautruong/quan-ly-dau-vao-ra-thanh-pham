@@ -267,7 +267,12 @@
                 return;
             }
             var img = e.target.closest('img[data-view]');
-            if (img) InvoiceViewer.open(img.getAttribute('data-view'), true);
+            if (img) {
+                // Trang nào muốn tự xử lý việc xem ảnh (vd. "Hình ảnh mua hàng" dùng khung xem có xoay/tải xuống) thì gán
+                // root.__iuView = function (imgEl) {...}; trả về false = đã xử lý xong, không mở lightbox mặc định.
+                if (typeof root.__iuView === 'function' && root.__iuView(img) === false) return;
+                InvoiceViewer.open(img.getAttribute('data-view'), true);
+            }
         });
 
         return {

@@ -5,6 +5,9 @@
  *   PhotoTools.toast(msg, kind, ms)        thông báo nổi ở đáy màn ('ok' | 'warn' | 'err')
  *   PhotoTools.modal({title, html, foot, wide, onClose}) -> {root, body, foot, close}   hộp thoại (điện thoại: trượt từ đáy lên)
  *   PhotoTools.gallery(files, startIdx)    xem ảnh toàn màn: vuốt/mũi tên/phím ←→, Esc đóng. files = [{url, is_image, name}]
+ *                                          MÁY TÍNH (chuột): lăn = phóng/thu quanh con trỏ, nhấn giữ + kéo = xê dịch, nháy đúp = phóng/về vừa khung,
+ *                                          nút xoay trái/phải + tải xuống (tệp gốc) ở thanh trên. Điện thoại giữ nguyên: vuốt ngang, chạm để phóng.
+ *   PhotoTools.isDesk()                    true khi con trỏ chính là chuột (hover + pointer mịn) — nơi gọi dùng để quyết bật công cụ xem ảnh
  *   PhotoTools.copyImages(urls)            sao chép ảnh vào bộ nhớ tạm (xem ghi chú bên dưới) -> Promise<{mode, count}>
  *   PhotoTools.share({urls, text, openZalo}) "Share": điện thoại = khay chia sẻ (ảnh + mô tả, mô tả còn chép sẵn vào bộ nhớ tạm);
  *                                          máy tính = sao chép ảnh + mô tả rồi (tuỳ chọn) MỞ ZALO MÁY TÍNH
@@ -94,9 +97,14 @@
 
     /* ------------------------------------------------------------ gallery */
     var galEl = null;
+    // MÁY TÍNH = con trỏ chính là chuột (hover + pointer mịn). Điện thoại / máy bảng cảm ứng KHÔNG đổi: vuốt ngang, chạm để phóng.
+    function isDesk() {
+        return !!(window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches);
+    }
     function closeGallery() {
         if (!galEl) return;
         document.removeEventListener('keydown', galKey, true);
+        if (galEl._off) galEl._off();
         galEl.remove();
         galEl = null;
         if (!modalStack.length) document.body.classList.remove('pt-lock');
@@ -111,11 +119,17 @@
         files = (files || []).filter(function (f) { return f && f.url; });
         if (!files.length) return;
         closeGallery();
+        var desk = isDesk();
         var ov = document.createElement('div');
-        ov.className = 'pt-gal';
+        ov.className = 'pt-gal' + (desk ? ' pt-gal-desk' : '');
         ov.innerHTML =
             '<div class="pt-gal-bar">'
           +   '<span class="pt-gal-count"></span>'
+          +   (desk
+              ? '<button type="button" class="pt-gal-tool pt-gal-rl" title="Xoay trái" aria-label="Xoay trái"><i class="fa-solid fa-rotate-left"></i></button>'
+              + '<button type="button" class="pt-gal-tool pt-gal-rr" title="Xoay phải" aria-label="Xoay phải"><i class="fa-solid fa-rotate-right"></i></button>'
+              + '<button type="button" class="pt-gal-tool pt-gal-dl" title="Tải xuống" aria-label="Tải xuống"><i class="fa-solid fa-download"></i></button>'
+              : '')
           +   '<a class="pt-gal-open" target="_blank" rel="noopener" title="Mở ảnh gốc"><i class="fa-solid fa-arrow-up-right-from-square"></i></a>'
           +   '<button type="button" class="pt-gal-x" aria-label="Đóng">&times;</button>'
           + '</div>'
@@ -134,7 +148,12 @@
             } else {
                 var im = document.createElement('img');
                 im.src = f.url; im.alt = f.name || ''; im.draggable = false;
-                im.addEventListener('click', function () { s.classList.toggle('zoom'); });   // máy tính: bấm để phóng to/thu nhỏ
+                if (desk) {
+                    s._im = im; s._st = { zoom: 1, rot: 0, tx: 0, ty: 0 };   // trạng thái xem của RIÊNG ảnh này
+                    im.addEventListener('load', function () { render(s); });
+                } else {
+                    im.addEventListener('click', function () { s.classList.toggle('zoom'); });   // điện thoại: chạm để phóng to/thu nhỏ
+                }
                 s.appendChild(im);
             }
             strip.appendChild(s);
@@ -145,10 +164,128 @@
 
         var cnt = ov.querySelector('.pt-gal-count');
         var open = ov.querySelector('.pt-gal-open');
+        var rl = ov.querySelector('.pt-gal-rl'), rr = ov.querySelector('.pt-gal-rr'), dl = ov.querySelector('.pt-gal-dl');
+        var slides = [].slice.call(strip.children);
         var idx = Math.max(0, Math.min(files.length - 1, start | 0));
+
+        /* ---- MÁY TÍNH: lăn chuột phóng/thu quanh con trỏ · nhấn giữ + kéo để xê dịch · xoay trái/phải · tải xuống ---- */
+        var ZMAX = 8;            // phóng tối đa (so với mức vừa khung)
+        function padBottom(s) { return parseFloat(getComputedStyle(s).paddingBottom) || 0; }
+        // Vẽ trạng thái {zoom, rot, tx, ty} của 1 ảnh. Mức phóng = vừa-khung x zoom; xoay 90° thì thu lại cho vừa hộp đã xoay;
+        // vị trí bị kẹp để ảnh không trôi khỏi khung (chiều nào ảnh nhỏ hơn khung thì luôn nằm giữa chiều đó).
+        function render(s) {
+            var im = s && s._im;
+            if (!im) return;
+            var st = s._st, w0 = im.offsetWidth, h0 = im.offsetHeight;
+            var W = s.clientWidth, H = s.clientHeight - padBottom(s);
+            var odd = ((Math.round(st.rot / 90) % 2) + 2) % 2 === 1;
+            var bw = odd ? h0 : w0, bh = odd ? w0 : h0;
+            var fit = (odd && bw > 0 && bh > 0) ? Math.min(1, W / bw, H / bh) : 1;
+            var sc = fit * st.zoom;
+            var mx = Math.max(0, (bw * sc - W) / 2), my = Math.max(0, (bh * sc - H) / 2);
+            st.tx = Math.max(-mx, Math.min(mx, st.tx));
+            st.ty = Math.max(-my, Math.min(my, st.ty));
+            im.style.transform = 'translate(' + st.tx + 'px,' + st.ty + 'px) rotate(' + st.rot + 'deg) scale(' + sc + ')';
+            s.classList.toggle('can-pan', mx > 0.5 || my > 0.5);
+        }
+        function resetView(s) {          // rời ảnh nào thì ảnh đó về lại vừa khung (không có hiệu ứng chuyển)
+            var im = s && s._im;
+            if (!im) return;
+            s._st.zoom = 1; s._st.rot = 0; s._st.tx = 0; s._st.ty = 0;
+            im.style.transition = 'none'; render(s); void im.offsetWidth; im.style.transition = '';
+        }
+        function zoomAt(s, z, cx, cy) {   // đổi mức phóng sao cho điểm đang nằm dưới con trỏ đứng yên
+            var st = s._st, r = s.getBoundingClientRect();
+            var ox = cx - (r.left + s.clientWidth / 2), oy = cy - (r.top + (s.clientHeight - padBottom(s)) / 2);
+            var k = z / st.zoom;
+            st.zoom = z;
+            if (z <= 1.0001) { st.zoom = 1; st.tx = 0; st.ty = 0; }
+            else { st.tx = ox + (st.tx - ox) * k; st.ty = oy + (st.ty - oy) * k; }
+            render(s);
+        }
+        function onWheel(e) {
+            var s = e.currentTarget;
+            if (!e.ctrlKey && Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;     // vuốt ngang trên bàn di chuột: vẫn chuyển ảnh như cũ
+            e.preventDefault();
+            var d = e.deltaY * (e.deltaMode === 1 ? 33 : (e.deltaMode === 2 ? 400 : 1));
+            d = Math.max(-300, Math.min(300, d));
+            zoomAt(s, Math.max(1, Math.min(ZMAX, s._st.zoom * Math.exp(-d * (e.ctrlKey ? 0.01 : 0.0016)))), e.clientX, e.clientY);
+        }
+        function onDbl(e) {              // nháy đúp: đang phóng thì về vừa khung, chưa thì phóng 2,5 lần quanh chỗ trỏ
+            var s = e.currentTarget, st = s._st;
+            e.preventDefault();
+            if (st.zoom > 1.05) { st.zoom = 1; st.tx = 0; st.ty = 0; render(s); }
+            else zoomAt(s, 2.5, e.clientX, e.clientY);
+        }
+        // Một cú kéo KHÔNG được coi là "bấm ra ngoài để đóng": cờ này được bật khi nhấn xuống ảnh/nút hoặc khi vừa kéo xong,
+        // và được dùng (rồi xoá) ở lần click kế tiếp.
+        var noClose = false, drag = null;
+        function onDown(e) {
+            if (e.pointerType === 'touch' || e.button !== 0) return;
+            var s = e.currentTarget;
+            if (!s.classList.contains('can-pan')) return;     // ảnh đang vừa khung: không có gì để kéo
+            drag = { s: s, id: e.pointerId, x: e.clientX, y: e.clientY, tx: s._st.tx, ty: s._st.ty, moved: false };
+            try { s.setPointerCapture(e.pointerId); } catch (x) {}
+            e.preventDefault();
+        }
+        function onMove(e) {
+            if (!drag || e.pointerId !== drag.id) return;
+            var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+            if (!drag.moved) {
+                if (Math.abs(dx) + Math.abs(dy) < 4) return;   // chưa đủ xa: vẫn là một cú bấm
+                drag.moved = true;
+                drag.s.classList.add('is-dragging');
+            }
+            drag.s._st.tx = drag.tx + dx;
+            drag.s._st.ty = drag.ty + dy;
+            render(drag.s);
+        }
+        function onUp(e) {
+            if (!drag || e.pointerId !== drag.id) return;
+            if (drag.moved) noClose = true;
+            drag.s.classList.remove('is-dragging');
+            try { drag.s.releasePointerCapture(drag.id); } catch (x) {}
+            drag = null;
+        }
+        function rotate(d) {
+            var s = slides[idx];
+            if (s && s._im) { s._st.rot += d; render(s); }
+        }
+        function fileName(f, i) {
+            var n = String(f.name || '').trim();
+            if (!n) { try { n = decodeURIComponent(String(f.url).split('#')[0].split('?')[0].split('/').pop()); } catch (x) { n = ''; } }
+            return n || ('tep-' + (i + 1));
+        }
+        function download() {            // tải TỆP GỐC của ảnh đang xem (không áp góc xoay/mức phóng)
+            var f = files[idx];
+            if (!f) return;
+            var a = document.createElement('a');
+            a.href = f.url; a.download = fileName(f, idx); a.target = '_blank'; a.rel = 'noopener';
+            a.style.display = 'none';
+            document.body.appendChild(a); a.click(); a.remove();
+        }
+        if (desk) {
+            slides.forEach(function (s) {
+                if (!s._im) return;
+                s.addEventListener('wheel', onWheel, { passive: false });
+                s.addEventListener('pointerdown', onDown);
+                s.addEventListener('dblclick', onDbl);
+            });
+            ov.addEventListener('pointermove', onMove);
+            ov.addEventListener('pointerup', onUp);
+            ov.addEventListener('pointercancel', onUp);
+            rl.addEventListener('click', function () { rotate(-90); });
+            rr.addEventListener('click', function () { rotate(90); });
+            dl.addEventListener('click', download);
+            var onResize = function () { slides.forEach(render); };
+            window.addEventListener('resize', onResize);
+            ov._off = function () { window.removeEventListener('resize', onResize); };
+        }
+
         function paint() {
             cnt.textContent = (idx + 1) + ' / ' + files.length;
             open.href = files[idx].url;
+            if (rl) rl.hidden = rr.hidden = !slides[idx]._im;   // tệp không phải ảnh (PDF…) thì không có nút xoay
         }
         function go(d) {
             var n = Math.max(0, Math.min(files.length - 1, idx + d));
@@ -157,13 +294,23 @@
         ov._go = go;
         strip.addEventListener('scroll', function () {
             var n = Math.round(strip.scrollLeft / Math.max(1, strip.clientWidth));
-            if (n !== idx && n >= 0 && n < files.length) { idx = n; paint(); }
+            if (n !== idx && n >= 0 && n < files.length) {
+                var old = slides[idx];
+                idx = n; paint();
+                if (desk) resetView(old);
+            }
         }, { passive: true });
         ov.querySelector('.pt-gal-x').addEventListener('click', closeGallery);
         var pv = ov.querySelector('.pt-gal-prev'), nx = ov.querySelector('.pt-gal-next');
         if (pv) pv.addEventListener('click', function () { go(-1); });
         if (nx) nx.addEventListener('click', function () { go(1); });
-        strip.addEventListener('click', function (e) { if (e.target === strip || e.target.classList.contains('pt-gal-slide')) closeGallery(); });
+        function isBg(t) { return t === strip || t.classList.contains('pt-gal-slide'); }
+        strip.addEventListener('pointerdown', function (e) { noClose = !isBg(e.target); }, true);
+        strip.addEventListener('click', function (e) {
+            var keep = noClose;
+            noClose = false;
+            if (!keep && isBg(e.target)) closeGallery();
+        });
         document.addEventListener('keydown', galKey, true);
         paint();
         strip.scrollLeft = idx * strip.clientWidth;
@@ -448,7 +595,7 @@
     }
 
     window.PhotoTools = {
-        esc: esc, toast: toast, modal: modal, gallery: gallery, closeGallery: closeGallery,
+        esc: esc, toast: toast, modal: modal, gallery: gallery, closeGallery: closeGallery, isDesk: isDesk,
         copyImages: copyImages, share: share, openZaloApp: openZaloApp,
         // Tên cũ (trước 30/11/2026 chiều) — giữ để trang đang mở bằng JS cũ không vỡ trong lúc cập nhật.
         shareZalo: function (urls) { return share({ urls: urls, openZalo: true }); },

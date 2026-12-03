@@ -112,3 +112,21 @@ body.pt-lock { overflow: hidden !important; }
 .pt-gal-prev { left: 14px; }
 .pt-gal-next { right: 14px; }
 @media (pointer: coarse) { .pt-gal-nav { display: none; } }   /* điện thoại vuốt ngang, không cần mũi tên */
+
+/* ---------- Xem ảnh · MÁY TÍNH (chuột) ----------
+   Lớp .pt-gal-desk do JS bật khi con trỏ chính là chuột: lăn = phóng/thu, nhấn giữ + kéo = xê dịch (con trỏ bàn tay),
+   nút xoay trái/phải + tải xuống ở thanh trên. Điện thoại không có lớp này nên giữ nguyên giao diện cũ. */
+.pt-gal-tool {
+    flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+    width: 38px; height: 38px; padding: 0; border: 0; border-radius: 50%;
+    background: rgba(255, 255, 255, .12); color: #fff; font-size: 15px; line-height: 1; cursor: pointer;
+}
+.pt-gal-tool:hover { background: rgba(255, 255, 255, .24); }
+.pt-gal-tool[hidden] { display: none; }
+.pt-gal-desk .pt-gal-slide { overflow: hidden; user-select: none; }          /* ảnh phóng to bị cắt theo khung, không sinh thanh cuộn */
+.pt-gal-desk .pt-gal-slide img { cursor: default; transform-origin: 50% 50%; transition: transform .16s ease; }
+.pt-gal-desk .pt-gal-slide.can-pan,
+.pt-gal-desk .pt-gal-slide.can-pan img { cursor: grab; }                     /* chỉ hiện bàn tay khi ảnh lớn hơn khung (có gì để kéo) */
+.pt-gal-desk .pt-gal-slide.is-dragging,
+.pt-gal-desk .pt-gal-slide.is-dragging img { cursor: grabbing; }
+.pt-gal-desk .pt-gal-slide.is-dragging img { transition: none; }             /* đang kéo: ảnh bám sát con trỏ, không trễ */
