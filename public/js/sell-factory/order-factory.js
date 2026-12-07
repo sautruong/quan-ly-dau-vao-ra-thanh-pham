@@ -38,6 +38,11 @@
         $('#of-order-view').fadeOut(120, function () { $('body').removeClass('app-ov-open'); });
     }
     $(document).on('click', '#of-order-close', closeOrderView);
+    // Mục menu "Đặt hàng nhà máy" (action order_place): máy chủ đã dựng view ở trạng thái MỞ (data-open="1" + body.app-ov-open) nên chỉ cần
+    // áp trạng thái ẩn/hiện cột cá nhân hóa như khi mở từ giỏ. Đóng bằng × vẫn là closeOrderView() như mọi lần, đơn đang soạn giữ nguyên.
+    $(function () {
+        if ($('#of-order-view').attr('data-open') === '1' && typeof applyColVisibility === 'function') applyColVisibility();
+    });
 
     /* --------------------------- Chế độ SỬA ĐƠN (order_history) ---------------------------
      * Panel là cùng một markup (_order_panel.php); ở order_history nó mang data-mode="edit":
@@ -103,6 +108,14 @@
         return String(s == null ? '' : s)
             .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     }
+    /** Trong phạm vi này còn dòng nào ĐANG HIỆN (chưa bị bộ lọc ẩn) không? Đọc style.display của chính dòng, KHÔNG dùng :visible:
+     *  dòng nằm trong nhóm/khối đang bị ẩn luôn "không visible" nên nhóm đó không bao giờ hiện lại khi từ khoá nới rộng
+     *  (tìm nối tiếp sang nhóm khác mà không xoá từ khoá cũ, hoặc Backspace) -> chỉ còn mỗi khối "Đang hết / tồn âm" của máy chủ. */
+    function anyShown($scope, sel) {
+        var found = false;
+        $scope.find(sel).each(function () { if (this.style.display !== 'none') { found = true; return false; } });
+        return found;
+    }
     var outStockTimer = null, lastShownInStock = 0;
     $(document).on('input', '#of-search-input', function () {
         // Lưới tồn lọc không phụ thuộc dấu; out-of-stock dùng keyword gốc cho LIKE phía server.
@@ -118,12 +131,10 @@
         });
         // Ẩn nhóm/cột rỗng khi đang lọc.
         $('.of-group-col').each(function () {
-            var has = $(this).find('.of-prod:visible').length > 0;
-            $(this).toggle(kw === '' || has);
+            $(this).toggle(kw === '' || anyShown($(this), '.of-prod'));
         });
         $('.of-block').each(function () {
-            var has = $(this).find('.of-prod:visible').length > 0;
-            $(this).toggle(kw === '' || has);
+            $(this).toggle(kw === '' || anyShown($(this), '.of-prod'));
         });
         lastShownInStock = shown;
         $('#of-result-info').text(kw === '' ? '' : (shown + ' sản phẩm'));
@@ -382,6 +393,14 @@
         markOverStock($tr);
         recalcTotal();
     });
+    // Bấm ĐÚP vào ô cột "Số lượng đặt" (cả khoảng trống quanh ô nhập — ô nhập chỉ ~70px, ô bảng rộng hơn nhiều)
+    // -> con trỏ vào ô nhập + BÔI ĐEN con số để gõ đè ngay. Dùng chung cho Đơn hiện tại (order_factory) và Chỉnh sửa đơn (order_history).
+    $(document).on('dblclick', '#order-table tbody td', function () {
+        var inp = $(this).children('.qt-input')[0];
+        if (!inp || inp.disabled || inp.readOnly) return;
+        inp.focus();
+        inp.select();
+    });
     // Xóa dòng: mờ + thu lại rồi mới gỡ khỏi DOM (đỡ giật so với biến mất đột ngột).
     $(document).on('click', '.btn-remove-row', function () {
         var $tr = $(this).closest('tr');
@@ -430,12 +449,13 @@
             if (ok) shown++;
         });
         $('#of-ov-stock-list .of-stock-group:not(#of-ov-stock-out)').each(function () {
-            $(this).toggle(kw === '' || $(this).find('.of-stock-row:visible').length > 0);
+            $(this).toggle(kw === '' || anyShown($(this), '.of-stock-row:not(.of-stock-row-out)'));
         });
         stockShown = shown;
         // Có từ khoá: chờ kết quả SP đang hết / tồn âm rồi mới quyết định hiện "Không có sản phẩm phù hợp".
         $('#of-stock-empty').prop('hidden', raw !== '' || shown !== 0);
         searchStockOut(raw);
+        stkSync(true);       // danh sách vừa đổi -> tô lại dòng đầu (điều khiển bằng bàn phím, xem khối bên dưới)
     });
 
     /* Gõ từ khoá ở cột trái -> xổ thêm SP "Đang hết" + SP "Tồn âm" khớp từ khoá (lưới tồn chỉ có SP tồn > 0),
@@ -443,15 +463,20 @@
     function searchStockOut(raw) {
         clearTimeout(stockOutTimer);
         var $box = $('#of-ov-stock-out');
-        if (!raw) { $box.empty().hide(); return; }
+        if (!raw) { stkOutSince = 0; $box.removeClass('is-pending').empty().hide(); return; }
+        // Đang chờ kết quả của từ khoá MỚI: các dòng còn nằm trong khối này là của từ khoá cũ -> bàn phím bỏ qua chúng (is-pending).
+        stkOutSince = Date.now();
+        $box.addClass('is-pending');
         stockOutTimer = setTimeout(function () {
             $.getJSON(BASE + 'search_out_of_stock', { keyword: raw }, function (res) {
                 // User đã gõ tiếp / xoá từ khoá trong lúc chờ -> bỏ kết quả cũ.
                 if (String($('#of-stock-search').val() || '').trim() !== raw) return;
+                stkOutSince = 0; $box.removeClass('is-pending');
                 var rows = (res && res.ok && res.data) ? res.data : [];
                 if (!rows.length) {
                     $box.empty().hide();
                     $('#of-stock-empty').prop('hidden', stockShown !== 0);
+                    stkSync(false);
                     return;
                 }
                 var html = '<div class="of-stock-group-title"><i class="fa-solid fa-box-open"></i> Đang hết / tồn âm</div>';
@@ -459,6 +484,7 @@
                     var nm = escHtml(p.product_name);
                     var neg = (parseInt(p.qt_fgi, 10) || 0) < 0;
                     html += '<div class="of-stock-row of-stock-row-out" data-product-id="' + p.product_id + '"'
+                          + ' data-step="' + (parseInt(p.qt_ops, 10) || 0) + '"'     // quy cách bao bì ngoài (BBN) — bước nhảy của công tắc "Đặt theo bao/thùng"
                           + ' title="' + nm + ' — ' + (neg ? 'tồn âm' : 'đang hết') + ' (bấm để thêm vào đơn)">'
                           + '<span class="of-stock-name">' + nm + '</span>'
                           + '<span class="of-stock-lead"></span>'
@@ -467,35 +493,161 @@
                 });
                 $box.html(html).show();
                 $('#of-stock-empty').prop('hidden', true);   // có SP gợi ý -> không báo "không có SP"
+                stkSync(false);      // nhóm này đến sau: giữ dòng đang tô; chưa có dòng nào (cột trái trống) thì tô dòng đầu của nhóm này
             }).fail(function () {
+                if (String($('#of-stock-search').val() || '').trim() !== raw) return;
+                stkOutSince = 0; $box.removeClass('is-pending');
                 $box.empty().hide();
                 $('#of-stock-empty').prop('hidden', stockShown !== 0);
+                stkSync(false);
             });
         }, 300);
     }
 
-    $(document).on('click', '.of-stock-row', function () {
-        var $src = $(this);
-        var pid = $src.data('product-id');
-        if (!pid) return;
-        var $exist = $('#order-table tbody tr[data-product-id="' + pid + '"]');
-        if ($exist.length) {                       // đã có trong đơn -> chỉ nhấn mạnh dòng cũ
-            flyToOrderRow($src, $exist);
-            $exist.find('.qt-input').focus().select();
+    /* ---- Điều khiển bằng BÀN PHÍM ở ô tìm cột trái ("Tìm sản phẩm trong kho...") — 4/12/2026 ----
+       ↑ ↓ chọn dòng · Enter hoặc Tab thêm dòng đang tô vào đơn · thêm xong BÔI ĐEN lại từ khoá để gõ tiếp từ khoá khác.
+       - Có từ khoá mà chưa bấm mũi tên: dòng đầu tiên đang hiện được tô sẵn (Enter/Tab thêm luôn dòng đó). Từ khoá trống: Enter/Tab
+         không làm gì (Tab đi tiếp như thường) cho tới khi bấm mũi tên.
+       - Con trỏ ở lại ô tìm (không nhảy sang ô Số lượng), danh sách giữ nguyên kết quả lọc để thêm tiếp dòng kế; SP đã có trong đơn
+         thì chỉ chớp dòng đó.
+       - Khối "Đang hết / tồn âm" tải chậm hơn danh sách tồn: lúc còn chờ (class is-pending) các dòng cũ trong khối đó bị bỏ qua; chưa có dòng
+         nào thì Tab/Enter bị giữ lại tối đa 2,5 giây để gõ nhanh không bị Tab văng khỏi ô.
+       - Shift/Ctrl/Alt/Meta + phím, giữ phím lặp (repeat) và lúc đang gõ dấu tiếng Việt (IME) không bị bắt. */
+    var stkActive = null;                    // {id, out} dòng đang tô
+    var stkOutSince = 0;                     // mốc bắt đầu chờ khối "Đang hết / tồn âm" (0 = không chờ)
+    function stkRows() { return $('#of-ov-stock-list .of-stock-row:visible').not('#of-ov-stock-out.is-pending .of-stock-row'); }
+    function stkKey($r) { return { id: String($r.attr('data-product-id')), out: $r.hasClass('of-stock-row-out') }; }
+    function stkPaint(scroll) {
+        $('#of-ov-stock-list .of-stock-row').removeClass('is-active');
+        if (!stkActive) return;
+        var $hit = stkRows().filter(function () { var x = stkKey($(this)); return x.id === stkActive.id && x.out === stkActive.out; }).first();
+        if (!$hit.length) { stkActive = null; return; }
+        $hit.addClass('is-active');
+        if (scroll) { try { $hit[0].scrollIntoView({ block: 'nearest' }); } catch (e) {} }
+    }
+    /** Đồng bộ dòng đang tô sau khi danh sách đổi. reset = true: bỏ dòng cũ (từ khoá mới). Có từ khoá mà chưa tô dòng nào -> tô dòng đầu. */
+    function stkSync(reset) {
+        if (reset) stkActive = null;
+        if (!stkActive && String($('#of-stock-search').val() || '').trim() !== '') {
+            var $f = stkRows().first();
+            if ($f.length) stkActive = stkKey($f);
+        }
+        stkPaint(false);
+    }
+    $(document).on('keydown', '#of-stock-search', function (e) {
+        var k = e.key;
+        if (k !== 'ArrowDown' && k !== 'ArrowUp' && k !== 'Enter' && k !== 'Tab') return;
+        var oe = e.originalEvent || e;       // jQuery không chép isComposing / repeat sang đối tượng sự kiện của nó
+        if (oe.isComposing || e.keyCode === 229) return;
+        if (e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
+        var $rows = stkRows(), kw = String($(this).val() || '').trim();
+        if (!$rows.length) {
+            if ((k === 'Tab' || k === 'Enter') && kw && stkOutSince && Date.now() - stkOutSince < 2500) e.preventDefault();
             return;
         }
-        $.getJSON(BASE + 'product_order_info', { product_id: pid }, function (res) {
-            if (!res.ok || !res.data) return;
-            var $tr = appendOrderRow(res.data, false);
-            flyToOrderRow($src, $tr);
-            scheduleInvCheck();
-        });
+        if (k === 'ArrowDown' || k === 'ArrowUp') {
+            e.preventDefault();
+            var cur = $rows.index($rows.filter('.is-active').first()), n = $rows.length;
+            var next = (k === 'ArrowDown') ? (cur + 1) % n : (cur <= 0 ? n - 1 : cur - 1);
+            stkActive = stkKey($rows.eq(next));
+            stkPaint(true);
+            return;
+        }
+        // Enter / Tab: thêm dòng đang tô (chưa tô thì dòng đầu tiên — chỉ khi đã có từ khoá).
+        var $pick = $rows.filter('.is-active').first();
+        if (!$pick.length) { if (!kw) return; $pick = $rows.first(); }
+        e.preventDefault();
+        if (oe.repeat) return;               // giữ phím Enter/Tab không thêm lặp liên tục
+        this.select();                       // bôi đen từ khoá: gõ tiếp là thay luôn bằng từ khoá khác
+        addStockRow($pick, true);
     });
 
-    /** Icon tròn bay từ dòng tồn sang dòng trong đơn, tới nơi thì dòng đó chớp sáng. */
+    /** Cộng thêm `by` đơn vị vào ô "Số lượng đặt" của 1 dòng (bàn phím: mỗi lần Enter/Tab = +1; ô trống tính là 0). Bắn 'input' để dòng tự tính lại
+     *  khối lượng, cảnh báo vượt tồn, tổng và kiểm tồn như khi gõ tay. */
+    function bumpOrderQty($tr, by) {
+        var $q = $tr.find('.qt-input').first();
+        if (!$q.length || !by) return;
+        var cur = parseFloat(String($q.val()).replace(',', '.')) || 0;
+        $q.val(Math.round((cur + by) * 1e6) / 1e6).trigger('input');
+    }
+    // pid -> {n, t}: số ĐƠN VỊ dồn thêm (các lần bấm phím sau lần đầu) khi dòng ĐẦU của SP còn chờ máy chủ trả thông tin
+    // — bấm nhanh 2-3 lần vẫn ra 1 dòng số lượng 2-3 (hoặc 2-3 bao/thùng), không ra 2-3 dòng.
+    var stkPending = {};
+
+    /* ---- Công tắc "Đặt theo bao/thùng" (bước nhảy quy cách bao bì ngoài – BBN), CHỈ có ở màn Đặt hàng nhà máy ----
+       Bật: mỗi lần bấm Enter/Tab ở ô tìm kho cộng 1 bao/thùng = data-step của dòng tồn (outer_packaging_specifications.quantity, vd 30 gói/bao
+       -> 30, 60, 90…); SP chưa có quy cách (data-step 0) vẫn +1 đơn vị. Tắt (mặc định mỗi lần vào trang) hoặc màn Chỉnh sửa đơn (không có công tắc): +1.
+       Chỉ đổi lần bấm PHÍM — bấm chuột / gõ tay không bị ảnh hưởng. */
+    function stepOn() { return $('#of-step-toggle').prop('checked') === true; }
+    /** Số đơn vị mỗi lần bấm phím trên dòng tồn $src: bước nhảy BBN khi công tắc bật và SP có quy cách, ngược lại 1. */
+    function keyStep($src) {
+        if (!stepOn()) return 1;
+        var s = parseInt($src.attr('data-step'), 10);
+        return s > 0 ? s : 1;
+    }
+    $(document).on('change', '#of-step-toggle', function () {
+        $('#of-step').toggleClass('is-on', this.checked);
+        // Bấm công tắc bằng chuột xong trả con trỏ về ô tìm kho để gõ/bấm phím tiếp ngay (bấm bằng phím Space thì để nguyên).
+        if (stepByPointer) { stepByPointer = false; $('#of-stock-search').trigger('focus'); }
+    });
+    var stepByPointer = false;
+    $(document).on('pointerdown', '#of-step .of-switch, #of-step .of-step-label', function () { stepByPointer = true; });
+    $(document).on('click', function () { setTimeout(function () { stepByPointer = false; }, 0); });   // bấm xong mà không gạt được công tắc thì bỏ cờ
+    // Chú thích đầy đủ: bấm "i" mở / đóng; bấm ra ngoài hoặc Esc cũng đóng.
+    function setStepNote(open) {
+        $('#of-step-note').prop('hidden', !open);
+        $('#of-step-info').attr('aria-expanded', open ? 'true' : 'false').toggleClass('is-open', open);
+    }
+    $(document).on('click', '#of-step-info', function () { setStepNote($('#of-step-note').prop('hidden')); });
+    $(document).on('click', function (e) {
+        if (!$('#of-step-note').prop('hidden') && !$(e.target).closest('#of-step-note, #of-step-info').length) setStepNote(false);
+    });
+    $(document).on('keydown', function (e) {
+        if (e.key === 'Escape' && !$('#of-step-note').prop('hidden')) setStepNote(false);
+    });
+
+    /** Thêm 1 dòng tồn kho vào đơn. keepSearch = true (đi bằng bàn phím): KHÔNG nhảy con trỏ sang ô Số lượng; lần Enter/Tab đầu thêm dòng với
+     *  Số lượng đặt = 1 đơn vị (công tắc "Đặt theo bao/thùng" bật: 1 bao/thùng), mỗi lần bấm tiếp trên SP đó cộng thêm đúng bấy nhiêu.
+     *  Bấm chuột giữ nguyên: SP mới vào đơn với ô số lượng trống, SP đã có thì con trỏ nhảy vào ô Số lượng của nó (không đổi số). */
+    function addStockRow($src, keepSearch) {
+        var pid = $src.data('product-id');
+        if (!pid) return;
+        // Chụp vị trí dòng nguồn NGAY (trước khi chờ AJAX): gõ tiếp từ khoá làm dòng này bị ẩn thì icon bay vẫn xuất phát đúng chỗ.
+        var r = $src[0].getBoundingClientRect(), from = { left: r.left, top: r.top, width: r.width, height: r.height };
+        var step = keepSearch ? keyStep($src) : 1;   // chốt NGAY lúc bấm (công tắc có thể bị gạt giữa chừng lúc chờ máy chủ)
+        var $exist = $('#order-table tbody tr[data-product-id="' + pid + '"]');
+        if ($exist.length) {                       // đã có trong đơn -> nhấn mạnh dòng cũ (bàn phím: cộng 1 đơn vị / 1 bao-thùng)
+            if (keepSearch) bumpOrderQty($exist, step);
+            flyToOrderRow(from, $exist);
+            if (!keepSearch) $exist.find('.qt-input').focus().select();
+            return;
+        }
+        if (keepSearch) {
+            var pend = stkPending[pid];
+            if (pend && Date.now() - pend.t < 10000) { pend.n += step; return; }   // dòng đầu còn đang tải: dồn lần bấm này, tải xong mới cộng vào
+            stkPending[pid] = { n: 0, t: Date.now() };
+        }
+        $.getJSON(BASE + 'product_order_info', { product_id: pid }, function (res) {
+            var extra = 0;
+            if (keepSearch) { var p = stkPending[pid]; extra = p ? p.n : 0; delete stkPending[pid]; }
+            if (!res.ok || !res.data) return;
+            // Bàn phím: dòng mới vào với SL 1 đơn vị (hoặc 1 bao/thùng) + các lần bấm dồn trong lúc chờ; khối lượng dòng tính luôn theo số đó.
+            var q = keepSearch ? step + extra : null;
+            var $tr = appendOrderRow(res.data, false, q, q != null ? q * (parseFloat(res.data.weight_kg) || 0) : null);
+            flyToOrderRow(from, $tr);
+            scheduleInvCheck();
+        }).fail(function () { if (keepSearch) delete stkPending[pid]; });
+    }
+    $(document).on('click', '.of-stock-row', function () { addStockRow($(this), false); });
+
+    /** Icon tròn bay từ dòng tồn sang dòng trong đơn, tới nơi thì dòng đó chớp sáng.
+     *  $from: dòng tồn (jQuery) HOẶC hình chữ nhật {left, top, width, height} đã chụp sẵn. */
     function flyToOrderRow($from, $to) {
-        if (!$from || !$from.length || !$to || !$to.length) { if ($to) $to.addClass('of-row-flash'); return; }
-        var a = $from[0].getBoundingClientRect(), b = $to[0].getBoundingClientRect();
+        var a = null;
+        if ($from && $from.jquery) { if ($from.length) a = $from[0].getBoundingClientRect(); }
+        else if ($from && typeof $from.left === 'number') a = $from;
+        if (!a || !$to || !$to.length) { if ($to) $to.addClass('of-row-flash'); return; }
+        var b = $to[0].getBoundingClientRect();
         var $dot = $('<div class="app-fly-history"><i class="fa-solid fa-cart-plus"></i></div>')
             .css({ left: (a.left + a.width / 2 - 17) + 'px', top: (a.top + a.height / 2 - 17) + 'px' })
             .appendTo('body');
@@ -775,23 +927,30 @@
         // Dựng hoá đơn bằng ĐÚNG hàm mà nút "Gửi qua chat" dùng -> hai đường không bao giờ lệch.
         var payload = fillInvoicePreview();
         if (!payload) { alert('Chưa có sản phẩm để chia sẻ.'); return; }
-        // Mỗi lần mở: dựng lại chữ theo đơn hiện tại và quay về tab Hình ảnh (tab mặc định).
+        // Mỗi lần mở: dựng lại danh sách hàng theo đơn hiện tại, bỏ đoạn chào của lần trước (chọn lại có chủ ý, khỏi gửi nhầm lời chào cũ)
+        // và mở tab "Dạng chữ" (tab ưu tiên, từ 4/12/2026).
         var ta = document.getElementById('zalo-text');
         ta.value = buildOrderText(payload);
         ta.rows = Math.min(14, Math.max(6, payload.items.length + 3));
         try { ta.setSelectionRange(0, 0); } catch (e) { /* phần tử đang ẩn: bỏ qua */ }
         ta.scrollTop = 0;
-        switchZaloTab('image');
+        $('#zalo-greet').val('');
+        zgEdit = null;
+        zgRender();
+        zgSync();
+        switchZaloTab('text');
         openModal('modal-zalo');
     });
 
-    /* ----- Tab "Hình ảnh" / "Dạng chữ" của modal Share Zalo ----- */
+    /* ----- Tab "Hình ảnh" / "Dạng chữ" của modal Share Zalo -----
+       Tab "Dạng chữ" có 2 khối (đoạn chào hay dùng + form) nên hộp rộng hơn; tab "Hình ảnh" giữ nguyên khổ A4 (class is-text bật/tắt ở đây). */
     function switchZaloTab(tab) {
         $('#zalo-tabs .of-setting-tab').each(function () {
             $(this).toggleClass('active', $(this).data('ztab') === tab);
         });
         $('#zalo-pane-image').toggle(tab === 'image');
         $('#zalo-pane-text').toggle(tab === 'text');
+        $('#modal-zalo .modal-box').toggleClass('is-text', tab === 'text');
         if (tab === 'text') document.getElementById('zalo-text').focus();
     }
     $(document).on('click', '#zalo-tabs .of-setting-tab', function () {
@@ -809,8 +968,157 @@
         }).join('\n');
     }
 
+    /* ----- "Đoạn text chào hay dùng" (khối TRÁI tab Dạng chữ) — cá nhân hóa THEO USER, thêm / sửa / xóa (4/12/2026) -----
+       Danh sách lưu ở máy chủ (app_settings, xem zalo_greetings_saveAction); trang nhận bản đầu từ data-greetings của #modal-zalo.
+       Bấm 1 đoạn = CHỈ đặt lại ô "Đoạn chào" (#zalo-greet), danh sách hàng cố định #zalo-text không bị đụng tới.
+       Bản trong trang là bản gốc: mọi thay đổi cập nhật ngay rồi ghi lên máy chủ NỐI TIẾP từng lần (không chạy song song làm bản cũ ghi đè bản mới). */
+    var ZG_MAX = 30, ZG_LEN = 300;
+    var zgList = [];
+    try { zgList = $.map(JSON.parse($('#modal-zalo').attr('data-greetings') || '[]') || [], function (s) { return typeof s === 'string' ? s : null; }); } catch (e) { zgList = []; }
+    var zgEdit = null;               // null = không sửa | 'new' = đang thêm | số = đang sửa đoạn thứ i
+    var zgBusy = false, zgDirty = false;
+
+    /** Gọn 1 đoạn chào: xuống dòng chuẩn '\n', bỏ khoảng trắng thừa đầu/cuối, tối đa 300 ký tự (khớp luật máy chủ). */
+    function zgNorm(s) {
+        s = String(s == null ? '' : s).replace(/\r\n?/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/^\s+|\s+$/g, '');
+        return s.length > ZG_LEN ? s.slice(0, ZG_LEN).replace(/\s+$/, '') : s;
+    }
+    function zgPersist() {
+        if (zgBusy) { zgDirty = true; return; }
+        zgBusy = true; zgDirty = false;
+        $.post(BASE + 'zalo_greetings_save', { list: JSON.stringify(zgList) }, function (res) {
+            if (!res || !res.ok) alert((res && res.msg) || 'Chưa lưu được danh sách đoạn chào.');
+        }, 'json').fail(function () {
+            alert('Lỗi mạng/Server — chưa lưu được danh sách đoạn chào. Danh sách trên màn hình vẫn dùng được; thay đổi kế tiếp sẽ thử lưu lại.');
+        }).always(function () {
+            zgBusy = false;
+            if (zgDirty) zgPersist();
+        });
+    }
+    function zgEditorHtml(text, idx) {
+        return '<div class="zg-editor" data-i="' + idx + '">'
+             + '<textarea class="zg-edit-ta" rows="3" maxlength="' + ZG_LEN + '" placeholder="Nhập nội dung đoạn chào..." spellcheck="false">' + escHtml(text) + '</textarea>'
+             + '<div class="zg-edit-btns"><button type="button" class="zg-ed-save">Lưu</button><button type="button" class="zg-ed-cancel">Hủy</button>'
+             + '<span class="zg-edit-hint">Ctrl + Enter lưu · Esc hủy</span></div></div>';
+    }
+    /** Vẽ lại danh sách bên trái (đoạn đang dùng ở ô "Đoạn chào" được tô xanh). */
+    function zgRender() {
+        var cur = zgNorm($('#zalo-greet').val()), html = '';
+        $.each(zgList, function (i, t) {
+            if (zgEdit === i) { html += zgEditorHtml(t, i); return; }
+            html += '<div class="zg-item' + (cur !== '' && cur === t ? ' is-active' : '') + '" data-i="' + i + '" tabindex="0" role="button" title="Bấm để chèn vào đầu tin">'
+                  + '<span class="zg-text">' + escHtml(t) + '</span>'
+                  + '<span class="zg-act">'
+                  + '<button type="button" class="zg-ic zg-edit" title="Sửa đoạn này" aria-label="Sửa đoạn này"><i class="fa-solid fa-pen"></i></button>'
+                  + '<button type="button" class="zg-ic zg-del" title="Xóa đoạn này" aria-label="Xóa đoạn này"><i class="fa-solid fa-trash-can"></i></button>'
+                  + '</span></div>';
+        });
+        if (zgEdit === 'new') html += zgEditorHtml('', 'new');
+        if (!zgList.length && zgEdit !== 'new') {
+            html = '<p class="zg-empty">Chưa có đoạn chào nào. Bấm &ldquo;+ Thêm&rdquo;, hoặc gõ lời chào ở khung bên phải rồi bấm &ldquo;Lưu vào danh sách&rdquo;.</p>';
+        }
+        $('#zg-list').html(html);
+        var $ta = $('#zg-list .zg-edit-ta');
+        if ($ta.length) {
+            $ta.trigger('focus');
+            var n = $ta.val().length; try { $ta[0].setSelectionRange(n, n); } catch (e) {}
+            var el = $ta.closest('.zg-editor')[0]; if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
+        }
+    }
+    /** Đồng bộ theo nội dung ô "Đoạn chào": tô đoạn đang dùng, bật/tắt "Lưu vào danh sách" + "Bỏ chào", chỉnh chiều cao ô. */
+    function zgSync() {
+        var $g = $('#zalo-greet'), cur = zgNorm($g.val());
+        $('#zg-list .zg-item').each(function () {
+            $(this).toggleClass('is-active', cur !== '' && zgList[$(this).data('i')] === cur);
+        });
+        $('#zg-save-current').prop('disabled', cur === '' || $.inArray(cur, zgList) !== -1);
+        $('#zg-clear').prop('disabled', cur === '');
+        $g.attr('rows', Math.min(5, Math.max(2, String($g.val()).split('\n').length)));
+    }
+    function zgFlash(i) {
+        var $it = $('#zg-list .zg-item[data-i="' + i + '"]');
+        if (!$it.length) return;
+        if ($it[0].scrollIntoView) $it[0].scrollIntoView({ block: 'nearest' });
+        $it.addClass('is-flash');
+        setTimeout(function () { $it.removeClass('is-flash'); }, 1200);
+    }
+    /** Thêm 1 đoạn mới (đã gọn). Trả vị trí trong danh sách, hoặc -1 nếu không thêm được (kèm thông báo). */
+    function zgAdd(text) {
+        var at = $.inArray(text, zgList);
+        if (at !== -1) { alert('Đoạn chào này đã có trong danh sách.'); return at; }
+        if (zgList.length >= ZG_MAX) { alert('Danh sách tối đa ' + ZG_MAX + ' đoạn chào. Hãy xóa bớt đoạn ít dùng.'); return -1; }
+        zgList.push(text);
+        zgPersist();
+        return zgList.length - 1;
+    }
+    // Bấm 1 đoạn (hoặc Enter/Space khi đang chọn bằng Tab) -> chỉ đổi ĐOẠN CHÀO, giữ nguyên danh sách hàng.
+    function zgApply(i) {
+        var t = zgList[i];
+        if (t == null) return;
+        $('#zalo-greet').val(t);
+        zgSync();
+    }
+    $(document).on('click', '#zg-list .zg-item', function (e) {
+        if ($(e.target).closest('.zg-act').length) return;       // nút Sửa / Xóa có handler riêng
+        zgApply($(this).data('i'));
+    });
+    $(document).on('keydown', '#zg-list .zg-item', function (e) {
+        if (e.target !== this || (e.key !== 'Enter' && e.key !== ' ')) return;
+        e.preventDefault();
+        zgApply($(this).data('i'));
+    });
+    $(document).on('click', '#zg-add', function () { zgEdit = 'new'; zgRender(); });
+    $(document).on('click', '#zg-list .zg-edit', function () { zgEdit = $(this).closest('.zg-item').data('i'); zgRender(); });
+    $(document).on('click', '#zg-list .zg-del', function () {
+        var i = $(this).closest('.zg-item').data('i'), t = zgList[i];
+        if (t == null || !confirm('Xóa đoạn chào này?\n\n' + t)) return;
+        zgList.splice(i, 1);
+        zgPersist();
+        zgEdit = null;
+        zgRender();
+        zgSync();
+    });
+    function zgEditorSave($ed) {
+        var text = zgNorm($ed.find('.zg-edit-ta').val()), idx = $ed.data('i');
+        if (text === '') { alert('Đoạn chào đang để trống.'); $ed.find('.zg-edit-ta').trigger('focus'); return; }
+        var at;
+        if (idx === 'new') {
+            var same = $.inArray(text, zgList);
+            if (same !== -1) { alert('Đoạn chào này đã có trong danh sách.'); zgFlash(same); return; }   // giữ ô nhập để sửa lại hoặc Hủy
+            at = zgAdd(text);
+            if (at === -1) return;                               // đã thông báo (đầy danh sách); giữ ô nhập để user xóa bớt/sửa
+        } else {
+            var dup = $.inArray(text, zgList);
+            if (dup !== -1 && dup !== idx) { alert('Đoạn chào này đã có trong danh sách.'); return; }
+            zgList[idx] = text; at = idx;
+            zgPersist();
+        }
+        zgEdit = null;
+        zgRender();
+        zgSync();
+        zgFlash(at);
+    }
+    $(document).on('click', '#zg-list .zg-ed-save', function () { zgEditorSave($(this).closest('.zg-editor')); });
+    $(document).on('click', '#zg-list .zg-ed-cancel', function () { zgEdit = null; zgRender(); zgSync(); });
+    $(document).on('keydown', '#zg-list .zg-edit-ta', function (e) {
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); zgEdit = null; zgRender(); zgSync(); }
+        else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); zgEditorSave($(this).closest('.zg-editor')); }
+    });
+    // Gõ lời chào mới ngay ở khối phải rồi lưu vào danh sách (đỡ phải mở ô "+ Thêm").
+    $(document).on('click', '#zg-save-current', function () {
+        var text = zgNorm($('#zalo-greet').val());
+        if (text === '') return;
+        var at = zgAdd(text);
+        if (at === -1) return;
+        zgEdit = null; zgRender(); zgSync(); zgFlash(at);
+    });
+    $(document).on('click', '#zg-clear', function () { $('#zalo-greet').val('').trigger('focus'); zgSync(); });
+    $(document).on('input', '#zalo-greet', zgSync);
+    zgRender();
+    zgSync();
+
     /* Trong ô chữ: Alt + Enter = xuống dòng (Enter thường vẫn xuống dòng như mặc định). */
-    $(document).on('keydown', '#zalo-text', function (e) {
+    $(document).on('keydown', '#zalo-text, #zalo-greet', function (e) {
         if (e.key !== 'Enter' || !e.altKey) return;
         e.preventDefault();
         // insertText giữ được Ctrl+Z; setRangeText là đường dự phòng nếu trình duyệt không hỗ trợ.
@@ -834,9 +1142,11 @@
 
     $(document).on('click', '#btn-copy-zalo-text', function () {
         var $btn = $(this);
-        // Bỏ dòng trống đầu và khoảng trắng cuối (hay dư khi gõ lời nhắn) cho tin gọn.
-        var text = String($('#zalo-text').val() || '').replace(/\r\n?/g, '\n')
-            .replace(/^(?:[ \t]*\n)+/, '').replace(/\s+$/, '');
+        // Tin = đoạn chào (đầu tin, có thể trống) + danh sách hàng. Mỗi phần bỏ dòng trống đầu và khoảng trắng cuối (hay dư khi gõ lời nhắn) cho tin gọn;
+        // hai phần nối bằng đúng 1 dấu xuống dòng như khi trước đây gõ lời chào ở đầu ô chữ.
+        var gon = function (s) { return String(s || '').replace(/\r\n?/g, '\n').replace(/^(?:[ \t]*\n)+/, '').replace(/\s+$/, ''); };
+        var greet = gon($('#zalo-greet').val()), list = gon($('#zalo-text').val());
+        var text = greet !== '' && list !== '' ? greet + '\n' + list : greet + list;
         if (text === '') { alert('Chưa có nội dung để sao chép.'); return; }
 
         var xong = function () {
@@ -879,6 +1189,11 @@
         var $pane = $('#zalo-pane-image');
         var paneAn = $pane.css('display') === 'none';
         var paneStyleCu = $pane.attr('style') || '';
+        // Tab "Dạng chữ" (mặc định) làm hộp modal RỘNG hơn khổ A4 (class is-text) -> khung ảnh sẽ giãn theo và ảnh chụp ra khác khổ thường.
+        // Tạm bỏ class đó lúc chụp để ảnh luôn đúng khổ như khi chụp từ tab Hình ảnh.
+        var $box = $mask.find('.modal-box');
+        var boxText = $box.hasClass('is-text');
+        if (boxText) $box.removeClass('is-text');
 
         if (!dangHien) $mask.css({ display: 'flex', opacity: 0, pointerEvents: 'none' });
         if (paneAn) $pane.css('display', 'block');
@@ -889,6 +1204,7 @@
         // và #modal-zalo kẹt ở display:flex khi chụp lỗi.
         var donDep = function () {
             $(el).removeClass('of-capturing');
+            if (boxText) $box.addClass('is-text');
             if (paneAn) {
                 if (paneStyleCu) $pane.attr('style', paneStyleCu);
                 else $pane.removeAttr('style');

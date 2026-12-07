@@ -1045,6 +1045,89 @@ input:focus {
     color: var(--color-gray-500);
 }
 
+/* ---------------------------------------------------------------------------------
+   Tab "Dạng chữ" của Share Zalo — 2 KHỐI (4/12/2026):
+   TRÁI  = "Đoạn text chào hay dùng" (cá nhân hóa theo user, thêm / sửa / xóa; bấm 1 đoạn = chỉ đổi ô "Đoạn chào")
+   PHẢI  = form như cũ (ô Đoạn chào + danh sách hàng cố định + Sao chép nội dung).
+   Hộp modal rộng ra khi đang ở tab này (class is-text do switchZaloTab bật/tắt); tab Hình ảnh giữ khổ A4.
+   --------------------------------------------------------------------------------- */
+@media (min-width: 641px) {
+    #modal-zalo .modal-box.is-text { width: min(980px, 95vw); max-width: 95vw; transition: width .18s ease; }
+}
+.zalo-text-wrap {
+    display: grid;
+    grid-template-columns: minmax(230px, 300px) minmax(0, 1fr);
+    gap: 16px;
+    align-items: stretch;
+}
+.zg-side {
+    display: flex; flex-direction: column; min-width: 0;
+    padding: 10px; border: 1px solid var(--color-gray-200); border-radius: var(--radius-md);
+    background: var(--color-gray-50);
+}
+.zg-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.zg-title { font-size: 13px; font-weight: 700; color: var(--color-green-dark); }
+.zg-title i { margin-right: 4px; }
+.zg-add {
+    flex: 0 0 auto; padding: 4px 10px; border: 1px solid var(--color-green); border-radius: 8px;
+    background: #fff; color: var(--color-green-dark); font-size: 12.5px; font-weight: 600; cursor: pointer;
+    transition: background-color .15s ease;
+}
+.zg-add:hover { background: var(--color-green-soft); }
+.zg-sub { margin: 4px 0 8px; font-size: 12px; line-height: 1.4; color: var(--color-gray-500); }
+.zg-list { flex: 1 1 auto; min-height: 140px; max-height: 340px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 2px; }
+.zg-item {
+    display: flex; align-items: flex-start; gap: 6px; padding: 8px 8px 8px 10px;
+    border: 1px solid var(--color-gray-200); border-radius: 10px; background: #fff; cursor: pointer;
+    transition: border-color .15s ease, background-color .15s ease;
+}
+.zg-item:hover, .zg-item:focus-visible { border-color: var(--color-green); background: var(--color-green-soft); outline: none; }
+.zg-item.is-active { border-color: var(--color-green); background: var(--color-green-soft); box-shadow: inset 3px 0 0 var(--color-green); }
+.zg-item.is-flash { animation: zgFlash 1.2s ease; }
+@keyframes zgFlash { 0% { background: var(--color-green); } 40% { background: var(--color-green-soft); } 100% { background: #fff; } }
+.zg-text { flex: 1 1 auto; min-width: 0; font-size: 13px; line-height: 1.4; white-space: pre-wrap; word-break: break-word; color: var(--color-gray-900); }
+.zg-act { flex: 0 0 auto; display: flex; gap: 2px; opacity: 0; transition: opacity .12s ease; }
+.zg-item:hover .zg-act, .zg-item:focus-within .zg-act { opacity: 1; }
+@media (hover: none) { .zg-act { opacity: 1; } }
+.zg-ic {
+    width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px; background: transparent;
+    color: var(--color-gray-500); font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+}
+.zg-ic:hover { background: #fff; color: var(--color-green-dark); }
+.zg-del:hover { color: var(--color-red); }
+.zg-empty { margin: 4px 0; padding: 10px; font-size: 12.5px; line-height: 1.45; color: var(--color-gray-500); font-style: italic; text-align: center; }
+/* Ô sửa / thêm ngay trong danh sách */
+.zg-editor { padding: 8px; border: 1px solid var(--color-green); border-radius: 10px; background: #fff; }
+.zg-edit-ta {
+    display: block; width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--color-gray-300);
+    border-radius: 8px; font: inherit; font-size: 13px; line-height: 1.4; resize: vertical; min-height: 56px;
+}
+.zg-edit-ta:focus { outline: none; border-color: var(--color-green); }
+.zg-edit-btns { display: flex; align-items: center; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.zg-ed-save, .zg-ed-cancel { padding: 4px 12px; border-radius: 8px; font-size: 12.5px; font-weight: 600; cursor: pointer; border: 1px solid var(--color-green); }
+.zg-ed-save { background: var(--color-green); color: #fff; }
+.zg-ed-save:hover { background: var(--color-green-dark); }
+.zg-ed-cancel { background: #fff; color: var(--color-gray-700); border-color: var(--color-gray-300); }
+.zg-ed-cancel:hover { background: var(--color-gray-100); }
+.zg-edit-hint { margin-left: auto; font-size: 11.5px; color: var(--color-gray-500); }
+
+/* Khối phải */
+.zg-main { min-width: 0; display: flex; flex-direction: column; }
+.zg-greet-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.zg-greet-head label, .zg-list-label { font-size: 13px; font-weight: 700; color: var(--color-gray-700); }
+.zg-greet-head label { margin: 0; }   /* bỏ margin-bottom 8px chung của <label> để chữ "Đoạn chào" thẳng hàng với 2 nút bên phải */
+.zg-list-label { display: block; margin: 12px 0 4px; }
+.zg-greet-actions { display: inline-flex; gap: 10px; }
+.zg-link { padding: 0; border: 0; background: none; font-size: 12.5px; font-weight: 600; color: var(--color-green-dark); cursor: pointer; }
+.zg-link:hover:not(:disabled) { text-decoration: underline; }
+.zg-link:disabled { color: var(--color-gray-400, #9ca3af); cursor: not-allowed; }
+.zg-link-muted { color: var(--color-gray-500); }
+.zalo-greet { min-height: 0; }
+@media (max-width: 800px) {
+    .zalo-text-wrap { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+    .zg-list { min-height: 0; max-height: 200px; }
+}
+
 /* ============================================
    INVENTORY TABLE (Tồn thành phẩm — dạng bảng)
    ============================================ */
@@ -2344,6 +2427,9 @@ body.app-ov-open .of-cart-dropdown { display: none !important; }
 @media (max-width: 768px) {
     .of-order-view .of-ov-fields { grid-template-columns: 1fr; gap: 10px; }
     .of-order-view #order-table { min-width: 480px; }
+    /* Chân view: .app-ov-foot hard-code padding-left 450px cho máy tính (chừa cột tồn bên trái) -> trên điện thoại đẩy cả 3 nút
+       (Gửi nhà máy / Share Zalo / Gửi qua chat) trượt ra NGOÀI mép phải màn hình, không bấm được. Trả lề về 12px như view Xem đơn hàng. */
+    .of-order-view .app-ov-foot { padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px)); }
     .of-ov-totals { width: 100%; justify-content: space-between; }
     /* .wp-button trên mobile vốn xếp dọc 100% chiều ngang (modal cũ) -> ở chân view cho
        nằm ngang chia đều, tránh chiếm nửa màn hình. */
@@ -2419,6 +2505,44 @@ body.app-ov-open .of-cart-dropdown { display: none !important; }
     cursor: pointer; transition: background .15s ease;
 }
 .of-stock-row:hover { background: var(--color-green-soft); }
+/* Dòng đang tô khi điều khiển bằng BÀN PHÍM ở ô tìm cột trái (↑ ↓, Enter/Tab thêm vào đơn): nền xanh nhạt + vạch xanh bên trái, rõ hơn hover.
+   scroll-margin chừa chỗ cho tiêu đề nhóm đang dính ở đầu danh sách (khi mũi tên cuộn dòng lên sát mép trên). */
+.of-stock-row { scroll-margin-top: 32px; scroll-margin-bottom: 6px; }
+.of-stock-row.is-active { background: var(--color-green-soft); box-shadow: inset 3px 0 0 var(--color-green); }
+
+/* Công tắc "Đặt theo bao/thùng" (bước nhảy quy cách bao bì ngoài – BBN) ngay DƯỚI ô tìm kho, cột trái màn Đặt hàng nhà máy:
+   [i] nhãn ........ [công tắc]. Bấm "i" mở hộp chú thích đầy đủ (nổi đè lên đầu danh sách, không đẩy bố cục). */
+.of-ov-stock-head { position: relative; }
+.of-step { display: flex; align-items: center; gap: 6px; margin-top: 8px; padding: 0 2px; font-size: 12.5px; color: var(--color-gray-700); }
+.of-step-info {
+    flex: 0 0 auto; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%;
+    background: transparent; color: var(--color-gray-500); font-size: 15px; line-height: 1; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; transition: color .15s ease, background-color .15s ease;
+}
+.of-step-info:hover, .of-step-info.is-open { color: var(--color-green-dark); background: var(--color-green-soft); }
+/* margin:0 — CSS chung đặt margin-bottom 8px cho MỌI <label>; trong hàng flex căn giữa, phần lề đó làm nhãn + công tắc nhích LÊN 4px còn nút "i" (không có lề) nằm thấp hơn. */
+/* padding-bottom 3px: khung dòng chữ dư chỗ phía trên cho dấu tiếng Việt nên chữ thường (x-height) nằm thấp hơn tâm hộp ~1,5px; đẩy chữ lên để tâm chữ trùng tâm icon + công tắc. */
+.of-step-label { flex: 1 1 auto; min-width: 0; margin: 0; padding-bottom: 3px; cursor: pointer; user-select: none; transition: color .15s ease; }
+.of-step.is-on .of-step-label { color: var(--color-green-dark); font-weight: 600; }
+.of-switch { position: relative; display: inline-block; flex: 0 0 auto; width: 34px; height: 20px; margin: 0; }
+.of-switch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; z-index: 1; }
+.of-switch-track { position: absolute; inset: 0; border-radius: 20px; background: #cbd5e1; transition: background-color .15s ease; }
+.of-switch-track::before {
+    content: ''; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%;
+    background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .3); transition: transform .15s ease;
+}
+.of-switch input:checked + .of-switch-track { background: var(--color-green); }
+.of-switch input:checked + .of-switch-track::before { transform: translateX(14px); }
+.of-switch input:focus-visible + .of-switch-track { outline: 2px solid var(--color-green); outline-offset: 2px; }
+.of-step-note {
+    position: absolute; left: 0; right: 0; top: 100%; margin-top: 4px; z-index: 6;
+    padding: 10px 12px; background: #fff; border: 1px solid var(--color-gray-300); border-radius: 10px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .14); font-size: 12.5px; line-height: 1.45; color: var(--color-gray-900);
+}
+.of-step-note[hidden] { display: none; }
+.of-step-note-sub { color: var(--color-gray-500); font-weight: 400; }
+.of-step-note ul { margin: 6px 0 0; padding-left: 16px; }
+.of-step-note li { margin: 3px 0; }
 .of-stock-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .of-stock-name b { color: var(--color-green-dark); }
 .of-stock-lead {
@@ -2470,7 +2594,7 @@ body.app-ov-open .of-cart-dropdown { display: none !important; }
 .qt-input {
     width: 74px;
     text-align: center;
-    border: 1px solid transparent;
+    border: 1px solid var(--color-gray-200);   /* 4/12/2026: viền NHẸ hiện sẵn cho mọi ô "Số lượng đặt" (trước chỉ hiện khi rê chuột/nhập) */
     background: transparent;
     transition: border-color .15s ease, background-color .15s ease;
 }
@@ -2503,11 +2627,14 @@ body.app-ov-open .of-cart-dropdown { display: none !important; }
 }
 #order-table tbody tr.of-row-flash { animation: ofRowFlash 1.2s ease; }
 
-/* Xóa dòng: mờ dần + thu chiều cao thay vì biến mất đột ngột. */
+/* Xóa dòng (nút thùng rác): mờ dần + trượt XUỐNG dưới rồi mới gỡ khỏi bảng, thay vì biến mất đột ngột.
+   Trước 4/12/2026 dòng trượt sang PHẢI (translateX 14px): bảng đang vừa khít bề ngang khung cuộn nên phần trượt ra ngoài mép phải
+   làm khung sinh thanh cuộn ngang chớp lên rồi tắt. Trượt theo chiều dọc không đụng tới bề ngang nên không còn cuộn ngang. */
 #order-table tbody tr.is-vanishing {
     opacity: 0;
-    transform: translateX(14px);
+    transform: translateY(12px);
     transition: opacity .24s ease, transform .24s ease;
+    pointer-events: none;      /* đang gỡ: bấm tiếp không nhắm nhầm vào dòng sắp mất */
 }
 
 /* ---- Tình hình đơn hàng dạng FAQ (đơn > 10 SP) ---- */

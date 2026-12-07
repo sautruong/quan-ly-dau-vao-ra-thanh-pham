@@ -415,14 +415,18 @@ function sf_get_recent_purchase_quantities($customer_id, $limit_rows = 4000)
  */
 function sf_search_out_of_stock($keyword)
 {
+    pack_heal_outer_specs();   // điền quy cách (chữ -> bảng cấu trúc) cho SP còn trống, 1 lần/request
     $keyword = escape_string($keyword);
+    // qt_ops = số đơn vị / 1 bao bì ngoài (quy cách BBN): công tắc "Đặt theo bao/thùng" của màn Đặt hàng nhà máy lấy làm bước nhảy khi bấm Enter/Tab.
     $sql = "SELECT p.id AS product_id,
                    COALESCE(NULLIF(p.common_product_name, ''), p.product_name) AS product_name,
                    COALESCE(NULLIF(p.unit, ''), pib.unit) AS unit,
-                   COALESCE(fgi.quantity, 0) AS qt_fgi
+                   COALESCE(fgi.quantity, 0) AS qt_fgi,
+                   COALESCE(ops.quantity, 0) AS qt_ops
             FROM products p
             LEFT JOIN product_info_basic pib ON pib.product_id = p.id
             LEFT JOIN finished_goods_inventory fgi ON fgi.product_id = p.id
+            LEFT JOIN outer_packaging_specifications ops ON ops.product_id = p.id
             WHERE (p.product_name LIKE '%$keyword%'
                    OR p.common_product_name LIKE '%$keyword%'
                    OR p.product_code LIKE '%$keyword%')
@@ -432,6 +436,7 @@ function sf_search_out_of_stock($keyword)
     $rows = db_fetch_array($sql) ?: [];
     foreach ($rows as &$r) {
         $r['qt_fgi'] = (int) $r['qt_fgi'];
+        $r['qt_ops'] = max(0, (int) $r['qt_ops']);
     }
     unset($r);
     return $rows;
@@ -613,6 +618,72 @@ function sf_set_hidden_cols($user_id, $cols)
         db_insert('app_settings', ['setting_key' => $full, 'setting_value' => $val]);
     }
     return true;
+}
+
+/**
+ * ĐOẠN CHÀO HAY DÙNG của tab "Dạng chữ" (modal Share Zalo) — cá nhân hóa THEO USER, thêm/sửa/xóa được (4/12/2026).
+ * Lưu JSON mảng chuỗi ở app_settings 'sell_factory.zalo_greetings.<uid>'. Chưa từng lưu -> null (view dùng bộ mẫu mặc định bên dưới);
+ * đã lưu danh sách rỗng -> [] (user chủ động xóa hết) và KHÔNG nạp lại bộ mẫu.
+ */
+function sf_default_zalo_greetings()
+{
+    return ['Anh ơi xíu em ghé lấy hàng này ạ', 'Anh ơi mai em bốc xe tải list này nhanh'];
+}
+
+/** Làm sạch danh sách đoạn chào: bỏ trống/trùng, gọn dòng, tối đa 30 đoạn × 300 ký tự. Trả mảng chuỗi (đã đánh lại chỉ số). */
+function sf_clean_zalo_greetings($list)
+{
+    $out = [];
+    foreach ((array) $list as $s) {
+        if (!is_string($s)) continue;
+        $s = str_replace(["\r\n", "\r"], "\n", $s);
+        $s = trim(preg_replace("/[ \t]+\n/", "\n", $s));          // bỏ khoảng trắng thừa cuối dòng + đầu/cuối đoạn
+        $s = function_exists('mb_substr') ? mb_substr($s, 0, 300, 'UTF-8') : substr($s, 0, 300);
+        $s = rtrim($s);
+        if ($s === '' || in_array($s, $out, true)) continue;
+        $out[] = $s;
+        if (count($out) >= 30) break;
+    }
+    return $out;
+}
+
+/** Danh sách đoạn chào đã lưu của user; null nếu user CHƯA TỪNG lưu. */
+function sf_get_zalo_greetings($user_id)
+{
+    $user_id = (int) $user_id;
+    if ($user_id <= 0) return null;
+    sf_ensure_settings_table();
+    $key = escape_string('sell_factory.zalo_greetings.' . $user_id);
+    $row = db_fetch_row("SELECT setting_value FROM app_settings WHERE setting_key = '$key' LIMIT 1");
+    if (!$row || $row['setting_value'] === null || $row['setting_value'] === '') return null;
+    $data = json_decode($row['setting_value'], true);
+    return is_array($data) ? sf_clean_zalo_greetings($data) : null;
+}
+
+/** Danh sách đoạn chào dùng để HIỂN THỊ: đã lưu thì lấy đã lưu, chưa lưu thì bộ mẫu mặc định. */
+function sf_zalo_greetings_for_user($user_id)
+{
+    $g = sf_get_zalo_greetings($user_id);
+    return $g === null ? sf_default_zalo_greetings() : $g;
+}
+
+/** Ghi lại danh sách đoạn chào của user. Trả mảng đã làm sạch (để giao diện đồng bộ), hoặc false nếu chưa đăng nhập. */
+function sf_set_zalo_greetings($user_id, $list)
+{
+    $user_id = (int) $user_id;
+    if ($user_id <= 0) return false;
+    sf_ensure_settings_table();
+    $clean = sf_clean_zalo_greetings($list);
+    $full  = 'sell_factory.zalo_greetings.' . $user_id;
+    $fk    = escape_string($full);
+    $val   = json_encode($clean, JSON_UNESCAPED_UNICODE);
+    $exists = db_num_rows("SELECT 1 FROM app_settings WHERE setting_key = '$fk'") > 0;
+    if ($exists) {
+        db_update('app_settings', ['setting_value' => $val], "setting_key = '$fk'");
+    } else {
+        db_insert('app_settings', ['setting_key' => $full, 'setting_value' => $val]);
+    }
+    return $clean;
 }
 
 /**

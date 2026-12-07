@@ -39,6 +39,7 @@ if (!function_exists('home_launcher_view_icon')) {
             'admin_factory.supplier_payment_history'           => 'clock-rotate-left',
             // Bán hàng - nhà máy
             'sell_factory.order_factory'                       => 'warehouse',
+            'sell_factory.order_place'                         => 'cart-shopping',
             'sell_factory.production_forecast'                 => 'calendar-days',
             'sell_factory.order_history'                       => 'clock-rotate-left',
             // Báo cáo / tồn kho

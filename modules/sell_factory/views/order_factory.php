@@ -8,6 +8,8 @@ $product_groups = isset($product_groups) ? $product_groups : [];
 $categories     = isset($categories) && is_array($categories) ? $categories : [];
 $history        = isset($history) ? $history : ['rows' => [], 'total_pages' => 0, 'page' => 1];
 $last_branch    = isset($last_branch) && is_array($last_branch) ? $last_branch : null;
+// Mục menu "Đặt hàng nhà máy" (action order_place): view đặt hàng hiện sẵn khi tải trang. Vào từ "Tồn thành phẩm nhà máy" thì false (như cũ).
+$open_order     = !empty($open_order);
 
 /* ----- Gom nhóm theo tên để tách "TRÀ" và 4 nhóm còn lại ----- */
 $by_name = [];
@@ -95,7 +97,7 @@ if (!function_exists('of_render_product')) {
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 </head>
 
-<body>
+<body<?= $open_order ? ' class="app-ov-open"' : '' ?>>
     <div id="wrapper">
         <?php get_sidebar('app'); ?>
         <?php get_header('app'); ?>

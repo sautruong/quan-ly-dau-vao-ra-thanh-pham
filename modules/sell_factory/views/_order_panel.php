@@ -2,7 +2,8 @@
 /**
  * PARTIAL — View chồng lên "Đơn hàng" (khung .app-ov-* của app_shell.css).
  * Dùng CHUNG 2 nơi, cùng markup + cùng JS (public/js/sell-factory/order-factory.js):
- *   - sell_factory/order_factory : đơn đang soạn ("Đơn hiện tại")
+ *   - sell_factory/order_factory : đơn đang soạn — tiêu đề "Đặt hàng nhà máy" (trước 4/12/2026 gọi là "Đơn hiện tại"); mở từ giỏ hàng
+ *                                  của "Tồn thành phẩm nhà máy", HOẶC hiện sẵn khi vào mục menu "Đặt hàng nhà máy" (action order_place)
  *   - sell_factory/order_history : sửa 1 đơn đã gửi ("Chỉnh sửa đơn hàng")
  * Khác nhau chỉ ở tiêu đề + nút chân view, JS tự đổi theo window.OF_PANEL.mode.
  *
@@ -10,6 +11,7 @@
  *   $product_groups : nhóm sản phẩm còn tồn (cột trái)
  *   $last_branch    : ['id','name','short'] hoặc null
  *   $panel_mode     : 'order' (mặc định) | 'edit'
+ *   $open_order     : (tuỳ chọn) true = view hiện sẵn khi tải trang — chỉ có nghĩa ở chế độ 'order'
  */
 $product_groups = isset($product_groups) && is_array($product_groups) ? $product_groups : [];
 $last_branch    = isset($last_branch) && is_array($last_branch) ? $last_branch : null;
@@ -19,13 +21,15 @@ $panel_edit     = ($panel_mode === 'edit');
 $hidden_cols  = isset($hidden_cols) && is_array($hidden_cols) ? $hidden_cols : [];
 $hideWeight   = in_array('weight', $hidden_cols, true);
 $hideStock    = in_array('stock', $hidden_cols, true);
+// Vào từ mục menu "Đặt hàng nhà máy" (order_place): view hiện sẵn ngay khi tải trang (khỏi chớp lưới tồn rồi mới mở). Vào từ giỏ / order_history: ẩn như cũ.
+$panel_open   = !$panel_edit && !empty($open_order);
 ?>
-<div class="app-ov-view of-order-view" id="of-order-view" style="display:none;" data-mode="<?= $panel_edit ? 'edit' : 'order' ?>"
+<div class="app-ov-view of-order-view" id="of-order-view"<?= $panel_open ? ' data-open="1"' : ' style="display:none;"' ?> data-mode="<?= $panel_edit ? 'edit' : 'order' ?>"
      data-hidden-cols="<?= htmlspecialchars(implode(',', $hidden_cols), ENT_QUOTES, 'UTF-8') ?>">
     <div class="app-ov-head">
         <h2 class="app-ov-title">
             <i class="fa-solid <?= $panel_edit ? 'fa-pen-to-square' : 'fa-cart-shopping' ?>"></i>
-            <span id="of-order-title"><?= $panel_edit ? 'Chỉnh sửa đơn hàng' : 'Đơn hiện tại' ?></span>
+            <span id="of-order-title"><?= $panel_edit ? 'Chỉnh sửa đơn hàng' : 'Đặt hàng nhà máy' ?></span>
         </h2>
         <button type="button" class="app-ov-close" id="of-order-close"
                 title="<?= $panel_edit ? 'Đóng, về Lịch sử đặt hàng' : 'Đóng, về Tồn thành phẩm nhà máy' ?>">&times;</button>
@@ -38,9 +42,33 @@ $hideStock    = in_array('stock', $hidden_cols, true);
             <div class="of-ov-stock-head">
                 <div class="of-ov-stock-search">
                     <i class="fa-solid fa-magnifying-glass"></i>
-                    <input type="text" id="of-stock-search" autocomplete="off" placeholder="Tìm sản phẩm trong kho...">
+                    <input type="text" id="of-stock-search" autocomplete="off" placeholder="Tìm sản phẩm trong kho..." title="↑ ↓ chọn dòng · Enter hoặc Tab thêm vào đơn (lần đầu SL 1, bấm tiếp mỗi lần +1) — từ khoá tự bôi đen để gõ tiếp">
                     <button type="button" class="of-input-clear" data-clear="of-stock-search" title="Xóa từ khóa">&times;</button>
                 </div>
+                <?php if (!$panel_edit): ?>
+                <!-- CÔNG TẮC "Đặt theo bao/thùng" = bước nhảy quy cách bao bì ngoài (BBN) — CHỈ ở màn Đặt hàng nhà máy (không có ở Chỉnh sửa đơn).
+                     Đặt NGAY DƯỚI ô tìm kho vì nó đổi cách tính của phím Enter/Tab ở chính ô đó. Mỗi lần vào trang luôn TẮT:
+                     không lưu trạng thái, autocomplete="off" chặn trình duyệt khôi phục công tắc cũ khi tải lại trang. -->
+                <div class="of-step" id="of-step">
+                    <button type="button" class="of-step-info" id="of-step-info" aria-expanded="false" aria-controls="of-step-note" title="Xem chú thích" aria-label="Chú thích: Đặt theo bao/thùng">
+                        <i class="fa-solid fa-circle-info"></i>
+                    </button>
+                    <label class="of-step-label" for="of-step-toggle">Đặt theo bao/thùng</label>
+                    <label class="of-switch">
+                        <input type="checkbox" id="of-step-toggle" role="switch" autocomplete="off">
+                        <span class="of-switch-track"></span>
+                    </label>
+                    <div class="of-step-note" id="of-step-note" role="note" hidden>
+                        <b>Đặt theo bao/thùng</b> <span class="of-step-note-sub">(bước nhảy quy cách bao bì ngoài – BBN)</span>
+                        <ul>
+                            <li><b>Tắt</b> (mặc định mỗi lần vào trang): mỗi lần bấm Enter hoặc Tab ở ô tìm kho thêm <b>1 đơn vị</b> (1 gói, 1 chai…).</li>
+                            <li><b>Bật</b>: mỗi lần bấm thêm <b>1 bao/thùng</b> theo quy cách bao bì ngoài của sản phẩm. Ví dụ Hồng Trà Bá Tước 1Kg quy cách 30 gói/bao: bấm lần 1 = 30, lần 2 = 60, lần 3 = 90, 120…</li>
+                            <li>Sản phẩm chưa có quy cách bao bì ngoài vẫn thêm <b>1 đơn vị</b> mỗi lần.</li>
+                            <li>Chỉ tác dụng khi bấm Enter / Tab ở ô tìm kho. Bấm chuột vào sản phẩm hoặc gõ số tay không bị ảnh hưởng.</li>
+                        </ul>
+                    </div>
+                </div>
+                <?php endif; ?>
             </div>
             <div class="of-ov-stock-list" id="of-ov-stock-list">
                 <?php foreach ($product_groups as $g): ?>
@@ -50,7 +78,7 @@ $hideStock    = in_array('stock', $hidden_cols, true);
                         <?php foreach ($g['products'] as $p):
                             $skey = htmlspecialchars(mb_strtolower((string) $p['product_name'], 'UTF-8'), ENT_QUOTES, 'UTF-8');
                         ?>
-                            <div class="of-stock-row" data-product-id="<?= (int) $p['product_id'] ?>" data-search="<?= $skey ?>"
+                            <div class="of-stock-row" data-product-id="<?= (int) $p['product_id'] ?>" data-search="<?= $skey ?>" data-step="<?= max(0, (int) ($p['qt_ops'] ?? 0)) ?>"
                                  title="<?= htmlspecialchars((string) $p['product_name'] . ' — tồn ' . (string) $p['inventory_text'] . ' (bấm để thêm vào đơn)', ENT_QUOTES, 'UTF-8') ?>">
                                 <span class="of-stock-name"><?= htmlspecialchars((string) $p['product_name'], ENT_QUOTES, 'UTF-8') ?>
                                     <b>- <?= (int) $p['qt_fgi'] ?></b></span>

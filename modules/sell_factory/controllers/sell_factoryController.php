@@ -15,6 +15,20 @@ function construct()
  * ------------------------------------------------------------------ */
 function order_factoryAction()
 {
+    sf_render_order_factory(false);
+}
+
+/* "Đặt hàng nhà máy" (mục menu riêng, 4/12/2026): CHÍNH trang order_factory nhưng mở sẵn view đặt hàng (trước đây gọi là "Đơn hiện tại").
+   Đi từ Tồn thành phẩm nhà máy › bấm giỏ › Đơn hàng hiện tại vẫn mở đúng view đó như cũ. Khác action để có dòng riêng trong
+   tbl_views (menu sidebar + Phân quyền), xem permission_ensure_static_views(). */
+function order_placeAction()
+{
+    sf_render_order_factory(true);
+}
+
+/** Dựng trang order_factory. $open_order = true: view đặt hàng (_order_panel.php) hiện sẵn ngay khi tải trang, không chờ bấm giỏ. */
+function sf_render_order_factory($open_order)
+{
     // Lưới tồn: toàn bộ sản phẩm còn tồn, nhóm theo danh mục (render full).
     $product_groups = sf_get_products_grouped_by_category();
     $categories     = sf_get_all_categories();
@@ -35,6 +49,9 @@ function order_factoryAction()
         // Cột "Khối lượng (kg)"/"Tồn nhà máy" đang ẩn tạm — cá nhân hóa theo user, giữ nguyên
         // qua các lần vào lại trang (xem _order_panel.php + save_hidden_colsAction).
         'hidden_cols' => sf_get_hidden_cols($uid),
+        'open_order'  => (bool) $open_order,
+        // Đoạn chào hay dùng của tab "Dạng chữ" (Share Zalo) — cá nhân hóa theo user (xem _zalo_modal.php + zalo_greetings_saveAction).
+        'zalo_greetings' => sf_zalo_greetings_for_user($uid),
     ]);
 }
 
@@ -57,6 +74,8 @@ function order_historyAction()
         'page_title' => 'Lịch Sử đặt hàng nhà máy',
         // Cùng cài đặt ẩn cột với "Đơn hiện tại" (chung 1 panel, chung 1 user).
         'hidden_cols' => sf_get_hidden_cols($uid),
+        // Modal Share Zalo dùng chung với order_factory -> cùng danh sách đoạn chào của user.
+        'zalo_greetings' => sf_zalo_greetings_for_user($uid),
     ]);
 }
 
@@ -155,6 +174,19 @@ function save_hidden_colsAction()
     $cols = array_filter(array_map('trim', explode(',', $raw)));
     $ok   = sf_set_hidden_cols(sf_current_user_id(), $cols);
     echo json_encode(['ok' => $ok], JSON_UNESCAPED_UNICODE);
+}
+
+/* AJAX: lưu danh sách "Đoạn text chào hay dùng" (tab Dạng chữ của Share Zalo) của user hiện tại — cá nhân hóa theo user.
+   POST list = JSON mảng chuỗi (TOÀN BỘ danh sách sau khi thêm/sửa/xóa). Trả danh sách đã làm sạch để giao diện đồng bộ. */
+function zalo_greetings_saveAction()
+{
+    header('Content-Type: application/json; charset=utf-8');
+    $uid = sf_current_user_id();
+    if ($uid <= 0) { echo json_encode(['ok' => false, 'msg' => 'Chưa đăng nhập.'], JSON_UNESCAPED_UNICODE); return; }
+    $list = json_decode(isset($_POST['list']) ? (string) $_POST['list'] : '', true);
+    if (!is_array($list)) { echo json_encode(['ok' => false, 'msg' => 'Dữ liệu không hợp lệ.'], JSON_UNESCAPED_UNICODE); return; }
+    $clean = sf_set_zalo_greetings($uid, $list);
+    echo json_encode(['ok' => $clean !== false, 'list' => $clean === false ? [] : $clean], JSON_UNESCAPED_UNICODE);
 }
 
 /* ------------------------------------------------------------------

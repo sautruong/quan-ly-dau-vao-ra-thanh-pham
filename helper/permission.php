@@ -189,6 +189,15 @@ function permission_ensure_static_views()
          ('sell_factory', 'sell_factory', 'order_history',       'Lịch sử đặt hàng',  'BÁN HÀNG - NHÀ MÁY', 72, 1)"
     );
 
+    /* "Đặt hàng nhà máy" (4/12/2026): view "Đơn hiện tại" của order_factory được đưa ra thành MỤC MENU riêng, mở thẳng view đặt hàng
+       (không phải đi Tồn thành phẩm nhà máy › bấm giỏ). Cùng trang với order_factory nhưng khác action (order_place) để có dòng riêng
+       trong danh mục + trang Phân quyền. sort 71 trùng "KHSX dự kiến" nhưng id lớn hơn nên theo ORDER BY sort, id nó đứng ngay SAU
+       "KHSX dự kiến" và TRƯỚC "Lịch sử đặt hàng" (72) — không phải sửa dòng cũ nào. Admin thấy ngay; user thường phải được gán view này. */
+    db_query(
+        "INSERT IGNORE INTO tbl_views (module, controller, action, label, group_label, sort, is_active)
+         VALUES ('sell_factory', 'sell_factory', 'order_place', 'Đặt hàng nhà máy', 'BÁN HÀNG - NHÀ MÁY', 71, 1)"
+    );
+
     /* Mua hàng — "Hình ảnh mua hàng" (30/11/2026): ảnh/hóa đơn chụp theo nhà cung cấp + ngày, đồng bộ 2 chiều với "Nhập mua hàng
        hóa" và "Nhập thu chi". group_label 'NHẬP NGUYÊN VẬT LIỆU' là nhóm MUA HÀNG (xem permission_group_display_label). Đăng ký ở đây
        để view có mặt ở màn Phân quyền ngay, không phải chờ ai mở trang lần đầu. Admin thấy luôn; user thường phải được gán view. */
