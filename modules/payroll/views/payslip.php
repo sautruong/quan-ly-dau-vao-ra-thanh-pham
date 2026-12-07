@@ -137,6 +137,23 @@ $read_only = !empty($read_only);
         </div>
     </div>
 
+    <!-- Modal chọn tài khoản nhận bảng lương qua web (lần đầu, hoặc khi đổi) -->
+    <div class="py-modal-backdrop" id="pyWebModal">
+        <div class="py-modal">
+            <div class="py-modal-header" id="pyWebModalTitle">Gửi bảng lương lên app</div>
+            <div class="py-modal-body">
+                <p class="py-web-warn" id="pyWebModalWarn" style="display:none;"></p>
+                <p class="py-web-hint">Chọn đúng tài khoản đăng nhập của nhân viên này. Chỉ tài khoản được chọn mới xem được bảng lương; hệ thống nhớ cho các tháng sau.</p>
+                <select class="py-web-select" id="pyWebModalUser" aria-label="Tài khoản nhận"></select>
+                <p class="py-web-hint" id="pyWebModalNote">Nội dung gửi là bản đã Lưu của tháng này.</p>
+            </div>
+            <div class="py-modal-footer">
+                <button type="button" class="py-btn py-btn-outline" id="pyWebModalCancelBtn">Hủy</button>
+                <button type="button" class="py-btn" id="pyWebModalSendBtn"><i class="fa-solid fa-mobile-screen"></i> Gửi web</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Modal điều chỉnh sản lượng (cộng/trừ tạm do lệch nhập liệu sản xuất) -->
     <div class="py-modal-backdrop" id="pyAdjustModal">
         <div class="py-modal">

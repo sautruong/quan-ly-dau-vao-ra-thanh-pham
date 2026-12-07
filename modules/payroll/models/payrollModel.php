@@ -935,10 +935,16 @@ function py_calc_employee_month(array $employee, $year, $month, array $overrides
     $o_base = round($i * $u * $seniority_coeff);
     // Quy đổi theo chuyên cần:
     //  - Từ tháng 10/2026 (py_kpi_attendance_rule_v2): off <= 1 ngày -> giữ NGUYÊN o_base;
-    //    off > 1 ngày -> o_base * (b-1)/b (VD tháng 10/2026 b=27 => 26/27).
+    //    off > 1 ngày -> Nhân viên sản xuất: o_base * c / b (c = số ngày đi làm — chốt 7/12/2026,
+    //                    VD đi làm 22,5 trên 25 ngày công: o_base * 22,5 / 25);
+    //                    Trưởng phòng: o_base * (b-1)/b.
     //  - Các tháng trước đó: giữ công thức cũ o_base * c / b (không đổi số liệu đã chi).
+    // PHẢI đồng bộ với openKpiExplain() trong public/js/payroll/payslip.js.
     if (py_kpi_attendance_rule_v2($year, $month)) {
-        $o = $b > 0 ? ($g > 1 ? round($o_base * ($b - 1) / $b) : $o_base) : 0.0;
+        if ($b <= 0)                   $o = 0.0;
+        elseif ($g <= 1)               $o = $o_base;
+        elseif ($jt_norm === 'nhan_vien') $o = round($o_base * $c / $b);
+        else                           $o = round($o_base * ($b - 1) / $b);
     } else {
         $o = $b > 0 ? round($o_base * $c / $b) : 0.0;
     }

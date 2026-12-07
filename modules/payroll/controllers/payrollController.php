@@ -14,6 +14,38 @@ require_once __DIR__ . '/../../../libraries/sendmail.php';
 function construct()
 {
     load_model('payroll');
+    load_model('payslipWeb');
+    py_access_guard();
+}
+
+/**
+ * Chặn quyền cho MỌI action của module Lương (7/12/2026).
+ * permission_guard() chỉ chặn các trang có trong tbl_views, không chặn action AJAX, nên module này tự chặn:
+ * phải là admin hoặc được cấp đúng trang chứa action. Mặc định đòi quyền "Bảng lương"
+ * (action mới thêm mà quên khai báo thì cũng bị khóa, không bị hở).
+ * Riêng my_payslip tự lọc theo tài khoản đang đăng nhập nên không đòi quyền bảng lương.
+ */
+function py_access_guard()
+{
+    $action = get_action();
+    if ($action === 'my_payslip') return;
+
+    $timesheet_actions = [
+        'timesheet', 'timesheet_grid', 'set_timesheet_mark', 'set_holiday_column',
+        'off_reasons_list', 'off_reason_save', 'off_reason_delete',
+    ];
+    $need = in_array($action, $timesheet_actions, true) ? 'timesheet' : 'payslip';
+
+    $user = permission_current_user();
+    if (permission_is_admin($user)) return;
+    $view = permission_find_view('payroll', 'payroll', $need);
+    if ($view && $user && permission_user_has_view((int) $user['id'], (int) $view['id'])) return;
+
+    if ($action === 'payslip' || $action === 'timesheet') {
+        permission_forbidden($view['label'] ?? 'Lương');
+    }
+    http_response_code(403);
+    py_json(['success' => false, 'message' => 'Bạn không có quyền xem dữ liệu lương.']);
 }
 
 /** Trả JSON sạch (UTF-8, không escape unicode). */
@@ -287,6 +319,79 @@ function send_payslip_emailAction()
     if ($eid <= 0) py_json(['success' => false, 'message' => 'Thiếu employee_id.']);
     $result = py_send_payslip_email($eid, $y, $m);
     py_json($result);
+}
+
+/* ============================================================
+ *  Gửi bảng lương qua WEB + trang nhân viên tự xem
+ * ============================================================ */
+
+/** Trạng thái gửi web của tháng + danh sách tài khoản để chọn (cho bảng lương của quản lý). */
+function web_statusAction()
+{
+    [$y, $m] = py_req_year_month();
+    py_json(['success' => true, 'year' => $y, 'month' => $m] + pyw_status($y, $m));
+}
+
+function send_payslip_webAction()
+{
+    permission_require_can_edit('payroll', 'payroll', 'payslip');
+    $eid = (int) ($_POST['employee_id'] ?? 0);
+    [$y, $m] = py_req_year_month();
+    if ($eid <= 0) py_json(['success' => false, 'message' => 'Thiếu employee_id.']);
+    py_json(pyw_send(
+        $eid, $y, $m,
+        (int) ($_POST['user_id'] ?? 0),
+        py_current_user_id(),
+        !empty($_POST['confirm_saved'])
+    ));
+}
+
+/** Thu hồi phiếu đã gửi lên app (chỉ trong 24 giờ kể từ lúc gửi — model tự chặn). */
+function recall_payslip_webAction()
+{
+    permission_require_can_edit('payroll', 'payroll', 'payslip');
+    $eid = (int) ($_POST['employee_id'] ?? 0);
+    [$y, $m] = py_req_year_month();
+    if ($eid <= 0) py_json(['success' => false, 'message' => 'Thiếu employee_id.']);
+    py_json(pyw_recall($eid, $y, $m, py_current_user_id()));
+}
+
+/**
+ * Trang "Bảng lương của tôi" (thiết kế cho điện thoại). Chỉ đọc bản đã gửi của ĐÚNG nhân viên gắn với tài khoản
+ * đang đăng nhập — không nhận employee_id từ URL. Lịch sử chỉ gồm các tháng đã gửi (chưa bị thu hồi).
+ */
+function my_payslipAction()
+{
+    $eid = pyw_employee_of_user(py_current_user_id());
+    $history = pyw_history($eid);
+    $pending = pyw_pending_months($eid);
+
+    $y = (int) ($_GET['year'] ?? 0);
+    $m = (int) ($_GET['month'] ?? 0);
+    $at = null;
+    foreach ($history as $i => $row) {
+        if ($row['year'] === $y && $row['month'] === $m) { $at = $i; break; }
+    }
+
+    // Mở đúng tháng vừa bị thu hồi (vd bấm thông báo cũ): nói rõ, không lặng lẽ nhảy sang tháng khác.
+    $asked_pending = false;
+    foreach ($pending as $p) {
+        if ((int) $p['year'] === $y && (int) $p['month'] === $m) { $asked_pending = true; break; }
+    }
+    if ($at === null && !$asked_pending && $history) $at = 0;
+
+    if ($at !== null) {
+        pyw_mark_viewed($history[$at]['id']);
+        if (empty($history[$at]['viewed_at'])) $history[$at]['viewed_at'] = pyw_now();
+    }
+
+    // Dữ liệu lương: không cho trình duyệt / proxy giữ bản sao.
+    header('Cache-Control: no-store, private, max-age=0');
+    load_view('my_payslip', [
+        'history' => $history,
+        'at'      => $at,
+        'pending' => $pending,
+    ]);
 }
 
 function save_settingAction()

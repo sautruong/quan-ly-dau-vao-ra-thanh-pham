@@ -493,6 +493,24 @@
 .py-email-btn:disabled { opacity: .5; cursor: not-allowed; }
 .py-email-bulk-btn { margin-top: 5px; font-weight: 600; }
 
+/* Gửi qua web (nhân viên xem trong app) */
+.py-send-btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; }
+.py-web-btn { background: #1d4ed8; }
+.py-web-btn:hover { background: #2563eb; }
+.py-web-recall { background: #fff; color: #b91c1c; border: 1px solid #dc2626; padding: 4px 9px; }
+.py-web-recall:hover { background: #fef2f2; }
+.py-web-adjust { background: #b45309; }
+.py-web-adjust:hover { background: #d97706; }
+.py-web-state { margin-top: 5px; font-size: 11px; line-height: 1.5; color: #6b7280; }
+.py-web-state .is-sent { color: #1d4ed8; }
+.py-web-state .is-seen { color: #096926; font-weight: 600; }
+.py-web-state .is-warn { color: #b45309; }
+.py-web-state .py-link-btn { font-size: 11px; }
+.py-web-select { width: 100%; padding: 9px 8px; border: 1px solid #c2c8d0; border-radius: 6px; font-size: 13px; }
+.py-web-hint { margin: 0 0 10px; font-size: 13px; color: #4b5563; line-height: 1.5; }
+.py-web-select + .py-web-hint { margin: 10px 0 0; }
+.py-web-warn { margin: 0 0 10px; padding: 8px 10px; border-radius: 6px; background: #fef3c7; color: #92400e; font-size: 13px; }
+
 /* Thưởng khác: icon ghi chú chỉ hiện khi hover ô (hoặc luôn hiện nếu đã có ghi chú) */
 .py-bonus-cell { position: relative; }
 .py-bonus-row1 { display: flex; align-items: center; justify-content: center; gap: 5px; }

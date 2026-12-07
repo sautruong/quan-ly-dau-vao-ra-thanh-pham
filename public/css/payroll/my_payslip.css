@@ -1,0 +1,299 @@
+/* ============================================================
+   Bảng lương của tôi — thiết kế cho ĐIỆN THOẠI trước, màn rộng thì gói giữa trang.
+   Giao diện tối: app_shell.css tự đảo màu vùng nội dung, ở đây chỉ khai màu sáng.
+   ============================================================ */
+
+.mps-content {
+    overflow-y: auto;
+    padding: 0 12px 40px;
+}
+
+.mps-page {
+    width: 100%;
+    max-width: 560px;
+    margin: 0 auto;
+    padding-top: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    color: #111827;
+    font-size: 15px;
+    line-height: 1.4;
+    font-variant-numeric: tabular-nums;
+}
+
+/* Trang là cột flex trong vùng cuộn: các khối không được co lại. */
+.mps-page > * { flex: 0 0 auto; }
+
+/* ---------- Thanh chuyển tháng (dính trên cùng khi cuộn) ---------- */
+.mps-switch {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: -6px 0 -4px;
+    padding: 6px 0;
+    border-radius: 14px;   /* giao diện tối đảo nền trắng thành tông thẻ: bo góc cho ra một thanh, không phải vệt vuông */
+    background: #fff;
+}
+.mps-switch-btn {
+    flex: 0 0 48px;
+    height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid #cbd5d0;
+    border-radius: 12px;
+    background: #fff;
+    color: #096926;
+    font-size: 16px;
+    text-decoration: none;
+}
+a.mps-switch-btn:active { background: #ecfdf3; }
+.mps-switch-btn.is-off { color: #cbd0d6; border-color: #eceef1; }
+
+.mps-switch-mid { position: relative; flex: 1 1 auto; min-width: 0; }
+.mps-switch-mid > i {
+    position: absolute;
+    right: 14px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: #096926;
+    pointer-events: none;
+}
+.mps-switch-select {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 44px;
+    margin: 0;
+    padding: 0 32px;
+    border: 2px solid #096926;
+    border-radius: 12px;
+    background: #fff;
+    color: #096926;
+    font: inherit;
+    font-size: 16px;   /* dưới 16px thì iPhone tự phóng to trang khi chạm */
+    font-weight: 700;
+    text-align: center;
+    text-align-last: center;
+    cursor: pointer;
+}
+
+/* ---------- Thẻ thực lãnh ---------- */
+.mps-hero {
+    background: linear-gradient(135deg, #096926, #128140);
+    color: #fff;
+    border-radius: 16px;
+    padding: 18px 18px 16px;
+    text-align: center;
+}
+.mps-hero-period {
+    font-size: 12px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    opacity: .85;
+}
+.mps-hero-name { margin-top: 4px; font-size: 14px; font-weight: 600; }
+.mps-hero-label { margin-top: 14px; font-size: 13px; opacity: .85; }
+.mps-hero-amount { font-size: 34px; font-weight: 800; line-height: 1.2; }
+.mps-hero-sent { margin-top: 10px; font-size: 12px; opacity: .75; }
+
+/* ---------- Báo điều chỉnh / thu hồi ---------- */
+.mps-notice {
+    display: flex;
+    gap: 10px;
+    padding: 12px 14px;
+    border: 1px solid;
+    border-radius: 12px;
+    font-size: 14px;
+}
+.mps-notice > i { margin-top: 2px; flex: 0 0 auto; }
+.mps-notice > div { flex: 1 1 auto; min-width: 0; }
+.mps-notice.is-adjust { background: #fffbeb; border-color: #fcd34d; color: #78350f; }
+.mps-notice.is-recalled { background: #eff6ff; border-color: #bfdbfe; color: #1e3a8a; }
+.mps-notice-sub { display: block; margin-top: 2px; font-size: 12.5px; }
+.mps-changes { margin: 8px 0 0; padding: 0; list-style: none; }
+.mps-changes li { padding: 4px 0; border-top: 1px dashed #fcd34d; }
+.mps-changes s { opacity: .65; }
+.mps-changes b { white-space: nowrap; }
+
+/* ---------- 4 ô nhanh ---------- */
+.mps-tiles {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+.mps-tile {
+    border: 1px solid #e5e7eb;
+    border-radius: 12px;
+    background: #fff;
+    padding: 10px 12px;
+}
+.mps-tile span { display: block; font-size: 12px; color: #6b7280; }
+.mps-tile b { display: block; margin-top: 2px; font-size: 17px; font-weight: 700; }
+
+/* ---------- Thẻ nội dung ---------- */
+.mps-card {
+    border: 1px solid #e5e7eb;
+    border-radius: 12px;
+    background: #fff;
+    padding: 4px 14px;
+}
+.mps-card-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    padding: 10px 0;
+    font-size: 15px;
+    font-weight: 700;
+    border-bottom: 1px solid #eef0f2;
+}
+.mps-plus { color: #128140; }
+.mps-minus { color: #dc2626; }
+
+.mps-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid #f1f3f5;
+}
+.mps-row:last-child { border-bottom: 0; }
+.mps-row-label { flex: 1 1 auto; min-width: 0; color: #374151; }
+.mps-row-sub { display: block; margin-top: 2px; font-size: 12px; color: #6b7280; }
+.mps-row-value { flex: 0 0 auto; font-weight: 600; text-align: right; white-space: nowrap; }
+.mps-row-total .mps-row-label,
+.mps-row-total .mps-row-value { font-weight: 800; color: #111827; }
+
+/* ---------- Dòng chốt thực lãnh ---------- */
+.mps-net {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    border: 2px solid #128140;
+    border-radius: 12px;
+    background: #ecfdf3;
+    padding: 12px 14px;
+}
+.mps-net span { font-weight: 800; }
+.mps-net small { display: block; font-size: 12px; font-weight: 400; color: #4b5563; }
+.mps-net b { font-size: 22px; font-weight: 800; color: #096926; white-space: nowrap; }
+
+/* ---------- Khối mở/đóng ---------- */
+.mps-details summary {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 48px;
+    cursor: pointer;
+    font-weight: 700;
+    list-style: none;
+    user-select: none;
+}
+.mps-details summary::-webkit-details-marker { display: none; }
+.mps-details summary > i { width: 18px; text-align: center; color: #128140; }
+.mps-details summary::after {
+    content: '';
+    width: 8px;
+    height: 8px;
+    margin-left: auto;
+    flex: 0 0 auto;
+    border-right: 2px solid #6b7280;
+    border-bottom: 2px solid #6b7280;
+    transform: rotate(45deg);
+}
+.mps-details[open] summary { border-bottom: 1px solid #eef0f2; }
+.mps-details[open] summary::after { transform: rotate(-135deg); }
+
+.mps-subhead {
+    padding: 12px 0 2px;
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: uppercase;
+    color: #6b7280;
+}
+.mps-note { margin: 0; padding: 8px 0 12px; color: #6b7280; font-size: 14px; }
+
+/* ---------- Lịch sử ---------- */
+.mps-hist-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 56px;
+    padding: 8px 0;
+    border-bottom: 1px solid #f1f3f5;
+    color: #111827;
+    text-decoration: none;
+}
+.mps-hist-row:last-child { border-bottom: 0; }
+.mps-hist-month {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 6px;
+    font-weight: 700;
+}
+.mps-hist-month small { flex: 0 0 100%; font-size: 12px; font-weight: 400; color: #6b7280; }
+.mps-hist-row > b { flex: 0 0 auto; white-space: nowrap; font-weight: 700; }
+.mps-hist-row > i { flex: 0 0 auto; font-size: 12px; color: #9ca3af; }
+.mps-hist-row.is-active .mps-hist-month,
+.mps-hist-row.is-active > b { color: #096926; }
+
+.mps-tag {
+    padding: 1px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-style: normal;
+    font-weight: 700;
+    white-space: nowrap;
+}
+.mps-tag.is-adjust { background: #fef3c7; color: #92400e; }
+.mps-tag.is-new { background: #fee2e2; color: #b91c1c; }
+
+.mps-foot {
+    margin: 4px 0 0;
+    text-align: center;
+    font-size: 12.5px;
+    color: #6b7280;
+}
+
+/* ---------- Chưa có gì ---------- */
+.mps-empty {
+    margin-top: 40px;
+    text-align: center;
+    color: #6b7280;
+    padding: 0 16px;
+}
+.mps-empty i { font-size: 44px; color: #9ca3af; }
+.mps-empty-title { margin: 14px 0 6px; font-size: 16px; font-weight: 700; color: #374151; }
+.mps-empty p { margin: 0; }
+
+/* Giao diện tối đảo màu cả vùng nội dung làm khối xanh bị bạc đi -> đảo lại cho đúng màu thương hiệu. */
+body.app-view-dark .mps-hero { filter: invert(1) hue-rotate(180deg); }
+
+/* Điện thoại cuộn cả trang: nếu body / .content cũng đặt overflow thì chúng thành vùng cuộn "đứng yên", thanh chuyển
+   tháng không dính được. Chỉ để html làm vùng cuộn (khóa cuộn khi mở menu vẫn đặt trên html nên không ảnh hưởng). */
+@media (max-width: 768px) {
+    .mps-content { overflow: visible; }
+    body { overflow: visible !important; }
+    /* Trang ngắn (chưa có phiếu, vừa bị thu hồi): khung vẫn phủ hết màn hình, không để bóng khung nằm lưng chừng. */
+    #wrapper { min-height: 100vh; min-height: 100dvh; }
+}
+
+@media (max-width: 360px) {
+    .mps-hero-amount { font-size: 29px; }
+    .mps-tile b { font-size: 15px; }
+    .mps-net b { font-size: 19px; }
+    .mps-switch { gap: 6px; }
+    .mps-switch-btn { flex-basis: 40px; }
+    .mps-switch-mid > i { right: 8px; }
+    .mps-switch-select { padding: 0 22px 0 4px; }   /* đủ chỗ cho "Tháng 11/2026" */
+}

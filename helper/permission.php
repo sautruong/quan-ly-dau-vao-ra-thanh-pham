@@ -206,6 +206,13 @@ function permission_ensure_static_views()
          VALUES ('purchase_photos', 'purchase_photos', 'purchase_photos', 'Hình ảnh mua hàng', 'NHẬP NGUYÊN VẬT LIỆU', 22, 1)"
     );
 
+    /* Lương — "Bảng lương của tôi" (7/12/2026): nhân viên xem bảng lương đã gửi qua app. Không cần cấp tay:
+       bấm "Gửi web" ở Bảng lương sẽ tự cấp view này cho đúng tài khoản nhận (pyw_grant_view). */
+    db_query(
+        "INSERT IGNORE INTO tbl_views (module, controller, action, label, group_label, sort, is_active)
+         VALUES ('payroll', 'payroll', 'my_payslip', 'Bảng lương của tôi', 'LƯƠNG', 132, 1)"
+    );
+
     /* Đổi nhãn mục đầu cho khớp bộ 3 (chỉ khi vẫn là nhãn seed gốc — tránh đè tên admin đã
        tự sửa). Dùng UPDATE vì INSERT IGNORE ở trên không sửa được dòng đã có. */
     db_query(

@@ -8,7 +8,8 @@
         employees: [],
         summary: null,      // monthly_stats (live) hoặc payroll_monthly_summary (lịch sử) — dùng cho modal giải thích KPI
         overrides: {},     // employee_id -> { ot_hours, violation_count, advance_amount, other_bonus, other_bonus_note, bhxh_company, bhxh_employee }
-        historyMode: false
+        historyMode: false,
+        web: null          // gửi bảng lương qua app: { year, month, accounts: [], employees: { id: { user_id, sent_at, can_recall, … } } } (pyw_status)
     };
 
     /** i/u dùng chung: live trả 'i'/'u', lịch sử trả 'output_per_cong_i'/'achievement_value_u'. */
@@ -181,10 +182,18 @@
                 var bulkBtn = document.createElement('button');
                 bulkBtn.type = 'button';
                 bulkBtn.className = 'py-email-btn py-email-bulk-btn';
-                bulkBtn.innerHTML = '<i class="fa-solid fa-paper-plane"></i> Gửi tất cả';
+                bulkBtn.innerHTML = '<i class="fa-solid fa-paper-plane"></i> Mail tất cả';
                 bulkBtn.addEventListener('click', function () { sendAllPayslipEmails(bulkBtn); });
-                th.appendChild(document.createElement('br'));
-                th.appendChild(bulkBtn);
+                var bulkWebBtn = document.createElement('button');
+                bulkWebBtn.type = 'button';
+                bulkWebBtn.className = 'py-email-btn py-web-btn py-email-bulk-btn';
+                bulkWebBtn.innerHTML = '<i class="fa-solid fa-mobile-screen"></i> Web tất cả';
+                bulkWebBtn.addEventListener('click', function () { sendAllPayslipWeb(bulkWebBtn); });
+                var bulkWrap = document.createElement('div');
+                bulkWrap.className = 'py-send-btns';
+                bulkWrap.appendChild(bulkBtn);
+                bulkWrap.appendChild(bulkWebBtn);
+                th.appendChild(bulkWrap);
             }
             tr.appendChild(th);
 
@@ -194,6 +203,8 @@
             tr.appendChild(renderTotalCell(row));
             tbody.appendChild(tr);
         });
+        paintWebStatus();
+        loadWebStatus();
     }
 
     /** Cột "Tổng cộng" ngoài cùng bên phải — chỉ cộng các dòng tiền (money), các dòng khác để trống. */
@@ -378,7 +389,7 @@
                 var btn = document.createElement('button');
                 btn.type = 'button';
                 btn.className = 'py-email-btn';
-                btn.innerHTML = '<i class="fa-solid fa-paper-plane"></i> Gửi';
+                btn.innerHTML = '<i class="fa-solid fa-paper-plane"></i> Gửi mail';
                 if (!emp.email) { btn.disabled = true; btn.title = 'Nhân viên chưa có email.'; }
                 if (CFG.readOnly) { btn.disabled = true; btn.title = 'Chỉ xem — không thể gửi.'; }
                 btn.addEventListener('click', function () {
@@ -388,7 +399,21 @@
                         btn.disabled = false;
                     });
                 });
-                td.appendChild(btn);
+                var webBtn = document.createElement('button');
+                webBtn.type = 'button';
+                webBtn.setAttribute('data-web-btn', emp.employee_id);
+                paintWebButton(webBtn, null);   // nhãn đổi theo trạng thái phiếu, xem paintWebStatus()
+                if (CFG.readOnly) webBtn.disabled = true;
+                webBtn.addEventListener('click', function () { onWebButton(emp, webBtn); });
+                var btns = document.createElement('div');
+                btns.className = 'py-send-btns';
+                btns.appendChild(btn);
+                btns.appendChild(webBtn);
+                td.appendChild(btns);
+                var webState = document.createElement('div');
+                webState.className = 'py-web-state';
+                webState.setAttribute('data-web-emp', emp.employee_id);
+                td.appendChild(webState);
                 break;
 
             default:
@@ -417,6 +442,269 @@
             alert('Đã gửi: ' + okCount + ' thành công' + (failCount ? ', ' + failCount + ' thất bại' : '') + '.');
         });
     }
+
+    /* ============================================================
+     *  Gửi bảng lương qua web (nhân viên xem trong app)
+     * ============================================================ */
+    var webModal = document.getElementById('pyWebModal');
+    var webModalEmp = null;
+
+    function loadWebStatus() {
+        var y = state.year, m = state.month;
+        return post('web_status', { year: y, month: m }).then(function (res) {
+            if (!res || !res.success || y !== state.year || m !== state.month) return;
+            state.web = res;
+            paintWebStatus();
+        });
+    }
+
+    function webInfo(empId) {
+        var w = state.web;
+        if (!w || w.year !== state.year || w.month !== state.month) return null;
+        return w.employees[empId] || null;
+    }
+
+    function webAccount(userId) {
+        var list = (state.web && state.web.accounts) || [];
+        for (var i = 0; i < list.length; i++) {
+            if (list[i].id === userId) return list[i];
+        }
+        return null;
+    }
+
+    function shortDateTime(s) {
+        var m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/.exec(String(s || ''));
+        return m ? (m[4] + ':' + m[5] + ' ' + m[3] + '/' + m[2]) : '';
+    }
+
+    /** Chưa gửi (hoặc đã thu hồi) → gửi; gửi chưa quá 24 giờ → thu hồi; quá 24 giờ → gửi điều chỉnh. */
+    function webMode(info) {
+        if (!info || !info.sent_at) return 'send';
+        return info.can_recall ? 'recall' : 'adjust';
+    }
+
+    function paintWebButton(btn, info) {
+        var look = {
+            send:   ['py-web-btn', 'fa-mobile-screen', 'Gửi web', 'Gửi để nhân viên xem trong app'],
+            recall: ['py-web-recall', 'fa-rotate-left', 'Thu hồi', 'Rút phiếu đã gửi để sửa (chỉ trong 24 giờ)'],
+            adjust: ['py-web-adjust', 'fa-pen-to-square', 'Gửi điều chỉnh', 'Đã quá 24 giờ: sửa số, Lưu rồi gửi bản điều chỉnh']
+        }[webMode(info)];
+        btn.className = 'py-email-btn ' + look[0];
+        btn.innerHTML = '<i class="fa-solid ' + look[1] + '"></i> ' + look[2];
+        btn.title = CFG.readOnly ? 'Chỉ xem — không thể gửi.' : look[3];
+    }
+
+    function paintWebStatus() {
+        [].forEach.call(document.querySelectorAll('[data-web-btn]'), function (btn) {
+            paintWebButton(btn, webInfo(Number(btn.getAttribute('data-web-btn'))));
+        });
+        [].forEach.call(document.querySelectorAll('.py-web-state'), function (box) {
+            var empId = Number(box.getAttribute('data-web-emp'));
+            var info = webInfo(empId);
+            box.innerHTML = '';
+            if (!info) return;
+
+            function addLine(text, className) {
+                var line = document.createElement('div');
+                line.textContent = text;
+                if (className) line.className = className;
+                box.appendChild(line);
+            }
+            if (info.sent_at) {
+                addLine((info.adjust_no > 0 ? 'Đã gửi điều chỉnh ' : 'Đã gửi web ') + shortDateTime(info.sent_at)
+                    + (info.viewed_at ? ' · đã xem' : ' · chưa xem'), info.viewed_at ? 'is-seen' : 'is-sent');
+                if (info.can_recall) addLine('Thu hồi được tới ' + shortDateTime(info.recall_until));
+                if (info.changed) addLine('Bản đã lưu khác phiếu đã gửi', 'is-warn');
+            } else if (info.recalled_at) {
+                addLine('Đã thu hồi ' + shortDateTime(info.recalled_at) + ' · chưa gửi lại', 'is-warn');
+            } else {
+                addLine('Chưa gửi web');
+            }
+
+            var acc = info.user_id ? webAccount(info.user_id) : null;
+            if (acc) {
+                var who = document.createElement('div');
+                who.textContent = '@' + acc.username + ' ';
+                if (!CFG.readOnly) {
+                    var change = document.createElement('button');
+                    change.type = 'button';
+                    change.className = 'py-link-btn';
+                    change.textContent = 'đổi';
+                    change.addEventListener('click', function () {
+                        var emp = state.employees.filter(function (e) { return Number(e.employee_id) === empId; })[0];
+                        if (emp) openWebPicker(emp, '');
+                    });
+                    who.appendChild(change);
+                }
+                box.appendChild(who);
+            }
+        });
+    }
+
+    function openWebPicker(emp, message) {
+        var info = webInfo(Number(emp.employee_id)) || {};
+        var preselect = info.user_id || info.suggested_user_id || 0;
+        webModalEmp = emp;
+        // Phiếu đang gửi mà mở hộp này = đổi người nhận (nội dung giữ nguyên), không phải gửi lần mới.
+        var moving = !!info.sent_at;
+        document.getElementById('pyWebModalTitle').textContent = (moving ? 'Đổi tài khoản nhận' : 'Gửi bảng lương tháng ' + state.month + '/' + state.year)
+            + ' — ' + emp.full_name;
+        document.getElementById('pyWebModalNote').textContent = moving
+            ? 'Tài khoản mới xem đúng phiếu đã gửi; tài khoản cũ không còn xem được.'
+            : 'Nội dung gửi là bản đã Lưu của tháng này.';
+        document.getElementById('pyWebModalSendBtn').innerHTML = moving
+            ? '<i class="fa-solid fa-right-left"></i> Chuyển'
+            : '<i class="fa-solid fa-mobile-screen"></i> Gửi web';
+        var warn = document.getElementById('pyWebModalWarn');
+        warn.textContent = message || '';
+        warn.style.display = message ? 'block' : 'none';
+
+        var owners = {};
+        Object.keys((state.web && state.web.employees) || {}).forEach(function (eid) {
+            var uid = state.web.employees[eid].user_id;
+            if (uid && Number(eid) !== Number(emp.employee_id)) {
+                var other = state.employees.filter(function (e) { return Number(e.employee_id) === Number(eid); })[0];
+                owners[uid] = other ? other.full_name : 'người khác';
+            }
+        });
+
+        var sel = document.getElementById('pyWebModalUser');
+        sel.innerHTML = '';
+        var first = document.createElement('option');
+        first.value = '';
+        first.textContent = '— Chọn tài khoản —';
+        sel.appendChild(first);
+        ((state.web && state.web.accounts) || []).forEach(function (a) {
+            var o = document.createElement('option');
+            o.value = String(a.id);
+            var text = (a.fullname || a.username) + ' (@' + a.username + ')';
+            if (a.id === info.suggested_user_id) text += ' — trùng email hồ sơ';
+            if (owners[a.id]) { text += ' — đang nhận lương của ' + owners[a.id]; o.disabled = true; }
+            if (a.last_seen) text += ' · vào app ' + shortDateTime(a.last_seen);
+            text += ' · ' + a.email;
+            o.textContent = text;
+            sel.appendChild(o);
+        });
+        sel.value = preselect ? String(preselect) : '';
+        webModal.classList.add('show');
+    }
+
+    function closeWebPicker() {
+        webModal.classList.remove('show');
+        webModalEmp = null;
+    }
+
+    /** Gọi máy chủ gửi cho 1 người; máy chủ cần hỏi lại (số lệch, gửi điều chỉnh) thì hiện hộp xác nhận. */
+    function postSendWeb(empId, userId, confirmSaved) {
+        var params = { employee_id: empId, year: state.year, month: state.month };
+        if (userId) params.user_id = userId;
+        if (confirmSaved) params.confirm_saved = 1;
+        return post('send_payslip_web', params).then(function (res) {
+            if (res && res.need_confirm) {
+                if (!confirm(res.message)) return { success: false, cancelled: true };
+                return postSendWeb(empId, userId, true);
+            }
+            return res || { success: false };
+        }).catch(function () { return { success: false, message: 'Lỗi mạng, chưa gửi được.' }; });
+    }
+
+    function sendWebOne(emp, userId, btn) {
+        if (btn) btn.disabled = true;
+        postSendWeb(emp.employee_id, userId, false).then(function (res) {
+            if (btn) btn.disabled = false;
+            if (res.cancelled) return;
+            if (res.need_account) { loadWebStatus().then(function () { openWebPicker(emp, res.message); }); return; }
+            alert(res.message || (res.success ? 'Đã gửi.' : 'Gửi thất bại.'));
+            loadWebStatus();
+        });
+    }
+
+    function onWebButton(emp, btn) {
+        var ready = webInfo(Number(emp.employee_id)) ? Promise.resolve() : loadWebStatus();
+        ready.then(function () {
+            var info = webInfo(Number(emp.employee_id));
+            if (!info) { alert('Chưa tải được trạng thái gửi, thử lại.'); return; }
+            var mode = webMode(info);
+            if (mode === 'recall') recallWeb(emp, info, btn);
+            else if (mode === 'adjust') sendWebOne(emp, 0, btn);   // máy chủ liệt kê chỗ thay đổi rồi hỏi lại
+            else startSendWeb(emp, info, btn);
+        });
+    }
+
+    function startSendWeb(emp, info, btn) {
+        var acc = info.user_id ? webAccount(info.user_id) : null;
+        if (!acc) { openWebPicker(emp, ''); return; }
+        if (!confirm((info.recalled_at ? 'Gửi LẠI' : 'Gửi') + ' bảng lương tháng ' + state.month + '/' + state.year + ' của ' + emp.full_name
+            + ' lên app cho tài khoản @' + acc.username + '?\n(Gửi đúng bản đã Lưu. Thu hồi được trong 24 giờ.)')) return;
+        sendWebOne(emp, 0, btn);
+    }
+
+    function recallWeb(emp, info, btn) {
+        if (!confirm('THU HỒI bảng lương tháng ' + state.month + '/' + state.year + ' của ' + emp.full_name + '?\n'
+            + (info.adjust_no > 0 ? 'Bản điều chỉnh bị rút, nhân viên xem lại bản gửi trước đó.' : 'Nhân viên sẽ không còn thấy bảng lương tháng này.')
+            + '\n' + (info.viewed_at ? 'Nhân viên ĐÃ XEM lúc ' + shortDateTime(info.viewed_at) + '.' : 'Nhân viên chưa xem.'))) return;
+        btn.disabled = true;
+        post('recall_payslip_web', { employee_id: emp.employee_id, year: state.year, month: state.month })
+            .catch(function () { return { success: false, message: 'Lỗi mạng, chưa thu hồi được.' }; })
+            .then(function (res) {
+                btn.disabled = false;
+                alert((res && res.message) || 'Thu hồi thất bại.');
+                loadWebStatus();
+            });
+    }
+
+    function sendAllPayslipWeb(btn) {
+        loadWebStatus().then(function () {
+            // Chỉ gửi người CHƯA có phiếu tháng này; thu hồi / điều chỉnh là việc làm riêng từng người.
+            var ready = [], missing = [], already = [];
+            state.employees.forEach(function (e) {
+                if (!e.supported) return;
+                var info = webInfo(Number(e.employee_id));
+                if (info && info.sent_at) already.push(e.full_name);
+                else if (info && info.user_id && webAccount(info.user_id)) ready.push(e);
+                else missing.push(e.full_name);
+            });
+            var notes = '';
+            if (missing.length) notes += '\nBỏ qua (chưa chọn tài khoản): ' + missing.join(', ');
+            if (already.length) notes += '\nBỏ qua (đã gửi rồi): ' + already.join(', ');
+            if (!ready.length) {
+                alert((missing.length
+                    ? 'Chưa gửi được cho ai.\nBấm "Gửi web" ở từng người một lần để chọn tài khoản.'
+                    : 'Mọi người đã được gửi bảng lương tháng này.') + notes);
+                return;
+            }
+            var ask = 'Gửi bảng lương tháng ' + state.month + '/' + state.year + ' lên app cho ' + ready.length + ' người: '
+                + ready.map(function (e) { return e.full_name; }).join(', ') + '?' + notes;
+            if (!confirm(ask)) return;
+
+            btn.disabled = true;
+            var ok = 0, failed = [];
+            var chain = Promise.resolve();
+            ready.forEach(function (emp) {
+                chain = chain.then(function () {
+                    return postSendWeb(emp.employee_id, 0, false).then(function (res) {
+                        if (res.success) ok++;
+                        else failed.push(emp.full_name + (res.cancelled ? ' (đã hủy)' : ': ' + (res.message || 'lỗi')));
+                    });
+                });
+            });
+            chain.then(function () {
+                btn.disabled = false;
+                alert('Đã gửi web: ' + ok + ' người.' + (failed.length ? '\nChưa gửi:\n- ' + failed.join('\n- ') : ''));
+                loadWebStatus();
+            });
+        });
+    }
+
+    document.getElementById('pyWebModalCancelBtn').addEventListener('click', closeWebPicker);
+    webModal.addEventListener('click', function (ev) { if (ev.target === webModal) closeWebPicker(); });
+    document.getElementById('pyWebModalSendBtn').addEventListener('click', function () {
+        var userId = Number(document.getElementById('pyWebModalUser').value);
+        if (!userId) { alert('Chọn tài khoản nhận trước khi gửi.'); return; }
+        var emp = webModalEmp;
+        closeWebPicker();
+        if (emp) sendWebOne(emp, userId, null);
+    });
 
     /* ============================================================
      *  Điều hướng tháng
@@ -500,10 +788,13 @@
         var g = Number(emp.off_days_g || 0);                                 // số ngày off
         var oBase = emp.kpi_o_base != null ? Number(emp.kpi_o_base) : (a != null && b != null ? Math.round(a * b * coeff) : null);
         var ruleV2 = kpiAttendanceRuleV2(state.year, state.month);
+        var isManager = String(emp.job_title || '').toLowerCase().indexOf('trưởng phòng') !== -1;
+        // Off > 1 ngày: Nhân viên sản xuất nhân theo số ngày đi làm (c), Trưởng phòng nhân (d - 1).
+        // PHẢI đồng bộ với py_calc_employee_month() trong payrollModel.php.
+        var factor = (ruleV2 && isManager) ? d - 1 : c;
         var prorated = null;
         if (oBase != null && d > 0) {
-            if (ruleV2) prorated = g > 1 ? Math.round(oBase * (d - 1) / d) : oBase;
-            else prorated = Math.round(oBase * c / d);
+            prorated = (ruleV2 && g <= 1) ? oBase : Math.round(oBase * factor / d);
         }
         var newProductBonus = Number(emp.new_product_bonus || 0);
         var finalO = Number(emp.kpi_o);
@@ -532,15 +823,15 @@
         if (oBase != null && prorated != null) {
             var prorateText;
             if (!ruleV2) {
-                prorateText = money(oBase) + ' × ' + num2(c) + ' / ' + num2(d) + ' = ' + money(prorated);
+                prorateText = money(oBase) + ' × ' + num2(factor) + ' / ' + num2(d) + ' = ' + money(prorated);
             } else if (g > 1) {
-                prorateText = 'Off > 1 ngày: ' + money(oBase) + ' × ' + num2(d - 1) + ' / ' + num2(d) + ' = ' + money(prorated);
+                prorateText = 'Off > 1 ngày: ' + money(oBase) + ' × ' + num2(factor) + ' / ' + num2(d) + ' = ' + money(prorated);
             } else {
                 prorateText = 'Off ≤ 1 ngày: giữ nguyên = ' + money(prorated);
             }
             lines.push(rowExplain('Quy đổi theo chuyên cần', prorateText));
         }
-        if (emp.job_title && emp.job_title.toLowerCase().indexOf('trưởng phòng') !== -1 && newProductBonus > 0) {
+        if (isManager && newProductBonus > 0) {
             var newProductQty = summaryNewProductQty();
             var rate = Number(CFG.newProductBonusRate || 500);
             var npTooltip = newProductQty != null ? (num2(newProductQty) + ' × ' + money(rate) + ' = ' + money(newProductBonus)) : '';

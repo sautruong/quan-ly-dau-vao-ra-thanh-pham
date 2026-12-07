@@ -73,6 +73,7 @@ if (!function_exists('home_launcher_view_icon')) {
             'warehouse.picking_task'                           => 'dolly',
             'payroll.timesheet'                                => 'user-clock',
             'payroll.payslip'                                  => 'money-check-dollar',
+            'payroll.my_payslip'                               => 'wallet',
             'hr.list'                                          => 'users',
             // Nhập kho / xuất kho
             'inventory_management.dashboard'                   => 'boxes-packing',
