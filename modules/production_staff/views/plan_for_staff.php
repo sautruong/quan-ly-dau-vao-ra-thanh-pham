@@ -441,9 +441,14 @@ $pf_fx_remind = (!empty($pf_is_admin) && isset($pf_fx_remind) && is_array($pf_fx
         </div>
     </div>
 
-    <!-- Xem ảnh công thức FULL VIEWPORT: pinch-zoom 2 ngón + kéo pan -->
+    <!-- Xem ảnh công thức FULL VIEWPORT: điện thoại = pinch-zoom 2 ngón + kéo pan; MÁY TÍNH (JS bật lớp .is-desk) = lăn chuột phóng/thu,
+         nhấn giữ + kéo, nháy đúp, xoay trái/phải (2 nút bên dưới), Esc đóng -->
     <div class="pf-zoom" id="pf-zoom" aria-hidden="true">
         <button type="button" class="pf-zoom-close" id="pf-zoom-close" aria-label="Đóng">&times;</button>
+        <div class="pf-zoom-tools" id="pf-zoom-tools">
+            <button type="button" class="pf-zoom-tool" id="pf-zoom-rl" title="Xoay trái" aria-label="Xoay trái"><i class="fa-solid fa-rotate-left"></i></button>
+            <button type="button" class="pf-zoom-tool" id="pf-zoom-rr" title="Xoay phải" aria-label="Xoay phải"><i class="fa-solid fa-rotate-right"></i></button>
+        </div>
         <img id="pf-zoom-img" src="" alt="Công thức" draggable="false">
         <!-- Mô tả công thức: hiện ở chân hình một lúc rồi ẩn; chạm vào hình → hiện lại rồi ẩn -->
         <div class="pf-zoom-desc" id="pf-zoom-desc" aria-live="polite"></div>

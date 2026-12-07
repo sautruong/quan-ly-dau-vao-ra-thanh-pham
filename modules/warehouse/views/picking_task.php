@@ -183,6 +183,23 @@ $accent = $slip && !empty($slip['accent']) ? (string) $slip['accent'] : '#16a34a
         </div>
     </div>
 
+    <!-- MODAL: sửa số kg của hàng ngoài luồng (bấm vào chip số kg ở dòng hàng). Giống modal đổi số: CHỈ nút Xác nhận mới ghi. -->
+    <div class="wpk-modal-mask" id="wpk-kg-modal" hidden>
+        <div class="wpk-modal-box">
+            <button type="button" class="wpk-modal-close" data-wpk-close="wpk-kg-modal">&times;</button>
+            <h3 class="wpk-modal-title"><i class="fa-solid fa-weight-hanging"></i> Số kg hàng ngoài luồng</h3>
+            <p class="wpk-modal-sub" id="wpk-kg-sub"></p>
+            <div class="wpk-modal-inline">
+                <input type="text" class="wpk-modal-input" id="wpk-kg-val" inputmode="decimal" autocomplete="off" placeholder="Nhập số kg...">
+                <span class="wpk-modal-unit">kg</span>
+            </div>
+            <p class="wpk-modal-hint">Số kg này được cộng vào tổng khối lượng báo nhà vận chuyển. Để trống rồi Xác nhận = bỏ số kg.</p>
+            <div class="wpk-modal-foot is-center">
+                <button type="button" class="wpk-mbtn wpk-mbtn-ok wpk-mbtn-wide" id="wpk-kg-save">Xác nhận</button>
+            </div>
+        </div>
+    </div>
+
     <!-- MODAL: đổi số lượng bốc thực tế (bấm đúp vào ô số lượng) -->
     <div class="wpk-modal-mask" id="wpk-qty-modal" hidden>
         <div class="wpk-modal-box">
@@ -221,13 +238,17 @@ $accent = $slip && !empty($slip['accent']) ? (string) $slip['accent'] : '#16a34a
         <div class="wpk-modal-box wpk-sheet" role="dialog" aria-labelledby="wpk-off-title">
             <button type="button" class="wpk-modal-close" data-wpk-close="wpk-off-modal">&times;</button>
             <h3 class="wpk-modal-title" id="wpk-off-title"><i class="fa-solid fa-boxes-packing"></i> Thêm hàng ngoài luồng</h3>
-            <p class="wpk-modal-sub">Hàng này chỉ ghi ở phiếu soạn — không cập nhật vào đơn hàng và không sang xuất kho bán hàng.</p>
+            <p class="wpk-modal-sub">Hàng này chỉ ghi ở phiếu soạn — không cập nhật vào đơn hàng và không sang xuất kho bán hàng. Số kg được cộng vào tổng khối lượng báo nhà vận chuyển.</p>
 
             <label class="wpk-off-lab" for="wpk-off-name">Tên hàng</label>
             <input type="text" class="wpk-off-input" id="wpk-off-name" maxlength="255" autocomplete="off" placeholder="Tên tự nhập...">
 
             <label class="wpk-off-lab" for="wpk-off-kien">Kiện số</label>
             <input type="number" class="wpk-off-input" id="wpk-off-kien" min="1" step="1" inputmode="numeric" placeholder="Nhập kiện số...">
+
+            <!-- Số kg của cả dòng hàng này (không nhân số lượng). Gõ "2,5" hoặc "2.5"; để trống = chưa biết (0 kg). -->
+            <label class="wpk-off-lab" for="wpk-off-kg">Số kg</label>
+            <input type="text" class="wpk-off-input" id="wpk-off-kg" inputmode="decimal" autocomplete="off" placeholder="Nhập số kg...">
 
             <div class="wpk-off-photobar">
                 <button type="button" class="wpk-off-cam" id="wpk-off-cam"><i class="fa-solid fa-camera"></i> Chụp</button>
@@ -251,6 +272,20 @@ $accent = $slip && !empty($slip['accent']) ? (string) $slip['accent'] : '#16a34a
                 <button type="button" class="wpk-off-cam" id="wpk-offph-cam"><i class="fa-solid fa-camera"></i> Chụp thêm</button>
                 <input type="file" id="wpk-offph-file" accept="image/*" capture="environment" multiple hidden>
             </div>
+        </div>
+    </div>
+
+    <!-- NHẮC GHI CHÚ CỦA CHI NHÁNH (chỉ điện thoại): lần đầu mở 1 phiếu CÓ ghi chú thì hiện nổi vài giây (thanh đếm ngược) rồi mờ dần; nút
+         "Đã hiểu" bỏ qua nhanh. Cùng kiểu "Lời nhắc công thức" ở Kế hoạch sản xuất hằng ngày. Phiếu đã nhắc rồi thì chuyển tab qua lại KHÔNG hiện lại
+         (xem nhacGhiChuLanDau trong picking_task.js). -->
+    <div class="wpk-note-ov" id="wpk-note-ov" aria-hidden="true" role="alertdialog" aria-labelledby="wpk-note-title">
+        <div class="wpk-note-card" id="wpk-note-card">
+            <div class="wpk-note-ico"><i class="fa-solid fa-bell"></i></div>
+            <div class="wpk-note-title" id="wpk-note-title">Ghi chú của chi nhánh</div>
+            <div class="wpk-note-cust" id="wpk-note-cust"></div>
+            <div class="wpk-note-text" id="wpk-note-text"></div>
+            <div class="wpk-note-bar"><span id="wpk-note-barfill"></span></div>
+            <button type="button" class="wpk-note-ok" id="wpk-note-ok">Đã hiểu</button>
         </div>
     </div>
 

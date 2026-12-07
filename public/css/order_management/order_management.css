@@ -23,6 +23,17 @@ body { background: var(--om-gray-100); color: #111827; font-family: var(--app-fo
 #wrapper { display: block; }
 
 .om-page { padding: 16px 4px 48px; }
+/* MÁY TÍNH (≥769px) — CUỘN DỌC (3/12/2026): global.css khóa html/body/#wrapper ở height:100% + overflow:hidden (khung app 1 màn hình), mà .om-page
+   là con trực tiếp của #wrapper và không có vùng cuộn riêng -> danh sách card dài hơn màn hình bị CẮT, lăn chuột / kéo thanh cuộn đều không được
+   (điện thoại đã có khối @media ≤768px bên dưới cho cuộn cả trang). Cho #wrapper xếp cột (thanh header đứng trên, .om-page chiếm phần còn lại)
+   và .om-page tự cuộn dọc — cùng kiểu với các view dùng .content làm vùng cuộn. Điện thoại + in giấy không bị ảnh hưởng (screen + min-width). */
+@media screen and (min-width: 769px) {
+    #wrapper { display: flex; flex-direction: column; }
+    #wrapper > .app-header { flex: 0 0 auto; }
+    /* overflow-x:hidden giữ NGUYÊN cách cũ theo chiều ngang (phần tràn ngang vẫn bị cắt như khi #wrapper còn overflow:hidden) — nếu để mặc định
+       thì overflow-y:auto kéo theo overflow-x:auto và hiện thanh cuộn NGANG ở đáy trang ở các cỡ màn hình hẹp hơn ~1500px. */
+    .om-page { flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+}
 .om-page-head {
     display: flex; align-items: center; justify-content: space-between;
     gap: 12px; margin-bottom: 18px; flex-wrap: wrap;
@@ -736,6 +747,12 @@ tr.ps-empty-row .ps-stt-badge { background: #e2e2e2; color: #b3b3b3; }
 .om-picking-box { max-width: 720px; }
 .om-picking-table td, .om-picking-table th { text-align: center; }
 .om-picking-table td.text-left, .om-picking-table th.text-left { text-align: left; }
+/* Cột # (số thứ tự dòng) — 3/12/2026. Hẹp, chữ xám nhạt, số thẳng hàng; điện thoại: xem khối @media bên dưới (chấm tròn ở góc thẻ). */
+.om-picking-table th.om-pk-idx, .om-picking-table td.om-pk-idx {
+    width: 44px; min-width: 44px; padding-left: 6px; padding-right: 6px;
+    color: var(--om-gray-500); font-variant-numeric: tabular-nums;
+}
+.om-picking-table td.om-pk-idx { font-size: 12.5px; }
 .om-pk-ok { color: #16a34a; font-size: 12px; }
 .om-pk-same { color: #d1d5db; }
 .om-pk-diff { color: #dc2626; font-weight: 700; }
@@ -851,6 +868,10 @@ tr.ps-empty-row .ps-stt-badge { background: #e2e2e2; color: #b3b3b3; }
     font-size: 13px; color: #111827; cursor: pointer; transition: background .15s ease;
 }
 .om-no-row:hover { background: var(--om-green-soft); }
+/* Dòng đang tô khi điều khiển bằng BÀN PHÍM ở ô tìm (↑ ↓, Enter/Tab thêm vào đơn): nền xanh nhạt + vạch xanh bên trái, rõ hơn hover.
+   scroll-margin chừa chỗ cho tiêu đề nhóm đang dính ở đầu danh sách (khi mũi tên cuộn dòng lên sát mép trên). */
+.om-no-row { scroll-margin-top: 32px; scroll-margin-bottom: 6px; }
+.om-no-row.is-active { background: var(--om-green-soft); box-shadow: inset 3px 0 0 var(--om-green); }
 .om-no-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .om-no-name b { color: var(--om-green-dark); }
 .om-no-lead { flex: 1 1 auto; min-width: 12px; border-bottom: 1px dotted var(--om-gray-300); transform: translateY(-3px); }
@@ -860,15 +881,26 @@ tr.ps-empty-row .ps-stt-badge { background: #e2e2e2; color: #b3b3b3; }
 .om-no-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
 .om-no-fields {
     flex: 0 0 auto; display: grid; gap: 10px;
-    grid-template-columns: minmax(180px, 300px) 160px minmax(0, 1fr);
+    /* 4/12/2026: ô chọn khách rộng thêm (trần 300 -> 560px; tên chi nhánh dài) và được ưu tiên chỗ; ô ghi chú (nay là textarea nhiều dòng) bóp lại
+       còn tối thiểu 150px, dư chỗ (màn rộng) mới nới ra. Tổng bề rộng tối thiểu 200 + 150 + 150 + 2 khe = 520px nên không tràn ở màn ≥ 1280px. */
+    grid-template-columns: minmax(200px, 560px) 150px minmax(150px, 1fr);
 }
-.om-no-fields select, .om-no-fields input {
+.om-no-fields select, .om-no-fields input, .om-no-fields textarea {
     width: 100%; min-width: 0; padding: 10px 12px;
     border: 1px solid var(--om-gray-300); border-radius: 10px; background: #fff;
     font: inherit; font-size: 14px; outline: none;
 }
 .om-no-fields #om-new-customer { margin-bottom: 0; }
-.om-no-fields select:focus, .om-no-fields input:focus { border-color: var(--om-green); }
+.om-no-fields select:focus, .om-no-fields input:focus, .om-no-fields textarea:focus { border-color: var(--om-green); }
+/* Ghi chú: textarea 2 dòng, không có tay kéo (resize), quá 2 dòng thì cuộn trong ô. */
+.om-no-fields textarea { resize: none; line-height: 1.35; overflow-y: auto; }
+/* Ô chọn khách: nền NHẠT theo màu nhận diện thứ cấp của khách đang chọn (JS gán --om-cust-tint = #rrggbb, xem paintNewCustomer);
+   pha 12% màu đó với trắng; chưa chọn = biến không có -> trắng. Danh sách xổ ra giữ nền trắng (option) để chữ luôn dễ đọc. */
+.om-no-fields #om-new-customer {
+    background-color: color-mix(in srgb, var(--om-cust-tint, #fff) 12%, #fff);
+    transition: background-color .2s ease;
+}
+#om-new-customer option { background-color: #fff; }
 .om-no-tablewrap { flex: 1 1 auto; min-height: 120px; }
 .om-no-table thead th { position: sticky; top: 0; z-index: 2; white-space: nowrap; }
 .om-no-table td.text-left, .om-no-table th.text-left { white-space: nowrap; }
@@ -1153,7 +1185,15 @@ input:not(:placeholder-shown) ~ .om-input-clear { display: inline-flex; }
     }
     #om-picking-modal .om-picking-table tbody tr.om-pk-offrow { background: #fffaf5; border-color: #fed7aa; }
     #om-picking-modal .om-picking-table td { padding: 0; border: 0; text-align: left; font-size: 14px; min-width: 0; background: transparent; }
-    #om-picking-modal .om-picking-table td.text-left { grid-column: 1 / -1; font-size: 15px; font-weight: 700; }
+    #om-picking-modal .om-picking-table td.text-left { grid-column: 1 / -1; font-size: 15px; font-weight: 700; padding-left: 30px; }   /* chừa chỗ cho chấm số thứ tự */
+    /* Số thứ tự dòng: ô cột # của máy tính thành chấm tròn nhỏ ở góc trên-trái thẻ (không chiếm ô lưới nên bố cục 2×2 giữ nguyên). */
+    #om-picking-modal .om-picking-table tbody tr { position: relative; }
+    #om-picking-modal .om-picking-table td.om-pk-idx {
+        position: absolute; top: 12px; left: 12px; width: 22px; height: 22px;
+        display: flex; align-items: center; justify-content: center;
+        border-radius: 50%; background: var(--om-gray-100); color: var(--om-gray-500);
+        font-size: 11.5px; font-weight: 700; line-height: 1;
+    }
     #om-picking-modal .om-picking-table td[data-label]::before {
         content: attr(data-label); display: block; margin-bottom: 3px;
         font-size: 11px; font-weight: 700; letter-spacing: .2px; text-transform: uppercase; color: var(--om-gray-500);

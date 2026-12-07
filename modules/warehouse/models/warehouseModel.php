@@ -524,11 +524,13 @@ function wh_kien_summary($items, $kien_map)
 
     foreach ($items as $it) {
         if (!empty($it['removed'])) continue;
-        // Hàng ngoài luồng không có số lượng/khối lượng: chỉ cần số KIỆN mà kho đánh cho nó, để nó được tính vào "Kiện (N) = 1T" chung
-        // với hàng khác (không cộng SP lẻ, không cộng khối lượng — nó không thuộc đơn).
+        // Hàng ngoài luồng không có số lượng: số KIỆN mà kho đánh cho nó được tính vào "Kiện (N) = 1T" chung với hàng khác (không cộng SP lẻ).
+        // KHỐI LƯỢNG: weight_kg của dòng ngoài luồng là TỔNG KG do kho tự nhập (khác hàng của đơn: weight_kg là kg/1 đơn vị, nhân với số
+        // lượng bốc) -> cộng thẳng vào tổng khối lượng báo nhà vận chuyển, để xe chở đúng cả phần hàng không nằm trong đơn.
         if (($it['item_type'] ?? '') === 'offflow') {
             $go = $it['kien_group'];
             if ($go !== null && (int) $go > 0) $groups[(int) $go] = true;
+            $weight += max(0.0, (float) ($it['weight_kg'] ?? 0));
             continue;
         }
         $qty = (float) $it['qty_actual'];
@@ -812,10 +814,23 @@ function wh_save_photos($slip_id, $item_id, $files, $user_id)
 }
 
 /**
- * Thêm 1 dòng HÀNG NGOÀI LUỒNG vào phiếu: tên tự gõ + số kiện (chung kiện, có thể để trống) + ảnh (có thể thêm sau, nhưng "Soạn xong"
- * cần ít nhất 1 ảnh cho cả phiếu). Dòng mới nằm cuối danh sách, chưa tích.
+ * Số kg kho gõ cho hàng ngoài luồng -> float (làm tròn 3 số lẻ), '' = 0 (chưa biết cân nặng), sai định dạng / âm / quá lớn -> null.
+ * Chấp nhận cả dấu phẩy ("2,5" — nhân viên gõ kiểu Việt) lẫn dấu chấm.
  */
-function wh_add_offflow($slip_id, $name, $group, $files, $user_id = 0)
+function wh_parse_kg($v)
+{
+    $s = str_replace(',', '.', trim((string) $v));
+    if ($s === '') return 0.0;
+    if (!preg_match('/^\d{1,6}(\.\d+)?$/', $s)) return null;
+    return round((float) $s, 3);
+}
+
+/**
+ * Thêm 1 dòng HÀNG NGOÀI LUỒNG vào phiếu: tên tự gõ + số kiện (chung kiện, có thể để trống) + số kg (có thể để trống = 0; cộng vào tổng
+ * khối lượng báo nhà vận chuyển, xem wh_kien_summary) + ảnh (có thể thêm sau, nhưng "Soạn xong" cần ít nhất 1 ảnh cho cả phiếu).
+ * Dòng mới nằm cuối danh sách, chưa tích.
+ */
+function wh_add_offflow($slip_id, $name, $group, $files, $user_id = 0, $kg = '')
 {
     wh_ensure_tables();
     $slip_id = (int) $slip_id;
@@ -827,6 +842,8 @@ function wh_add_offflow($slip_id, $name, $group, $files, $user_id = 0)
     if (mb_strlen($name, 'UTF-8') > 255) return ['ok' => false, 'msg' => 'Tên hàng quá dài (tối đa 255 ký tự).'];
     $g = ($group === '' || $group === null) ? null : (int) $group;
     if ($g !== null && ($g <= 0 || $g > 9999)) return ['ok' => false, 'msg' => 'Số kiện phải là số nguyên dương (hoặc để trống).'];
+    $w = wh_parse_kg($kg);
+    if ($w === null) return ['ok' => false, 'msg' => 'Số kg phải là số không âm, ví dụ 2,5 (hoặc để trống).'];
 
     $max = db_fetch_row("SELECT COALESCE(MAX(seq), 0) AS mx FROM wh_picking_items WHERE slip_id = $slip_id");
     $new_id = db_insert('wh_picking_items', [
@@ -836,7 +853,7 @@ function wh_add_offflow($slip_id, $name, $group, $files, $user_id = 0)
         'item_id'        => 0,
         'product_name'   => $name,
         'unit'           => '',
-        'weight_kg'      => 0,
+        'weight_kg'      => $w,   // hàng ngoài luồng: TỔNG kg của dòng (không nhân số lượng)
         'system_price'   => 0,
         'qty_order'      => 0,
         'qty_actual'     => 0,
@@ -849,6 +866,22 @@ function wh_add_offflow($slip_id, $name, $group, $files, $user_id = 0)
     $res = wh_save_photos($slip_id, (int) $new_id, $files, $user_id);
     wh_touch_slip($slip_id);
     return ['ok' => true, 'id' => (int) $new_id, 'saved' => count($res['saved']), 'errors' => $res['errors']];
+}
+
+/**
+ * Sửa số kg của 1 dòng ngoài luồng đã có (quên nhập / nhập sai lúc thêm). Giống số lượng và chung kiện: dòng đã tích "bốc đủ" thì khóa,
+ * muốn sửa phải bỏ tích trước. $kg rỗng = 0 (xoá số kg).
+ */
+function wh_set_offflow_kg($item_id, $kg)
+{
+    $it = wh_get_item($item_id);
+    if (!$it || (string) $it['item_type'] !== 'offflow') return ['ok' => false, 'msg' => 'Không phải hàng ngoài luồng.'];
+    if (!empty($it['picked'])) return ['ok' => false, 'msg' => 'Dòng đã tích bốc đủ — bỏ tích để sửa.'];
+    $w = wh_parse_kg($kg);
+    if ($w === null) return ['ok' => false, 'msg' => 'Số kg phải là số không âm, ví dụ 2,5 (hoặc để trống).'];
+    db_update('wh_picking_items', ['weight_kg' => $w], 'id = ' . (int) $item_id);
+    wh_touch_slip((int) $it['slip_id']);
+    return ['ok' => true, 'slip_id' => (int) $it['slip_id']];
 }
 
 /** Thêm ảnh cho 1 dòng ngoài luồng đã có (chụp bổ sung, hoặc quên chụp lúc thêm). */
@@ -989,8 +1022,9 @@ function wh_finish_slip($slip_id, $user_id = 0)
             'tk'    => (string) $i['inv_kien'],
             'short' => !empty($i['is_short']),
             'stock' => (float) $i['stock'],
-            // Hàng ngoài luồng: đánh dấu + đường dẫn ảnh, để xem lại từ Lịch sử soạn hàng.
+            // Hàng ngoài luồng: đánh dấu + số kg + đường dẫn ảnh, để xem lại từ Lịch sử soạn hàng.
             'off'    => !empty($i['off_flow']) ? 1 : 0,
+            'kg'     => !empty($i['off_flow']) ? (float) $i['weight_kg'] : 0,   // chỉ dòng ngoài luồng (hàng của đơn: weight_kg là kg/đơn vị)
             'photos' => array_map(static fn($p) => (string) $p['url'], (array) ($i['photos'] ?? [])),
         ], $live),
     ];
@@ -1174,6 +1208,7 @@ function wh_history_detail($slip_id, $for_guest = false)
                 'short' => !empty($i['is_short']),
                 'stock' => (float) $i['stock'],
                 'off'    => !empty($i['off_flow']) ? 1 : 0,
+                'kg'     => !empty($i['off_flow']) ? (float) $i['weight_kg'] : 0,
                 'photos' => array_map(static fn($p) => (string) $p['url'], (array) ($i['photos'] ?? [])),
             ], $live),
         ];

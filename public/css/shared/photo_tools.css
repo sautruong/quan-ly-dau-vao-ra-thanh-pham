@@ -6,7 +6,9 @@ body.pt-lock { overflow: hidden !important; }
 .pt-toast {
     position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 22px);
     z-index: 9500;
-    max-width: min(92vw, 520px);
+    /* width:max-content — không có thì position:fixed + left:50% giới hạn bề rộng "vừa nội dung" ở nửa màn hình còn lại (~195px trên điện thoại)
+       nên câu dài bị bẻ 4-6 dòng; max-width vẫn chặn ở 92vw / 520px. Câu ngắn không đổi. */
+    width: max-content; max-width: min(92vw, 520px);
     padding: 11px 18px;
     border-radius: 12px;
     background: #14532d; color: #fff;

@@ -1051,6 +1051,19 @@
 
 .wpk-tag-off { background: #fff7ed; color: #c2410c; }
 
+/* Số kg của hàng ngoài luồng (cộng vào tổng khối lượng báo nhà vận chuyển): chip xanh dương; đang soạn thì là NÚT bấm để nhập/sửa.
+   Chưa nhập kg -> viền đứt cam nhắc nhập (giống nút máy ảnh chưa có hình). */
+.wpk-tag-kg { background: #eff6ff; color: #1d4ed8; }
+button.wpk-offkg {
+    border: 1px solid transparent; font: inherit; font-size: 11px; font-weight: 600; line-height: 1.5; cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+button.wpk-offkg i { font-size: 10px; margin-right: 2px; }
+button.wpk-offkg:active { transform: translateY(1px); }
+button.wpk-offkg.is-empty { background: #fff7ed; color: #c2410c; border: 1px dashed #fdba74; }
+button.wpk-offkg.is-flash { animation: wpkKgFlash 1.1s ease; }
+@keyframes wpkKgFlash { 0%, 55% { box-shadow: 0 0 0 3px rgba(37, 99, 235, .45); } 100% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0); } }
+
 /* Nút máy ảnh + số hình ở cuối dòng hàng ngoài luồng (thay chỗ ô số lượng). Chưa có hình -> viền cam nhắc chụp. */
 .wpk-offph {
     flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
@@ -1110,6 +1123,26 @@
 .wpk-offph-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .wpk-offph-empty { grid-column: 1 / -1; margin: 0; padding: 16px 0; text-align: center; color: #9ca3af; font-size: 14px; }
 #wpk-off-save:disabled { opacity: .65; cursor: wait; }
+
+/* =====================================================================
+   NHẮC GHI CHÚ CỦA CHI NHÁNH (điện thoại, 3/12/2026) — cùng kiểu "Lời nhắc công thức" ở Kế hoạch sản xuất hằng ngày (.pf-note-* của
+   plan_for_staff.css): nền tối, thẻ kem, chuông, thanh đếm ngược, nút "Đã hiểu". z-index 9300: trên các hộp thoại (9000), dưới khung xem ảnh (9400)
+   và toast (9500). JS (picking_task.js) chỉ mở hộp này trên điện thoại, đúng 1 lần cho mỗi phiếu có ghi chú.
+   ===================================================================== */
+.wpk-note-ov { position: fixed; inset: 0; background: rgba(0, 0, 0, .92); display: none; align-items: center; justify-content: center; z-index: 9300; padding: 20px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.wpk-note-ov.is-open { display: flex; }
+.wpk-note-card { width: 100%; max-width: 460px; max-height: 88vh; overflow: auto; background: #fffaf0; border-radius: 16px; padding: 22px 20px 16px; text-align: center; opacity: 0; transition: opacity .35s ease; cursor: default; }
+.wpk-note-card.is-in { opacity: 1; }
+.wpk-note-card.is-out { opacity: 0; transition: opacity .9s ease; }
+.wpk-note-ico { font-size: 30px; color: #e39a1b; line-height: 1; }
+.wpk-note-title { font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #b36b00; margin-top: 6px; }
+.wpk-note-cust { font-size: 13px; color: #8a7a5a; margin-top: 2px; }
+.wpk-note-text { margin-top: 14px; font-size: 20px; line-height: 1.5; font-weight: 500; color: #2b1d00; word-break: break-word; text-align: left; white-space: pre-wrap; }
+.wpk-note-bar { height: 4px; border-radius: 2px; background: #f1e2c2; margin-top: 18px; overflow: hidden; }
+.wpk-note-bar > span { display: block; height: 100%; width: 100%; background: #e39a1b; }
+.wpk-note-ok { display: block; width: 100%; margin-top: 14px; padding: 13px 16px; border: none; border-radius: 12px;
+    background: #16a34a; color: #fff; font-family: inherit; font-size: 16px; font-weight: 700; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.wpk-note-ok:active { background: #15803d; }
 
 /* =====================================================================
    ĐỢT CHỈNH MOBILE 2/12/2026

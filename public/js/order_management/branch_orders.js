@@ -363,6 +363,16 @@
         refreshRows();
     });
 
+    /* Bấm ĐÚP vào 1 ô cột Số lượng (cả khoảng trống quanh ô nhập lẫn nhãn đơn vị — ô nhập chỉ 56px, không viền nên trông như chữ trong ô bảng tính)
+       -> con trỏ vào ô nhập + BÔI ĐEN con số để gõ đè ngay. Dùng chung cho bảng "Xem đơn" (#om-modal-body, .om-qty-input)
+       và bảng "Thêm đơn hàng thủ công" (#om-new-modal-body, .om-new-qty-input); dòng nháp chưa có ô nhập thì bỏ qua. */
+    $(document).on('dblclick', '#om-modal-body td[data-label="Số lượng"], #om-new-modal-body td.om-c-qty', function () {
+        var inp = $(this).find('.om-qty-input, .om-new-qty-input')[0];
+        if (!inp || inp.disabled || inp.readOnly) return;
+        inp.focus();
+        inp.select();
+    });
+
     function recalc() {
         var val = 0, wgt = 0;
         $('#om-modal-body tr').each(function () {
@@ -826,10 +836,12 @@
     }
     $(document).on('click', '#om-new-order-btn', function () {
         $('#om-new-customer').val('');
+        paintNewCustomer();                                   // chưa chọn khách -> nền ô chọn về trắng
         $('#om-new-order-date').val(todayLocal());
         $('#om-new-order-note').val('');
         $('#om-new-modal-body').empty();
         $('#om-no-stock-q').val('');
+        noActive = null; newOutSince = 0; newKeyPending = {};  // dòng tô bằng bàn phím + trạng thái chờ + lần bấm phím dồn của lần mở trước
         $('#om-no-stock-out').empty().prop('hidden', true);   // nhóm "Đang hết / tồn âm" của lần mở trước
         recalcNew();
         loadNewStock();
@@ -886,7 +898,8 @@
         newStockShown = shown;
         // Không có từ khoá: kho trống thì báo luôn. Có từ khoá: còn phải chờ kết quả SP ĐANG HẾT / TỒN ÂM rồi mới quyết định báo "không có".
         setNewStockEmpty(!kw && shown === 0, 'Kho chưa có sản phẩm nào còn tồn.');
-        searchNewStockOut(raw.trim());
+        searchNewStockOut(raw.trim());      // trước: đánh dấu nhóm "Đang hết" là is-pending để dòng cũ của nó không bị tô nhầm
+        noSync(true);                       // danh sách vừa vẽ lại do gõ/lọc -> dòng đang tô quay về dòng đầu (khi đã có từ khoá)
     }
 
     /* Gõ từ khoá ở ô tìm -> xổ thêm nhóm "Đang hết / tồn âm" khớp từ khoá (cột trái chỉ có SP tồn > 0), bấm vẫn thêm vào đơn được
@@ -896,15 +909,20 @@
         return '<span class="om-no-inv om-out-tag' + (neg ? ' om-out-neg' : '') + '">'
              + (neg ? 'Tồn âm: ' + q + (p.unit ? ' ' + esc(p.unit) : '') : 'Đang hết') + '</span>';
     }
+    var newOutSince = 0;                    // mốc lúc bắt đầu chờ nhóm "Đang hết / tồn âm" (0 = không chờ) — dùng cho phím Tab/Enter ở ô tìm
     function searchNewStockOut(raw) {
         clearTimeout(newOutTimer);
         var $out = $('#om-no-stock-out');
-        if (!raw) { $out.empty().prop('hidden', true); return; }
+        if (!raw) { newOutSince = 0; $out.removeClass('is-pending').empty().prop('hidden', true); noSync(false); return; }
+        // Đang chờ kết quả của từ khoá MỚI: dòng còn nằm trong nhóm này là của từ khoá cũ -> phím mũi tên/Enter/Tab bỏ qua chúng (is-pending).
+        newOutSince = Date.now();
+        $out.addClass('is-pending');
         newOutTimer = setTimeout(function () {
             $.getJSON(BASE + 'new_order_stock_out', { keyword: raw }, function (res) {
                 if (String($('#om-no-stock-q').val() || '').trim() !== raw) return;
+                newOutSince = 0; $out.removeClass('is-pending');
                 var rows = (res && res.ok && res.data) ? res.data : [];
-                if (!rows.length) { $out.empty().prop('hidden', true); setNewStockEmpty(newStockShown === 0); return; }
+                if (!rows.length) { $out.empty().prop('hidden', true); setNewStockEmpty(newStockShown === 0); noSync(false); return; }
                 var html = '<div class="om-no-group-title"><i class="fa-solid fa-box-open"></i> Đang hết / tồn âm</div>' +
                     rows.map(function (p) {
                         var neg = (parseInt(p.qt_fgi, 10) || 0) < 0;
@@ -915,10 +933,13 @@
                     }).join('');
                 $out.html(html).prop('hidden', false);
                 setNewStockEmpty(false);
+                noSync(false);              // nhóm này đến sau: giữ dòng đang tô; chưa có dòng nào (cột trái trống) thì tô dòng đầu của nhóm này
             }).fail(function () {
                 if (String($('#om-no-stock-q').val() || '').trim() !== raw) return;
+                newOutSince = 0; $out.removeClass('is-pending');
                 $out.empty().prop('hidden', true);
                 setNewStockEmpty(newStockShown === 0);
+                noSync(false);
             });
         }, 300);
     }
@@ -941,6 +962,64 @@
         var r = this.getBoundingClientRect();
         addNewProduct(Number($(this).data('id')) || 0, String($(this).data('type') || 'product'),
             { left: r.left, top: r.top, width: r.width, height: r.height });
+    });
+
+    /* ---- Ô tìm cột trái: điều khiển bằng BÀN PHÍM (4/12/2026) ----
+       ↑ / ↓ di chuyển dòng đang tô (đi vòng), Enter hoặc Tab thêm dòng đó vào đơn. Thêm xong ô tìm GIỮ con trỏ và BÔI ĐEN từ khoá để gõ luôn
+       từ khoá kế tiếp (gõ là thay) — tìm → thêm → tìm → thêm không cần chạm chuột. Đã gõ từ khoá thì dòng ĐẦU tự được tô, nên gõ xong bấm
+       Enter là thêm đúng kết quả đầu. Ô trống mà chưa bấm mũi tên thì Enter/Tab KHÔNG thêm gì (khỏi thêm nhầm SP đầu kho; Tab đi tiếp như thường).
+       Khác với bấm chuột: thêm bằng bàn phím KHÔNG nhảy sang ô Số lượng (mặc định 1, sửa sau) — vì mục đích là tìm-thêm liên tục. */
+    var noActive = null;                    // {id, type} của dòng đang tô (khoá theo SP chứ không theo số thứ tự: nhóm "Đang hết" đến sau làm danh sách đổi)
+    // Dòng của nhóm "Đang hết / tồn âm" khi nhóm đó còn chờ kết quả của từ khoá mới (is-pending) là dòng CŨ -> không cho phím chọn nhầm.
+    function noRows() { return $('#om-no-stock-list .om-no-row').not('#om-no-stock-out.is-pending .om-no-row'); }
+    function noKey($r) { return { id: String($r.attr('data-id')), type: String($r.attr('data-type') || 'product') }; }
+    function noPaint(scroll) {
+        $('#om-no-stock-list .om-no-row').removeClass('is-active');          // gỡ cả ở dòng cũ của nhóm đang chờ (noRows() không gồm chúng)
+        var $rows = noRows();
+        if (!noActive) return;
+        var $hit = $rows.filter(function () { var x = noKey($(this)); return x.id === noActive.id && x.type === noActive.type; }).first();
+        if (!$hit.length) { noActive = null; return; }
+        $hit.addClass('is-active');
+        if (scroll) { try { $hit[0].scrollIntoView({ block: 'nearest' }); } catch (e) {} }
+    }
+    /** Đồng bộ dòng tô sau khi danh sách đổi. reset=true: vừa gõ/lọc lại -> bỏ dòng cũ. Có từ khoá mà chưa có dòng tô -> tô dòng đầu tiên. */
+    function noSync(reset) {
+        if (reset) noActive = null;
+        if (!noActive && String($('#om-no-stock-q').val() || '').trim() !== '') {
+            var $f = noRows().first();
+            if ($f.length) noActive = noKey($f);
+        }
+        noPaint(false);
+    }
+    $(document).on('keydown', '#om-no-stock-q', function (e) {
+        var k = e.key;
+        if (k !== 'ArrowDown' && k !== 'ArrowUp' && k !== 'Enter' && k !== 'Tab') return;
+        var oe = e.originalEvent || e;                                       // jQuery không chép isComposing / repeat sang đối tượng sự kiện của nó
+        if (oe.isComposing || e.keyCode === 229) return;                     // đang gõ dở bằng bộ gõ tiếng Việt: để bộ gõ xử lý
+        if (e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;        // Shift+Tab đi lùi, Ctrl+… giữ nguyên chức năng của trình duyệt
+        var $rows = noRows(), kw = String($(this).val() || '').trim();
+        if (!$rows.length) {
+            // Chưa có dòng nào nhưng nhóm "Đang hết / tồn âm" còn đang tải -> nuốt Tab/Enter, khỏi bị nhảy focus đi nơi khác khi gõ nhanh.
+            if ((k === 'Tab' || k === 'Enter') && kw && newOutSince && Date.now() - newOutSince < 2500) e.preventDefault();
+            return;
+        }
+        if (k === 'ArrowDown' || k === 'ArrowUp') {
+            e.preventDefault();
+            var cur = $rows.index($rows.filter('.is-active').first()), n = $rows.length;      // -1 nếu chưa có dòng nào được tô
+            var next = (k === 'ArrowDown') ? (cur + 1) % n : (cur <= 0 ? n - 1 : cur - 1);
+            noActive = noKey($rows.eq(next));
+            noPaint(true);
+            return;
+        }
+        // Enter / Tab: thêm dòng đang tô; chưa tô mà đã gõ từ khoá thì thêm dòng đầu; ô trống + chưa bấm mũi tên thì không làm gì.
+        var $pick = $rows.filter('.is-active').first();
+        if (!$pick.length) { if (!kw) return; $pick = $rows.first(); }
+        e.preventDefault();                                                  // Tab: giữ con trỏ ở ô tìm
+        if (oe.repeat) return;                                               // giữ phím Enter/Tab không thêm lặp liên tục
+        var r = $pick[0].getBoundingClientRect();
+        this.select();                                                       // BÔI ĐEN từ khoá ngay: gõ tiếp là thay bằng từ khoá mới
+        addNewProduct(Number($pick.attr('data-id')) || 0, String($pick.attr('data-type') || 'product'),
+            { left: r.left, top: r.top, width: r.width, height: r.height }, true);
     });
 
     /* Nút × trong ô tìm (ô tìm SP ở cột trái + ô gõ tên trong dòng nháp): chỉ hiện khi ô đang có từ khoá (CSS :placeholder-shown).
@@ -984,19 +1063,43 @@
         setTimeout(function () { $dot.remove(); flash(); }, 560);
     }
 
-    /** Bấm 1 SP ở cột trái: đã có trong đơn thì nhảy tới ô số lượng của nó (không báo lỗi), chưa có thì thêm dòng mới. */
-    function addNewProduct(id, type, from) {
+    /** Cộng thêm `by` đơn vị vào ô Số lượng của 1 dòng (thêm bằng bàn phím: mỗi lần Enter/Tab = +1). Bắn 'input' để dòng tự tính lại giá trị / trạng thái / tổng. */
+    function bumpNewQty($row, by) {
+        var $q = $row.find('.om-new-qty-input').first();
+        if (!$q.length || !by) return;
+        var cur = parseFloat(String($q.val()).replace(',', '.')) || 0;
+        $q.val(Math.round((cur + by) * 1e6) / 1e6).trigger('input');
+    }
+    // "loại:id" -> {n, t}: số lần bấm phím dồn thêm khi dòng ĐẦU của SP còn chờ máy chủ trả thông tin (bấm nhanh 2-3 lần vẫn ra 1 dòng số lượng 2-3, không ra 2-3 dòng).
+    var newKeyPending = {};
+
+    /** Bấm 1 SP ở cột trái: đã có trong đơn thì nhảy tới ô số lượng của nó (không báo lỗi), chưa có thì thêm dòng mới.
+        keepSearch = true (thêm bằng bàn phím từ ô tìm): KHÔNG nhảy sang ô Số lượng — con trỏ ở yên ô tìm (từ khoá đã bôi đen) để gõ tiếp.
+        Bàn phím: lần Enter/Tab đầu thêm dòng với Số lượng 1, mỗi lần bấm tiếp trên SP đó cộng thêm 1 đơn vị. Bấm chuột giữ nguyên (nhảy sang ô Số lượng, không đổi số). */
+    function addNewProduct(id, type, from, keepSearch) {
         if (!id) return;
+        var key = type + ':' + id;
         var $dup = $('#om-new-modal-body tr[data-pid="' + id + '"][data-type="' + type + '"]');
         if ($dup.length) {
-            omFlyToRow(from, $dup);        // đã có trong đơn -> icon bay tới dòng cũ + chớp sáng (không thêm dòng mới)
-            $dup.find('.om-new-qty-input').trigger('focus').trigger('select');
+            if (keepSearch) bumpNewQty($dup, 1);     // bàn phím: mỗi lần bấm tiếp = +1 đơn vị
+            omFlyToRow(from, $dup);                  // đã có trong đơn -> icon bay tới dòng cũ + chớp sáng (không thêm dòng mới)
+            if (!keepSearch) $dup.find('.om-new-qty-input').trigger('focus').trigger('select');
             return;
+        }
+        if (keepSearch) {
+            var pend = newKeyPending[key];
+            if (pend && Date.now() - pend.t < 10000) { pend.n++; return; }   // dòng đầu còn đang tải: dồn lần bấm này, tải xong mới cộng vào
+            newKeyPending[key] = { n: 0, t: Date.now() };
         }
         addDraftRow(false);
         var $tr = $('#om-new-modal-body tr.om-new-row-draft').first();
         // Chốt dòng xong (đã có ảnh/tên/giá) mới cho icon bay tới đó rồi chớp sáng.
-        omChooseNewSuggest($tr, $('<li>').data({ type: type, id: id }), function ($row) { omFlyToRow(from, $row); });
+        omChooseNewSuggest($tr, $('<li>').data({ type: type, id: id }), function ($row) {
+            var pend = newKeyPending[key];
+            delete newKeyPending[key];
+            if (pend && pend.n > 0) bumpNewQty($row, pend.n);        // dòng mới mặc định SL 1, cộng thêm các lần bấm dồn trong lúc chờ
+            omFlyToRow(from, $row);
+        }, keepSearch === true);
     }
 
     $(document).on('click', '#om-new-add-row-btn', function () { addDraftRow(true); });
@@ -1099,8 +1202,9 @@
         setTimeout(function () { $tr.find('.om-new-row-search').focus(); }, 30);
     });
 
-    // Chọn 1 gợi ý -> lấy thông tin hàng hóa, chốt NGAY vào dòng nháp/dòng đang sửa rồi nhảy sang ô Số lượng.
-    function omChooseNewSuggest($tr, $li, done) {
+    // Chọn 1 gợi ý -> lấy thông tin hàng hóa, chốt NGAY vào dòng nháp/dòng đang sửa rồi nhảy sang ô Số lượng
+    // (noFocus = true: thêm từ ô tìm cột trái bằng bàn phím -> KHÔNG đụng tới focus, để con trỏ ở yên ô tìm cho người dùng gõ tiếp).
+    function omChooseNewSuggest($tr, $li, done, noFocus) {
         if (!$li || !$li.length) return;
         var type = String($li.data('type') || 'product'), id = $li.data('id');
         $tr.find('.om-new-row-suggest').empty().hide();
@@ -1116,7 +1220,7 @@
             if (!res || !res.ok || !res.data) {
                 alert('Không lấy được thông tin hàng hóa.');
                 $tr.addClass(wasEditing ? 'om-new-row-editing' : 'om-new-row-draft');
-                $tr.find('.om-new-row-search').focus();
+                if (!noFocus) $tr.find('.om-new-row-search').focus();
                 return;
             }
             var d = res.data;
@@ -1140,7 +1244,7 @@
             updateStatusNew($tr);
             renumberNew();
             recalcNew();
-            $tr.find('.om-new-qty-input').focus().select(); // (#2) chọn xong -> nhảy qua Số lượng
+            if (!noFocus) $tr.find('.om-new-qty-input').focus().select(); // (#2) chọn xong -> nhảy qua Số lượng
             if (typeof done === 'function') done($tr);
         });
     }
@@ -1209,6 +1313,16 @@
         return { parent: parent, sub: v.charAt(0) === 's' ? (Number(v.slice(1)) || 0) : 0 };
     }
 
+    /* Nền ô chọn khách = màu nhận diện thứ cấp của khách đang chọn (data-color của <option>), CSS pha nhạt 12% với trắng;
+       chưa chọn khách (hoặc màu sai định dạng) -> bỏ biến để ô trở về trắng. */
+    function paintNewCustomer() {
+        var $sel = $('#om-new-customer'), c = '';
+        if ($sel.val()) c = String($sel.find('option:selected').attr('data-color') || '');
+        if (/^#[0-9a-f]{6}$/i.test(c)) $sel[0].style.setProperty('--om-cust-tint', c);
+        else $sel[0].style.removeProperty('--om-cust-tint');
+    }
+    $(document).on('change', '#om-new-customer', paintNewCustomer);
+
     /* Nút "+ Thêm" cạnh ô chọn khách -> drawer thêm nhanh khách con; lưu xong chèn vào ô chọn (ngay dưới khách mẹ) và chọn luôn. */
     $(document).on('click', '#om-new-bc-add', function () {
         if (!window.BranchCustomerDrawer) { alert('Chưa tải được ô thêm khách. Tải lại trang rồi thử lại.'); return; }
@@ -1222,6 +1336,7 @@
                 var $opt = $('<option class="om-opt-sub"></option>')
                     .val('s' + row.id)
                     .attr('data-parent', row.parent_id)
+                    .attr('data-color', row.color || '')       // màu hiển thị của khách con (riêng -> khách mẹ -> xanh mặc định): tô nền ô chọn
                     .attr('title', row.address || '')
                     .text('   └ ' + row.name);
                 var $last = $sel.find('option[data-parent="' + row.parent_id + '"]').last();   // cuối nhóm của khách mẹ đó
@@ -1387,18 +1502,26 @@
         var live = (s.items || []).filter(function (i) { return !i.removed; });
         var gone = (s.items || []).filter(function (i) { return i.removed; });
 
-        $('#om-picking-body').html(live.map(function (it) {
+        $('#om-picking-body').html(live.map(function (it, i) {
+            // Cột # = số thứ tự dòng đang hiện (1, 2, 3…; hàng ngoài luồng cũng được đếm vì nằm cùng bảng). Dòng nhân viên đã gỡ
+            // nằm ở khối "Nhân viên đã gỡ khỏi phiếu" bên dưới nên không có số. Điện thoại: CSS vẽ ô này thành chấm tròn ở góc thẻ.
+            var no = '<td class="om-pk-idx">' + (i + 1) + '</td>';
             // HÀNG NGOÀI LUỒNG (kho tự thêm + chụp ảnh): chỉ để admin XEM — "Cập nhật đơn hàng" không lấy, xuất kho bán hàng cũng không.
             if (it.off_flow) {
-                var pics = (it.photos || []).map(function (p) {
-                    return '<a class="om-pk-ph" href="' + esc(p.url) + '" target="_blank" rel="noopener"><img src="' + esc(p.url) + '" alt="" loading="lazy"></a>';
+                // Bấm ảnh -> khung xem ảnh CHỒNG lên modal (xem handler '.om-pk-ph' bên dưới); href + target=_blank chỉ là đường lui khi thiếu thư viện.
+                var pics = (it.photos || []).map(function (p, pi) {
+                    return '<a class="om-pk-ph" href="' + esc(p.url) + '" target="_blank" rel="noopener" data-item-id="' + it.id + '" data-i="' + pi + '" title="Bấm để xem ảnh lớn">' +
+                        '<img src="' + esc(p.url) + '" alt="" loading="lazy"></a>';
                 }).join('');
+                // Số kg kho nhập cho hàng ngoài luồng (đã cộng vào "Số kiện dự kiến · … kg" ở chân modal): hiện ở ô Thực soạn; chưa nhập thì ẩn ô như cũ.
+                var offKg = Number(it.weight_kg) || 0;
                 // data-label: điện thoại vẽ mỗi dòng thành 1 card, mỗi ô có nhãn nhỏ phía trên (CSS td::before) — máy tính không dùng.
-                return '<tr class="om-pk-offrow">' +
+                return '<tr class="om-pk-offrow">' + no +
                     '<td class="text-left">' + esc(it.product_name) + ' <span class="om-pk-off">ngoài luồng</span>' +
                         (it.picked ? ' <i class="fa-solid fa-circle-check om-pk-ok" title="Kho đã tích bốc đủ"></i>' : '') +
                         '<div class="om-pk-phs">' + (pics || '<span class="om-pk-nophoto">chưa có hình</span>') + '</div></td>' +
-                    '<td class="om-pk-empty" data-label="Đơn đặt">—</td><td class="om-pk-empty" data-label="Thực soạn">—</td>' +
+                    '<td class="om-pk-empty" data-label="Đơn đặt">—</td>' +
+                    (offKg > 0 ? '<td data-label="Khối lượng"><b>' + wt(offKg) + ' kg</b></td>' : '<td class="om-pk-empty" data-label="Thực soạn">—</td>') +
                     '<td data-label="Chung kiện">' + (it.kien_group != null ? it.kien_group : '') + '</td>' +
                     '<td data-label="Chênh lệch"><span class="om-pk-notin">không vào đơn</span></td>' +
                     '</tr>';
@@ -1408,7 +1531,7 @@
                 ? '<span class="om-pk-add">kho thêm</span>'
                 : (Math.abs(d) < 0.0001 ? '<span class="om-pk-same">—</span>'
                     : '<span class="om-pk-diff">' + (d > 0 ? '+' : '') + wt(d) + '</span>');
-            return '<tr>' +
+            return '<tr>' + no +
                 '<td class="text-left">' + esc(it.product_name) +
                     (it.picked ? ' <i class="fa-solid fa-circle-check om-pk-ok" title="Kho đã tích bốc đủ"></i>' : '') + '</td>' +
                 '<td data-label="Đơn đặt">' + (it.added_by_staff ? '—' : esc(it.order_kien || wt(it.qty_order))) + '</td>' +
@@ -1416,7 +1539,7 @@
                 '<td data-label="Chung kiện">' + (it.kien_group != null ? it.kien_group : '') + '</td>' +
                 '<td data-label="Chênh lệch">' + dCell + '</td>' +
                 '</tr>';
-        }).join('') || '<tr><td colspan="5" class="text-center">Phiếu không còn dòng nào.</td></tr>');
+        }).join('') || '<tr><td colspan="6" class="text-center">Phiếu không còn dòng nào.</td></tr>');
 
         var groups = (s.summary && s.summary.groups) || [];
         var kmap = s.kien_map || {};
@@ -1461,6 +1584,20 @@
             alert('Đã cập nhật đơn hàng: ' + res.lines + ' dòng, ' + wt(res.weight) + ' kg.');
             location.reload();
         }, 'json').fail(function () { $btn.prop('disabled', false); alert('Lỗi mạng/Server.'); });
+    });
+
+    /* Ảnh của hàng ngoài luồng: mở KHUNG XEM ẢNH chồng lên modal Phiếu soạn (PhotoTools.gallery: máy tính lăn chuột phóng/thu, nắm kéo,
+       xoay trái/phải, tải xuống, Esc đóng — Esc chỉ đóng khung ảnh, modal phía sau vẫn mở) thay vì bật tab trình duyệt mới.
+       Thiếu thư viện thì không chặn gì: liên kết <a target=_blank> mở tab như cũ. */
+    $(document).on('click', '#om-picking-modal .om-pk-ph', function (e) {
+        var P = window.PhotoTools;
+        if (!P || !P.gallery || !pickingSlip) return;
+        var id = Number($(this).data('item-id')) || 0;
+        var it = (pickingSlip.items || []).filter(function (x) { return Number(x.id) === id; })[0];
+        var files = ((it && it.photos) || []).map(function (p) { return { url: p.url, is_image: true, name: '' }; });
+        if (!files.length) return;
+        e.preventDefault();
+        P.gallery(files, Number($(this).data('i')) || 0);
     });
 
     // × (máy tính) và mũi tên back (điện thoại) cùng đóng về danh sách đơn.

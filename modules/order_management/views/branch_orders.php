@@ -9,6 +9,11 @@ $bc_parents = [];
 foreach ($data['customers'] as $c) {
     $bc_parents[] = ['id' => (int) $c['id'], 'name' => (string) $c['name'], 'short' => (string) ($c['short_name'] ?? ''), 'color' => (string) ($c['secondary_color'] ?? '')];
 }
+// Màu nhận diện thứ cấp (#rrggbb) -> nền nhạt của ô chọn khách ở "Thêm đơn hàng thủ công" (JS đọc data-color). Sai định dạng = '' (JS tô trắng).
+$om_hex = function ($v) {
+    $v = strtolower(trim((string) $v));
+    return preg_match('/^#[0-9a-f]{6}$/', $v) ? $v : '';
+};
 if (!isset($data['auto_delete_days'])) $data['auto_delete_days'] = 0;
 if (!isset($data['slip_map']) || !is_array($data['slip_map'])) $data['slip_map'] = [];
 
@@ -31,6 +36,8 @@ if (!function_exists('om_money')) {
     <link rel="stylesheet" href="<?php echo asset_ver('public/css/order_management/order_management.css'); ?>">
     <link rel="stylesheet" href="<?php echo asset_ver('public/css/shared/app_shell.css'); ?>">
     <link rel="stylesheet" href="<?php echo asset_ver('public/css/shared/branch_customer_drawer.css'); ?>">
+    <!-- Khung xem ảnh dùng chung (PhotoTools.gallery): ảnh hàng ngoài luồng trong modal Phiếu soạn mở chồng lên modal, không bật tab mới. -->
+    <link rel="stylesheet" href="<?php echo asset_ver('public/css/shared/photo_tools.css'); ?>">
     <script src="<?php echo asset_ver('public/js/jquery-4.0.0.js'); ?>"></script>
 </head>
 
@@ -409,7 +416,7 @@ if (!function_exists('om_money')) {
             <aside class="om-no-stock" id="om-no-stock">
                 <div class="om-no-stock-search">
                     <i class="fa-solid fa-magnifying-glass"></i>
-                    <input type="text" id="om-no-stock-q" autocomplete="off" placeholder="Tìm sản phẩm trong kho...">
+                    <input type="text" id="om-no-stock-q" autocomplete="off" placeholder="Tìm sản phẩm trong kho..." title="↑ ↓ chọn dòng · Enter hoặc Tab thêm vào đơn (lần đầu SL 1, bấm tiếp mỗi lần +1) — từ khoá tự bôi đen để gõ tiếp">
                     <!-- Nút × chỉ hiện khi ô đang có từ khoá (CSS :placeholder-shown): bấm = xoá từ khoá + đưa con trỏ về ô để gõ từ khoá khác. -->
                     <button type="button" class="om-input-clear" title="Xóa từ khóa" aria-label="Xóa từ khóa">&times;</button>
                 </div>
@@ -427,12 +434,13 @@ if (!function_exists('om_money')) {
                          Chọn khách con -> đơn ghi điểm đến + liên hệ của khách con, còn doanh số / xuất kho vẫn tính cho khách mẹ.
                          Nút "+ Thêm" mở drawer thêm nhanh khách con (cùng sổ với Quản lý khách hàng › Danh sách khách của chi nhánh). -->
                     <div class="om-no-cust">
+                        <!-- data-color = màu nhận diện thứ cấp của khách (khách con: màu riêng -> màu khách mẹ -> xanh mặc định, đúng như thẻ đơn); JS tô nền nhạt ô chọn theo màu này, chưa chọn = trắng. -->
                         <select id="om-new-customer">
                             <option value="">— Chọn chi nhánh —</option>
-                            <?php foreach ($data['customers'] as $c): $cid = (int) $c['id']; ?>
-                                <option value="c<?= $cid ?>" data-parent="<?= $cid ?>"><?= htmlspecialchars((string) $c['name'], ENT_QUOTES, 'UTF-8') ?></option>
+                            <?php foreach ($data['customers'] as $c): $cid = (int) $c['id']; $pcol = $om_hex($c['secondary_color'] ?? '') ?: '#16a34a'; ?>
+                                <option value="c<?= $cid ?>" data-parent="<?= $cid ?>" data-color="<?= $pcol ?>"><?= htmlspecialchars((string) $c['name'], ENT_QUOTES, 'UTF-8') ?></option>
                                 <?php foreach (($data['branch_customers'][$cid] ?? []) as $b): ?>
-                                    <option value="s<?= (int) $b['id'] ?>" class="om-opt-sub" data-parent="<?= $cid ?>"
+                                    <option value="s<?= (int) $b['id'] ?>" class="om-opt-sub" data-parent="<?= $cid ?>" data-color="<?= $om_hex($b['color'] ?? '') ?: $pcol ?>"
                                             title="<?= htmlspecialchars((string) $b['address'], ENT_QUOTES, 'UTF-8') ?>">&nbsp;&nbsp;&nbsp;└ <?= htmlspecialchars((string) $b['name'], ENT_QUOTES, 'UTF-8') ?></option>
                                 <?php endforeach; ?>
                             <?php endforeach; ?>
@@ -442,7 +450,7 @@ if (!function_exists('om_money')) {
                         </button>
                     </div>
                     <input type="date" id="om-new-order-date" title="Ngày tạo đơn" value="<?= date('Y-m-d') ?>">
-                    <input type="text" id="om-new-order-note" placeholder="Nhập ghi chú..." autocomplete="off">
+                    <textarea id="om-new-order-note" rows="2" maxlength="1000" placeholder="Nhập ghi chú..." autocomplete="off"></textarea>
                 </div>
 
                 <div class="app-ov-scroll om-no-tablewrap">
@@ -518,6 +526,7 @@ if (!function_exists('om_money')) {
                 <table class="om-items om-picking-table">
                     <thead>
                         <tr>
+                            <th class="om-pk-idx" title="Số thứ tự dòng">#</th>
                             <th class="text-left">Tên sản phẩm</th>
                             <th>Đơn đặt</th>
                             <th>Thực soạn</th>
@@ -561,6 +570,7 @@ if (!function_exists('om_money')) {
         window.OM_BC_PARENTS = <?= json_encode($bc_parents, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?>;
     </script>
     <script src="<?php echo asset_ver('public/js/shared/branch_customer_drawer.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/shared/photo_tools.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/order_management/branch_orders.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/shared/app_shell.js'); ?>"></script>
 </body>

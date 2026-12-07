@@ -49,6 +49,22 @@
         n = Number(n) || 0;
         return (Math.round(n * 100) / 100).toLocaleString('vi-VN');
     }
+    /** Số kg hiển thị: tối đa 3 số lẻ, dấu phẩy kiểu Việt ("2,5"). */
+    function numKg(n) {
+        n = Number(n) || 0;
+        return (Math.round(n * 1000) / 1000).toLocaleString('vi-VN', { maximumFractionDigits: 3 });
+    }
+    /** Số kg nhân viên gõ ("2,5" hoặc "2.5", để trống = 0) -> chuỗi dùng dấu chấm để gửi máy chủ; sai định dạng -> null. */
+    function chuanKg(raw) {
+        var s = String(raw == null ? '' : raw).trim().replace(',', '.');
+        if (s === '') return '';
+        return /^\d{1,6}(\.\d+)?$/.test(s) ? s : null;
+    }
+    /** Thông báo nổi tự tắt (PhotoTools.toast: 'ok' xanh · 'warn' cam · 'err' đỏ). Thiếu thư viện thì rơi về hộp thoại. */
+    function wpkToast(msg, kind, ms) {
+        if (window.PhotoTools && window.PhotoTools.toast) window.PhotoTools.toast(msg, kind || 'ok', ms);
+        else alert(msg);
+    }
     function slipId() { return SLIP ? Number(SLIP.id) : 0; }
     function editable() {
         if (CHIXEM || KHACH) return false;   // xem lại phiếu cũ / chi nhánh xem nhờ: chỉ đọc
@@ -126,8 +142,14 @@
         if (it.pack_label) sub.push(esc(it.pack_label));
         if (it.inv_kien) sub.push('TK: ' + esc(it.inv_kien));
         if (it.item_type === 'material') sub.push('<span class="wpk-tag">NVL</span>');
-        if (isOff) sub.push('<span class="wpk-tag wpk-tag-off">ngoài luồng</span>');
-        else if (it.added_by_staff) sub.push('<span class="wpk-tag wpk-tag-add">kho thêm</span>');
+        if (isOff) {
+            sub.push('<span class="wpk-tag wpk-tag-off">ngoài luồng</span>');
+            // Số kg của dòng ngoài luồng (cộng vào tổng khối lượng báo nhà vận chuyển): đang soạn thì là nút bấm để sửa/nhập, xem lại thì chỉ là nhãn.
+            var kgv = Number(it.weight_kg) || 0;
+            if (editable() && !locked) sub.push('<button type="button" class="wpk-tag wpk-tag-kg wpk-offkg' + (kgv > 0 ? '' : ' is-empty') + '" title="' + (kgv > 0 ? 'Bấm để sửa số kg' : 'Chưa nhập số kg — bấm để nhập') + '">' +
+                '<i class="fa-solid fa-weight-hanging"></i> ' + (kgv > 0 ? numKg(kgv) + ' kg' : 'nhập kg') + '</button>');
+            else if (kgv > 0) sub.push('<span class="wpk-tag wpk-tag-kg"><i class="fa-solid fa-weight-hanging"></i> ' + numKg(kgv) + ' kg</span>');
+        } else if (it.added_by_staff) sub.push('<span class="wpk-tag wpk-tag-add">kho thêm</span>');
 
         var warn = it.is_short
             ? '<i class="fa-solid fa-triangle-exclamation wpk-short" title="Thiếu tồn: cần ' + num(it.qty_actual) + ', tồn ' + num(it.stock) + '"></i>'
@@ -629,35 +651,52 @@
     $(document).on('click', '#wpk-finish', function () {
         if (!SLIP) return;
         if (CHIXEM) { moModalChiTiet(); return; }   // đang xem lịch sử -> nút là "Chi tiết"
+        /* MỌI kết quả của lần bấm "Soạn xong" đều báo bằng TOAST (không dùng hộp thoại chặn): gửi thành công, bị chặn trước khi gửi
+           (còn hàng chưa tích / thiếu ảnh hàng ngoài luồng), máy chủ từ chối, hoặc lỗi mạng. Câu mở đầu giữ đúng chữ "Gửi thành công /
+           Gửi không thành công" để nhân viên nhìn là biết. Lỗi giữ lâu hơn (đọc kịp lý do + cách xử lý). */
+        var nhan = ((SLIP.customer_short && String(SLIP.customer_short).trim()) || SLIP.customer_name || '').trim();
         var left = dongSong().filter(function (i) { return !i.picked; });
         if (left.length) {
-            alert('Còn ' + left.length + ' mặt hàng chưa tích bốc đủ. Tích hết mới gọi là soạn xong.');
+            wpkToast('Gửi không thành công: còn ' + left.length + ' mặt hàng chưa tích bốc đủ. Tích hết mới báo soạn xong được.', 'warn', 6000);
             return;
         }
         // HÀNG NGOÀI LUỒNG: có thì phải đính kèm ÍT NHẤT 1 hình (máy chủ cũng chặn lại — wh_finish_slip). Báo rõ để biết phải làm gì.
         var offLive = dongSong().filter(function (i) { return i.off_flow || i.item_type === 'offflow'; });
         if (offLive.length && !offLive.some(function (i) { return (i.photos || []).length > 0; })) {
-            alert('Phiếu có hàng ngoài luồng (' + offLive.slice(0, 5).map(function (i) { return i.product_name; }).join(', ') + (offLive.length > 5 ? '…' : '') +
-                  ') nhưng chưa có hình ảnh đính kèm.\n\nBấm vào biểu tượng máy ảnh ở dòng hàng ngoài luồng để chụp ít nhất 1 hình, rồi bấm "Soạn xong" lại.');
+            wpkToast('Gửi không thành công: phiếu có hàng ngoài luồng (' + offLive.slice(0, 5).map(function (i) { return i.product_name; }).join(', ') + (offLive.length > 5 ? '…' : '') +
+                     ') nhưng chưa có hình ảnh đính kèm. Bấm biểu tượng máy ảnh ở dòng hàng ngoài luồng để chụp ít nhất 1 hình, rồi bấm "Soạn xong" lại.', 'warn', 8000);
             $('.wpk-offph.is-empty').addClass('is-flash');
             setTimeout(function () { $('.wpk-offph').removeClass('is-flash'); }, 1600);
             return;
         }
         var $btn = $(this).prop('disabled', true);
+        var htmlCu = $btn.html();
+        $btn.html('<i class="fa-solid fa-spinner fa-spin"></i> Đang gửi…');
         $.post(BASE + 'finish_slip', { slip_id: slipId() }, null, 'json')
             .done(function (res) {
+                if (!res || !res.ok) {
+                    $btn.prop('disabled', false).html(htmlCu);
+                    wpkToast('Gửi không thành công: ' + ((res && res.msg) || 'máy chủ chưa chốt được phiếu, hãy bấm "Soạn xong" lại.'), 'err', 8000);
+                    return;
+                }
                 $btn.prop('disabled', false);
-                if (!res || !res.ok) { alert((res && res.msg) || 'Chưa chốt được phiếu.'); return; }
                 SLIP = res.slip;
                 if (res.slips) SLIPS = res.slips;
                 renderAll();
+                wpkToast('Gửi thành công: phiếu ' + (nhan ? '"' + nhan + '" ' : '') + 'đã báo soạn xong.', 'ok', 4000);
                 histPage = 1;
                 loadHistory();          // phiếu vừa chốt phải có mặt trong Lịch sử ngay
                 // Còn phiếu khác đang chờ -> nhảy thẳng sang, khỏi bắt bấm lại.
                 var conLai = SLIPS.filter(function (s) { return String(s.status) !== 'done'; });
                 if (conLai.length) moPhieu(Number(conLai[0].id));
             })
-            .fail(function () { $btn.prop('disabled', false); alert('Lỗi mạng / máy chủ.'); });
+            .fail(function (xhr) {
+                $btn.prop('disabled', false).html(htmlCu);
+                var lyDo = (xhr && xhr.status)
+                    ? 'máy chủ báo lỗi (mã ' + xhr.status + ')'
+                    : 'mất kết nối mạng';
+                wpkToast('Gửi không thành công: ' + lyDo + '. Phiếu chưa được báo soạn xong — hãy bấm "Soạn xong" lại.', 'err', 8000);
+            });
     });
 
     /** Đổ phần đầu phiếu (khách / người nhận / địa chỉ / ghi chú / màu) từ SLIP.
@@ -699,6 +738,7 @@
             chotThuTu();
             renderAll();
             window.scrollTo({ top: 0, behavior: 'smooth' });
+            setTimeout(nhacGhiChuLanDau, 250);   // điện thoại: phiếu có ghi chú mà CHƯA nhắc lần nào thì hiện hộp nhắc (xem bên dưới)
         });
     }
     /* ----- Điện thoại: bấm tab khách hàng (chip của phiếu ĐANG HIỆN) -> sheet thông tin khách hàng -----
@@ -725,6 +765,94 @@
         // Đang xem lịch sử thì bấm lại chính chip đó cũng phải quay về chế độ soạn.
         if (!id || (id === slipId() && !CHIXEM)) return;
         moPhieu(id);
+    });
+
+    /* =====================================================================
+     *  NHẮC GHI CHÚ CỦA CHI NHÁNH — chỉ ĐIỆN THOẠI (3/12/2026)
+     * ---------------------------------------------------------------------
+     *  Phiếu có ghi chú của chi nhánh (SLIP.note) mà nhân viên MỞ LẦN ĐẦU thì hiện hộp nổi vài giây (thanh đếm ngược, thời gian đọc tính theo
+     *  độ dài chữ như "Lời nhắc công thức" ở Kế hoạch sản xuất hằng ngày), nút "Đã hiểu" / chạm nền (sau 1s) để bỏ qua nhanh.
+     *  CHỈ MỘT LẦN cho mỗi phiếu: chuyển tab các phiếu qua lại KHÔNG hiện lại. Nhớ bằng sessionStorage (sống qua F5 trong cùng tab, hết khi đóng
+     *  tab) + bộ nhớ tạm khi trình duyệt chặn storage; khoá = id phiếu + dấu vân tay nội dung ghi chú.
+     *  Chỉ chạy khi MỞ phiếu (lúc tải trang + moPhieu) — nhịp poll cập nhật số liệu KHÔNG gọi tới đây. Không hiện ở: máy tính (khối ghi chú đã
+     *  tô nổi ở chân phiếu), chi nhánh chỉ xem (KHACH — chính họ viết ghi chú), xem lại lịch sử (CHIXEM), phiếu chỉ có câu mặc định của hệ thống.
+     * ===================================================================== */
+    var NOTE_SEEN_KEY = 'wpk_note_seen_v1';
+    var noteSeenMem = {};                  // dự phòng khi sessionStorage bị chặn (chế độ riêng tư…)
+    var noteTimer = 0, noteOpenedAt = 0, noteClosing = false;
+    var NOTE_FADE_OUT = 900;               // ms: ẩn dần khi hết giờ
+    var NOTE_FADE_FAST = 180;              // ms: mờ nhanh khi nhân viên chủ động bỏ qua
+    var NOTE_SKIP_AFTER = 1000;            // ms: chạm nền sớm hơn mốc này bị bỏ qua (tránh lỡ tay là mất ghi chú)
+
+    function ghiChuCuaPhieu(s) {
+        var v = String((s && s.note) || '').trim();
+        return v === GHI_CHU_MAC_DINH ? '' : v;      // câu mặc định hệ thống gán cho đơn nhà máy tự nhập KHÔNG phải ghi chú của ai
+    }
+    function khoaNhacGhiChu(s, note) {
+        var h = 5381;
+        for (var i = 0; i < note.length; i++) h = ((h * 33) ^ note.charCodeAt(i)) >>> 0;
+        return Number(s.id) + ':' + h.toString(36);
+    }
+    function docDaNhac() {
+        try { var a = JSON.parse(sessionStorage.getItem(NOTE_SEEN_KEY) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; }
+    }
+    function daNhacGhiChu(k) { return !!noteSeenMem[k] || docDaNhac().indexOf(k) !== -1; }
+    function danhDauDaNhac(k) {
+        noteSeenMem[k] = 1;
+        try {
+            var a = docDaNhac();
+            if (a.indexOf(k) === -1) { a.push(k); sessionStorage.setItem(NOTE_SEEN_KEY, JSON.stringify(a.slice(-200))); }
+        } catch (e) {}
+    }
+    /** Dọn hộp nhắc NGAY (không hiệu ứng): đổi sang phiếu khác trong lúc hộp còn đang chạy. */
+    function anNhacGhiChuNgay() {
+        clearTimeout(noteTimer); noteClosing = false;
+        $('#wpk-note-ov').removeClass('is-open').attr('aria-hidden', 'true');
+        $('#wpk-note-card').removeClass('is-in is-out').css('transition', '');
+    }
+    /** Kết thúc hộp nhắc: mờ dần rồi ẩn. fast = nhân viên chủ động bỏ qua. */
+    function ketThucNhacGhiChu(fast) {
+        if (noteClosing || !$('#wpk-note-ov').hasClass('is-open')) return;
+        noteClosing = true;
+        clearTimeout(noteTimer);
+        var $card = $('#wpk-note-card');
+        if (fast === true) $card.css('transition', 'opacity ' + NOTE_FADE_FAST + 'ms ease');
+        $card.removeClass('is-in').addClass('is-out');
+        noteTimer = setTimeout(anNhacGhiChuNgay, fast === true ? NOTE_FADE_FAST : NOTE_FADE_OUT);
+    }
+    function hienNhacGhiChu(s, note) {
+        if (!$('#wpk-note-ov').length) return;
+        anNhacGhiChuNgay();
+        $('#wpk-note-cust').text((s.customer_short && String(s.customer_short).trim()) || s.customer_name || '');
+        $('#wpk-note-text').text(note);                              // chữ thuần (xuống dòng giữ nhờ white-space:pre-wrap)
+        // thời gian đọc: ~2,5s + 60ms/ký tự, kẹp 3,5s…12s (cùng công thức "Lời nhắc công thức")
+        var hold = Math.min(12000, Math.max(3500, 2500 + note.length * 60));
+        var $card = $('#wpk-note-card'), $bar = $('#wpk-note-barfill');
+        $bar.css({ transition: 'none', width: '100%' });
+        $('#wpk-note-ov').addClass('is-open').attr('aria-hidden', 'false');
+        noteOpenedAt = Date.now();
+        requestAnimationFrame(function () {
+            requestAnimationFrame(function () {
+                $card.addClass('is-in');
+                $bar.css({ transition: 'width ' + hold + 'ms linear', width: '0%' });
+            });
+        });
+        noteTimer = setTimeout(ketThucNhacGhiChu, hold);
+    }
+    /** Gọi khi một phiếu VỪA ĐƯỢC MỞ (lúc tải trang / moPhieu). Không đủ điều kiện hoặc đã nhắc rồi -> chỉ gỡ hộp cũ (nếu còn chạy của phiếu trước). */
+    function nhacGhiChuLanDau() {
+        if (!SLIP || KHACH || CHIXEM || !laDienThoai()) { anNhacGhiChuNgay(); return; }
+        var note = ghiChuCuaPhieu(SLIP);
+        if (!note) { anNhacGhiChuNgay(); return; }
+        var k = khoaNhacGhiChu(SLIP, note);
+        if (daNhacGhiChu(k)) { anNhacGhiChuNgay(); return; }
+        danhDauDaNhac(k);                      // đánh dấu NGAY khi hiện (không đợi bấm) — chuyển tab đi/về sau đó không hiện lại
+        hienNhacGhiChu(SLIP, note);
+    }
+    $(document).on('click', '#wpk-note-ok', function (e) { e.stopPropagation(); ketThucNhacGhiChu(true); });
+    $(document).on('click', '#wpk-note-ov', function (e) {
+        if ($(e.target).closest('#wpk-note-card').length) return;     // chạm vào chính thẻ ghi chú: không đóng (chỉ chạm nền / nút)
+        if (Date.now() - noteOpenedAt >= NOTE_SKIP_AFTER) ketThucNhacGhiChu(true);
     });
 
     /* =====================================================================
@@ -893,8 +1021,9 @@
                     qty_order: it.order, qty_actual: it.pick,
                     kien_text: it.kien, order_kien: '', kien_group: it.group,
                     picked: true, removed: false, added_by_staff: false,
-                    // Hàng ngoài luồng (bản chụp lúc báo xong): giữ cờ + ảnh để xem lại được từ lịch sử.
+                    // Hàng ngoài luồng (bản chụp lúc báo xong): giữ cờ + số kg + ảnh để xem lại được từ lịch sử (bản chụp cũ chưa có kg -> 0).
                     off_flow: !!Number(it.off || 0),
+                    weight_kg: Number(it.off || 0) ? (Number(it.kg) || 0) : 0,
                     photos: (it.photos || []).map(function (u) { return { id: 0, url: u }; }),
                     item_type: Number(it.off || 0) ? 'offflow' : (it.type || 'product'),
                     ops_qty: Number(it.ops) || 0,
@@ -951,7 +1080,7 @@
             if (Number(it.off || 0)) {
                 var np = (it.photos || []).length;
                 return '<tr class="wpk-hist-off">' +
-                    '<td>' + esc(it.name) + ' <span class="wpk-tag wpk-tag-off">ngoài luồng</span>' + (it.group != null ? ' <span class="wpk-grp-badge">' + it.group + '</span>' : '') + '</td>' +
+                    '<td>' + esc(it.name) + ' <span class="wpk-tag wpk-tag-off">ngoài luồng</span>' + (Number(it.kg) > 0 ? ' <span class="wpk-tag wpk-tag-kg">' + numKg(it.kg) + ' kg</span>' : '') + (it.group != null ? ' <span class="wpk-grp-badge">' + it.group + '</span>' : '') + '</td>' +
                     '<td colspan="3"><button type="button" class="wpk-offph' + (np ? '' : ' is-empty') + '" data-hist-idx="' + idx + '"><i class="fa-solid fa-camera"></i><b>' + np + '</b></button></td>' +
                     '</tr>';
             }
@@ -1034,6 +1163,7 @@
         offFiles = [];
         $('#wpk-off-name').val('');
         $('#wpk-off-kien').val('');
+        $('#wpk-off-kg').val('');
         veThumbsThem();
     }
     $(document).on('click', '#wpk-off-open', function () {
@@ -1057,10 +1187,13 @@
         offFiles.splice(i, 1);
         veThumbsThem();
     });
-    $(document).on('keydown', '#wpk-off-name, #wpk-off-kien', function (e) {
+    // Enter đi tiếp: Tên hàng -> Kiện số -> Số kg -> Thêm.
+    $(document).on('keydown', '#wpk-off-name, #wpk-off-kien, #wpk-off-kg', function (e) {
         if (e.key !== 'Enter') return;
         e.preventDefault();
-        if (this.id === 'wpk-off-name') $('#wpk-off-kien').trigger('focus'); else $('#wpk-off-save').trigger('click');
+        if (this.id === 'wpk-off-name') $('#wpk-off-kien').trigger('focus');
+        else if (this.id === 'wpk-off-kien') $('#wpk-off-kg').trigger('focus');
+        else $('#wpk-off-save').trigger('click');
     });
     $(document).on('click', '#wpk-off-save', function () {
         // jQuery 4 đã BỎ $.trim — dùng String.prototype.trim.
@@ -1072,10 +1205,18 @@
             $('#wpk-off-kien').trigger('focus');
             return;
         }
+        // Số kg: gõ "2,5" hoặc "2.5"; để trống = 0. Sai định dạng thì chặn ngay (máy chủ cũng kiểm lại).
+        var kg = chuanKg($('#wpk-off-kg').val());
+        if (kg === null) {
+            alert('Số kg phải là số không âm, ví dụ 2,5 — hoặc để trống.');
+            $('#wpk-off-kg').trigger('focus');
+            return;
+        }
         var fd = new FormData();
         fd.append('slip_id', slipId());
         fd.append('name', name);
         fd.append('group', raw);
+        fd.append('kg', kg);
         offFiles.forEach(function (f, i) { fd.append('photos[]', f, f.name || ('anh_' + (i + 1) + '.jpg')); });
         var $btn = $(this).prop('disabled', true).text('Đang thêm…');
         var xong = function () { $btn.prop('disabled', false).text('Thêm'); };
@@ -1091,6 +1232,44 @@
                 setTimeout(function () { $row.removeClass('is-newflash'); }, 1400);
             }
         }, xong);
+    });
+
+    /* ---- Sửa số kg của 1 hàng ngoài luồng (bấm chip số kg ở dòng hàng) ----
+       Số kg là TỔNG kg của dòng (không nhân số lượng), được máy chủ cộng vào tổng khối lượng báo nhà vận chuyển (wh_kien_summary). */
+    $(document).on('click', '.wpk-offkg', function (e) {
+        e.stopPropagation();      // chip nằm trong khối tên hàng — không để cú bấm xuyên xuống mở modal "Chung kiện"
+        if (!editable()) return;
+        var id = Number($(this).closest('.wpk-row').data('id')) || 0;
+        var it = id ? timDong(id) : null;
+        if (!it) return;
+        if (it.picked) { wpkToast('Dòng đã tích bốc đủ — bỏ tích trước rồi mới sửa được số kg.', 'warn'); return; }
+        dongDangSua = id;
+        $('#wpk-kg-sub').text(it.product_name || '');
+        $('#wpk-kg-val').val(Number(it.weight_kg) > 0 ? String(Number(it.weight_kg)).replace('.', ',') : '');
+        $('#wpk-kg-modal').removeAttr('hidden');
+        setTimeout(function () { $('#wpk-kg-val').trigger('focus').trigger('select'); }, 30);
+    });
+    $(document).on('click', '#wpk-kg-save', function () {
+        var id = dongDangSua;
+        if (!id) return;
+        var kg = chuanKg($('#wpk-kg-val').val());
+        if (kg === null) {
+            wpkToast('Số kg phải là số không âm, ví dụ 2,5 — hoặc để trống để bỏ số kg.', 'warn');
+            $('#wpk-kg-val').trigger('focus');
+            return;
+        }
+        dongModal('wpk-kg-modal');
+        post('set_offflow_kg', { item_id: id, kg: kg }, function () {
+            var $o = $('.wpk-row[data-id="' + id + '"] .wpk-offkg');
+            if (!$o.length) return;
+            $o.addClass('is-flash');
+            setTimeout(function () { $o.removeClass('is-flash'); }, 1100);
+        });
+    });
+    $(document).on('keydown', '#wpk-kg-val', function (e) {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        $('#wpk-kg-save').trigger('click');
     });
 
     /* ---- Sheet xem / chụp thêm ảnh của 1 hàng ngoài luồng ---- */
@@ -1281,6 +1460,7 @@
         if (SLIP && SLIP.accent) document.documentElement.style.setProperty('--wpk-accent', SLIP.accent);
         renderChips();
         if (SLIP) { chotThuTu(); renderAll(); dungGhiChu(); }
+        setTimeout(nhacGhiChuLanDau, 350);   // phiếu đang hiện lúc mở trang cũng được nhắc ghi chú (1 lần) — điện thoại
         loadHistory();
         batPoll();
         // Quay lại tab thì hỏi server ngay, khỏi đợi hết nhịp.

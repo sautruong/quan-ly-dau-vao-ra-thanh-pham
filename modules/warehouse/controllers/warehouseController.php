@@ -241,7 +241,8 @@ function wh_upload_overflow_guard()
 }
 
 /**
- * Thêm HÀNG NGOÀI LUỒNG (multipart): slip_id, name (tên tự gõ), group (số kiện, có thể trống), photos[] (ảnh chụp).
+ * Thêm HÀNG NGOÀI LUỒNG (multipart): slip_id, name (tên tự gõ), group (số kiện, có thể trống), kg (số kg, có thể trống — cộng vào tổng
+ * khối lượng báo nhà vận chuyển), photos[] (ảnh chụp).
  * Chỉ nằm trong phiếu soạn — không đồng bộ về đơn, không sang xuất kho bán hàng (xem wh_add_offflow).
  */
 function add_offflowAction()
@@ -250,9 +251,22 @@ function add_offflowAction()
     wh_upload_overflow_guard();
     $slip_id = (int) ($_POST['slip_id'] ?? 0);
     wh_require_editable($slip_id);
-    $r = wh_add_offflow($slip_id, (string) ($_POST['name'] ?? ''), $_POST['group'] ?? '', $_FILES['photos'] ?? null, (int) ($u['id'] ?? 0));
+    $r = wh_add_offflow($slip_id, (string) ($_POST['name'] ?? ''), $_POST['group'] ?? '', $_FILES['photos'] ?? null, (int) ($u['id'] ?? 0), $_POST['kg'] ?? '');
     if (empty($r['ok'])) wh_json($r);
     wh_json_slip($slip_id, ['new_item_id' => (int) $r['id'], 'upload_errors' => $r['errors']]);
+}
+
+/** Sửa số kg của 1 dòng ngoài luồng đã có: item_id, kg (rỗng = 0). Dòng đã tích bốc đủ thì khóa (xem wh_set_offflow_kg). */
+function set_offflow_kgAction()
+{
+    wh_guard_json();
+    $item_id = (int) ($_POST['item_id'] ?? 0);
+    $it = wh_get_item($item_id);
+    if (!$it) wh_json(['ok' => false, 'msg' => 'Không tìm thấy dòng hàng.']);
+    wh_require_editable((int) $it['slip_id']);
+    $r = wh_set_offflow_kg($item_id, $_POST['kg'] ?? '');
+    if (empty($r['ok'])) wh_json($r);
+    wh_json_slip((int) $it['slip_id']);
 }
 
 /** Chụp bổ sung ảnh cho 1 dòng ngoài luồng (multipart): item_id, photos[]. */

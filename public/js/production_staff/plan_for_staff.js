@@ -1621,13 +1621,45 @@
             if (rmLater) rmLater.addEventListener('click', function () { rmActive = false; hideReminder(); });
         }
 
-        /* ---- Viewer full viewport: pinch-zoom 2 ngón + kéo pan ---- */
+        /* ---- Viewer full viewport: ĐIỆN THOẠI = pinch-zoom 2 ngón + kéo pan (giữ nguyên);
+                MÁY TÍNH (lớp .is-desk, bật ở openZoom) = lăn chuột phóng/thu quanh con trỏ + nhấn giữ kéo + nháy đúp + xoay trái/phải + Esc ---- */
         var zoom = document.getElementById('pf-zoom');
         var zoomImg = document.getElementById('pf-zoom-img');
         var zoomClose = document.getElementById('pf-zoom-close');
-        var zs = { scale: 1, tx: 0, ty: 0 }, ptrs = {}, startDist = 0, startScale = 1, panStart = null;
+        var zs = { scale: 1, tx: 0, ty: 0, rot: 0 }, ptrs = {}, startDist = 0, startScale = 1, panStart = null;
+        var dk = null;                 // máy tính: cú kéo bằng chuột đang diễn ra {x, y, tx, ty, pan, moved}
+        var deskNoClose = false;       // máy tính: cú bấm vừa rồi KHÔNG được coi là "bấm ra nền để đóng" (nhấn xuống hình / vừa kéo xong)
 
-        function applyZoom() { if (zoomImg) zoomImg.style.transform = 'translate(' + zs.tx + 'px,' + zs.ty + 'px) scale(' + zs.scale + ')'; }
+        function deskOn() { return !!zoom && zoom.classList.contains('is-desk'); }
+        /** Con trỏ chuột/bút trên máy tính -> đi nhánh MỚI; ngón tay (touch) luôn đi nhánh cũ kể cả khi màn hình có cả chuột. */
+        function deskPtr(e) { return deskOn() && e.pointerType !== 'touch'; }
+        function applyZoom() {
+            if (!zoomImg) return;
+            if (!deskOn()) { zoomImg.style.transform = 'translate(' + zs.tx + 'px,' + zs.ty + 'px) scale(' + zs.scale + ')'; return; }
+            /* MÁY TÍNH: thêm góc xoay. Xoay 90°/270° thì thu hình lại cho vừa khung nhìn; vị trí bị kẹp để hình không trôi khỏi màn hình
+               (chiều nào hình nhỏ hơn khung thì luôn nằm giữa chiều đó). zs.scale = mức phóng so với "vừa khung" (1-6). */
+            var rot = zs.rot || 0;
+            var W = zoom.clientWidth, H = zoom.clientHeight, w0 = zoomImg.offsetWidth, h0 = zoomImg.offsetHeight;
+            var odd = ((Math.round(rot / 90) % 2) + 2) % 2 === 1;
+            var bw = odd ? h0 : w0, bh = odd ? w0 : h0;
+            var fit = (odd && bw > 0 && bh > 0) ? Math.min(1, W / bw, H / bh) : 1;
+            var sc = fit * zs.scale;
+            var mx = Math.max(0, (bw * sc - W) / 2), my = Math.max(0, (bh * sc - H) / 2);
+            zs.tx = Math.max(-mx, Math.min(mx, zs.tx));
+            zs.ty = Math.max(-my, Math.min(my, zs.ty));
+            zoomImg.style.transform = 'translate(' + zs.tx + 'px,' + zs.ty + 'px) rotate(' + rot + 'deg) scale(' + sc + ')';
+            zoom.classList.toggle('can-pan', mx > 0.5 || my > 0.5);
+        }
+        /** Máy tính: đổi mức phóng sao cho điểm đang nằm dưới con trỏ đứng yên. */
+        function zoomAt(z, cx, cy) {
+            var r = zoom.getBoundingClientRect();
+            var ox = cx - (r.left + zoom.clientWidth / 2), oy = cy - (r.top + zoom.clientHeight / 2);
+            var k = z / zs.scale;
+            zs.scale = z;
+            if (z <= 1.0001) { zs.scale = 1; zs.tx = 0; zs.ty = 0; }
+            else { zs.tx = ox + (zs.tx - ox) * k; zs.ty = oy + (zs.ty - oy) * k; }
+            applyZoom();
+        }
         /* Nút "Xem lại lời nhắc" ở chân hình → modal có nút × (đóng thì trở lại hình công thức). */
         var zoomNoteBtn = document.getElementById('pf-zoom-note-btn');
         var nmBackdrop = document.getElementById('pf-nm-backdrop');
@@ -1677,13 +1709,25 @@
             hideZoomDesc();
             zoomDesc = String(desc || '');
             if (zoomDescEl) zoomDescEl.textContent = zoomDesc;                      // chữ thuần → textContent
-            zoomImg.src = url; zs = { scale: 1, tx: 0, ty: 0 }; applyZoom(); zoom.classList.add('is-open');
+            // Máy tính (con trỏ chính là chuột): bật chế độ lăn chuột / kéo / xoay. Đặt TRƯỚC khi nạp ảnh để applyZoom chạy đúng nhánh.
+            zoom.classList.toggle('is-desk', !!(window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches));
+            zoom.classList.remove('can-pan', 'is-dragging'); dk = null; deskNoClose = false;
+            zoomImg.src = url; zs = { scale: 1, tx: 0, ty: 0, rot: 0 }; applyZoom(); zoom.classList.add('is-open');
+            applyZoom();   // đo lại khi khung đã hiện (máy tính: kẹp vị trí + con trỏ bàn tay)
             if (zoomDesc) requestAnimationFrame(function () { requestAnimationFrame(showZoomDesc); });   // chờ 1 nhịp để hiệu ứng hiện mượt
         }
-        function closeZoom() { closeNoteModal(); hideZoomDesc(); if (zoom) zoom.classList.remove('is-open'); }
+        function closeZoom() {
+            closeNoteModal(); hideZoomDesc();
+            if (zoom) { zoom.classList.remove('is-open', 'is-dragging', 'can-pan'); }
+            dk = null;
+        }
         if (zoomClose) zoomClose.addEventListener('click', closeZoom);
         if (zoom) zoom.addEventListener('click', function (e) {
-            if (e.target === zoom) { closeZoom(); return; }
+            if (e.target === zoom) {
+                // máy tính: nhấn xuống HÌNH rồi thả ra nền, hoặc vừa kéo hình xong -> không phải "bấm ra nền để đóng"
+                if (deskNoClose) { deskNoClose = false; return; }
+                closeZoom(); return;
+            }
             // Chạm vào hình (không phải sau khi kéo/zoom): mô tả đang hiện → ẨN NGAY (không đợi hết giờ); đang ẩn → hiện lại.
             if (e.target === zoomImg && !zMoved && zoomDesc) {
                 if (zoomDescEl && zoomDescEl.classList.contains('is-show')) hideZoomDesc(true); else showZoomDesc();
@@ -1692,6 +1736,7 @@
 
         if (zoomImg) {
             zoomImg.addEventListener('pointerdown', function (e) {
+                if (deskPtr(e)) return;   // chuột trên máy tính: khối "MÁY TÍNH" bên dưới lo (kể cả bấm xuống nền)
                 try { zoomImg.setPointerCapture(e.pointerId); } catch (x) {}
                 ptrs[e.pointerId] = { x: e.clientX, y: e.clientY };
                 var ids = Object.keys(ptrs);
@@ -1703,7 +1748,7 @@
                 } else if (ids.length === 1) { panStart = { x: e.clientX - zs.tx, y: e.clientY - zs.ty }; }
             });
             zoomImg.addEventListener('pointermove', function (e) {
-                if (!ptrs[e.pointerId]) return;
+                if (deskPtr(e) || !ptrs[e.pointerId]) return;
                 ptrs[e.pointerId] = { x: e.clientX, y: e.clientY };
                 if (zStart && Math.hypot(e.clientX - zStart.x, e.clientY - zStart.y) > 8) zMoved = true;   // kéo > 8px = đang kéo hình
                 var ids = Object.keys(ptrs);
@@ -1716,14 +1761,88 @@
                 }
             });
             function endPtr(e) {
+                if (deskPtr(e)) return;
                 delete ptrs[e.pointerId];
                 var ids = Object.keys(ptrs);
                 if (ids.length === 1) panStart = { x: ptrs[ids[0]].x - zs.tx, y: ptrs[ids[0]].y - zs.ty };
-                if (ids.length === 0 && zs.scale <= 1.01) { zs = { scale: 1, tx: 0, ty: 0 }; applyZoom(); }
+                if (ids.length === 0 && zs.scale <= 1.01) { zs = { scale: 1, tx: 0, ty: 0, rot: zs.rot || 0 }; applyZoom(); }
             }
             zoomImg.addEventListener('pointerup', endPtr);
             zoomImg.addEventListener('pointercancel', endPtr);
-            zoomImg.addEventListener('dblclick', function () { zs.scale > 1 ? (zs = { scale: 1, tx: 0, ty: 0 }) : (zs.scale = 2.5); applyZoom(); });
+            zoomImg.addEventListener('dblclick', function (e) {
+                if (deskOn()) {
+                    // máy tính: đang phóng thì về vừa khung, chưa thì phóng 2,5 lần ngay chỗ trỏ
+                    if (zs.scale > 1.05) { zs.scale = 1; zs.tx = 0; zs.ty = 0; applyZoom(); } else zoomAt(2.5, e.clientX, e.clientY);
+                    return;
+                }
+                zs.scale > 1 ? (zs = { scale: 1, tx: 0, ty: 0, rot: 0 }) : (zs.scale = 2.5); applyZoom();
+            });
+        }
+
+        /* ---- MÁY TÍNH (lớp .is-desk): lăn chuột phóng/thu · nhấn giữ + kéo · xoay trái/phải · Esc đóng ----
+           Chỉ chuột/bút (pointerType khác 'touch') đi vào đây; ngón tay vẫn đi nhánh pinch/kéo cũ ở trên. */
+        if (zoom && zoomImg) {
+            // Lăn chuột: phóng 1-6 lần quanh con trỏ (nấc 100px ≈ ×1,17; Ctrl+lăn = chụm 2 ngón trên bàn di chuột, mịn hơn).
+            zoom.addEventListener('wheel', function (e) {
+                if (!deskOn() || !e.deltaY) return;
+                if (e.target.closest && e.target.closest('.pf-zoom-desc')) return;   // đang cuộn chữ mô tả
+                e.preventDefault();
+                var d = e.deltaY * (e.deltaMode === 1 ? 33 : (e.deltaMode === 2 ? 400 : 1));
+                d = Math.max(-300, Math.min(300, d));
+                zoomAt(Math.max(1, Math.min(6, zs.scale * Math.exp(-d * (e.ctrlKey ? 0.01 : 0.0016)))), e.clientX, e.clientY);
+            }, { passive: false });
+
+            // Nhấn giữ + kéo (bắt đầu từ hình HOẶC từ vùng nền xung quanh). Không bắt con trỏ (setPointerCapture) để cú bấm không kéo theo
+            // đích của sự kiện click đi chỗ khác — nghe move/up ở document, đủ cho chuột (chuột đang nhấn vẫn báo ra ngoài cửa sổ).
+            function onDeskMove(e) {
+                if (!dk) return;
+                var dx = e.clientX - dk.x, dy = e.clientY - dk.y;
+                if (!dk.moved) {
+                    if (Math.abs(dx) + Math.abs(dy) < (dk.pan ? 4 : 8)) return;   // chưa đủ xa: vẫn là một cú bấm
+                    dk.moved = true; zMoved = true;                                  // zMoved: cú kéo không được bật/tắt mô tả ở chân hình
+                    if (dk.pan) zoom.classList.add('is-dragging');
+                }
+                if (!dk.pan) return;                                                 // hình vừa khung: không có gì để kéo
+                zs.tx = dk.tx + dx; zs.ty = dk.ty + dy; applyZoom();
+            }
+            function onDeskUp() {
+                if (!dk) return;
+                if (dk.moved) deskNoClose = true;
+                dk = null; zoom.classList.remove('is-dragging');
+                document.removeEventListener('pointermove', onDeskMove);
+                document.removeEventListener('pointerup', onDeskUp);
+                document.removeEventListener('pointercancel', onDeskUp);
+            }
+            zoom.addEventListener('pointerdown', function (e) {
+                if (!deskPtr(e) || e.button !== 0) return;
+                if (e.target.closest && e.target.closest('button, .pf-zoom-desc')) return;   // nút (đóng / xoay / lời nhắc) và khung mô tả tự xử lý
+                deskNoClose = (e.target !== zoom);       // nhấn xuống HÌNH thì cú bấm này không phải "bấm ra nền để đóng"
+                zMoved = false;
+                dk = { x: e.clientX, y: e.clientY, tx: zs.tx, ty: zs.ty, pan: zoom.classList.contains('can-pan'), moved: false };
+                if (dk.pan) e.preventDefault();          // chặn bôi đen / kéo ảnh gốc của trình duyệt
+                document.addEventListener('pointermove', onDeskMove);
+                document.addEventListener('pointerup', onDeskUp);
+                document.addEventListener('pointercancel', onDeskUp);
+            });
+
+            // Xoay trái / phải 90° (xoay tích luỹ nên hiệu ứng luôn đi đường ngắn; hình tự thu lại cho vừa khung khi nằm ngang/dọc).
+            function rotZoom(d) { zs.rot = (zs.rot || 0) + d; applyZoom(); }
+            var zoomRL = document.getElementById('pf-zoom-rl'), zoomRR = document.getElementById('pf-zoom-rr');
+            if (zoomRL) zoomRL.addEventListener('click', function (e) { e.stopPropagation(); rotZoom(-90); });
+            if (zoomRR) zoomRR.addEventListener('click', function (e) { e.stopPropagation(); rotZoom(90); });
+
+            // Hình tải xong / đổi cỡ cửa sổ -> đo lại (kích thước thật của hình chỉ có sau khi tải).
+            zoomImg.addEventListener('load', function () { if (deskOn()) applyZoom(); });
+            window.addEventListener('resize', function () { if (deskOn() && zoom.classList.contains('is-open')) applyZoom(); });
+
+            // Esc: đang mở hộp "Xem lại lời nhắc" chồng trên hình thì đóng hộp đó trước; không thì đóng viewer. Chặn ở pha bắt để các
+            // trình nghe Esc khác của trang (hộp Công thức admin, Share…) không cùng đóng theo.
+            document.addEventListener('keydown', function (e) {
+                if (e.key !== 'Escape' || !zoom.classList.contains('is-open')) return;
+                e.stopPropagation();
+                if (nmBackdrop && nmBackdrop.classList.contains('is-open')) { closeNoteModal(); return; }
+                closeZoom();
+            }, true);
         }
     })();
 

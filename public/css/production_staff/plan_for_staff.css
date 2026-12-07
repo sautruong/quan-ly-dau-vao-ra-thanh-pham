@@ -1450,6 +1450,19 @@ a img {
 #pf-zoom-img { max-width: 100vw; max-height: 100vh; transform-origin: center center; touch-action: none; user-select: none; -webkit-user-drag: none; will-change: transform; }
 .pf-zoom-close { position: absolute; top: 10px; right: 14px; z-index: 2; background: rgba(0,0,0,.45); color: #fff; border: none; width: 40px; height: 40px; border-radius: 50%; font-size: 26px; line-height: 1; cursor: pointer; }
 
+/* MÁY TÍNH — JS bật .is-desk khi con trỏ chính là chuột (xem openZoom): 2 nút xoay trái/phải cạnh nút đóng, lăn chuột phóng/thu quanh con trỏ,
+   nhấn giữ + kéo để xê dịch (bàn tay chỉ hiện khi hình lớn hơn khung), xoay có hiệu ứng. Điện thoại không có lớp này nên giữ nguyên như cũ. */
+.pf-zoom-tools { display: none; position: absolute; top: 10px; right: 64px; z-index: 2; gap: 8px; }
+.pf-zoom.is-desk .pf-zoom-tools { display: flex; }
+.pf-zoom-tool { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; padding: 0; border: none; border-radius: 50%;
+    background: rgba(0,0,0,.45); color: #fff; font-size: 16px; line-height: 1; cursor: pointer; }
+.pf-zoom-tool:hover { background: rgba(255,255,255,.28); }
+/* will-change:transform làm trình duyệt giữ độ phân giải lúc chưa phóng -> phóng sâu bị nhoè; máy tính phóng bằng lăn chuột nên bỏ đi. */
+.pf-zoom.is-desk #pf-zoom-img { will-change: auto; transition: transform .16s ease; cursor: default; }
+.pf-zoom.is-desk.can-pan, .pf-zoom.is-desk.can-pan #pf-zoom-img { cursor: grab; }
+.pf-zoom.is-desk.is-dragging, .pf-zoom.is-desk.is-dragging #pf-zoom-img { cursor: grabbing; }
+.pf-zoom.is-desk.is-dragging #pf-zoom-img { transition: none; }   /* đang kéo: hình bám sát con trỏ, không trễ */
+
 /* ----- Đối chiếu tồn NVL ở chân card ----- */
 .pf-matcheck { margin-top: 4px; }
 .pf-mc-loading, .pf-mc-empty { color: #888; font-size: 13px; font-style: italic; padding: 6px 2px; }
