@@ -571,17 +571,24 @@ function om_enrich_item($it)
     $name = (string) ($it['product_name'] ?? '');
     $unit = (string) ($it['unit'] ?? '');
 
-    $ops_qty = 0; $short = ''; $stock = 0.0;
+    $ops_qty = 0; $short = ''; $stock = 0.0; $on_hand = null;
     if ($pid > 0) {
         $pk = om_get_product_packaging($pid);
         if ($pk) {
             $ops_qty = (int) $pk['ops_qty'];
             $short   = (string) $pk['short_name'];
             $stock   = (float) $pk['stock'];
+            $on_hand = $stock;
             if ($unit === '') $unit = (string) $pk['unit'];
             // Ưu tiên tên thường gọi hiện tại (COALESCE trong om_get_product_packaging) thay vì tên đã lưu lúc đặt đơn.
             if ($pk['product_name'] !== '' && $pk['product_name'] !== null) $name = (string) $pk['product_name'];
         }
+    }
+    // $on_hand = tồn đang có ở nhà máy, CHỈ để xem đối chiếu (cột "Tồn kho" ở view Xem đơn): thành phẩm lấy tồn thành phẩm,
+    // dòng NVL lấy tồn NVL; null = không xác định được. Báo thiếu (is_short) vẫn chỉ tính cho thành phẩm như trước.
+    if (!empty($it['material_id'])) {
+        $mat     = om_get_material_for_slip((int) $it['material_id']);
+        $on_hand = $mat ? (float) $mat['stock'] : null;
     }
 
     $kien = om_qty_to_kien($qty, $ops_qty, $short, $unit);
@@ -599,6 +606,7 @@ function om_enrich_item($it)
         'short_name'   => $short,
         'letter'       => om_kien_letter($short),
         'stock'        => $stock,
+        'on_hand'      => $on_hand,
         'kien_text'    => $kien['text'],
         'kien_whole'   => $kien['whole'],
         'kien_rem'     => $kien['rem'],

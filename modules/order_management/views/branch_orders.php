@@ -114,6 +114,7 @@ if (!function_exists('om_money')) {
                             'short' => !empty($it['is_short']),
                             'lack'  => !empty($it['is_short']) ? ($it['qt_order'] - $it['stock']) : 0,
                             'stock' => (float) $it['stock'],
+                            'on_hand' => $it['on_hand'],   // tồn nhà máy (cả NVL) cho cột "Tồn kho" — chỉ để xem
                             'is_material' => !empty($it['material_id']),
                         ];
                     }
@@ -312,6 +313,7 @@ if (!function_exists('om_money')) {
                         <tr>
                             <th class="text-left">Tên sản phẩm</th>
                             <th>Số lượng</th>
+                            <th class="no-capture" title="Tồn đang có ở nhà máy">Tồn kho</th>
                             <th>Khối lượng</th>
                             <th>Giá bán</th>
                             <th>Giá trị</th>
@@ -323,6 +325,7 @@ if (!function_exists('om_money')) {
                         <tr>
                             <td class="text-left"><b>Tổng cộng</b></td>
                             <td></td>
+                            <td class="no-capture"></td>
                             <td data-label="Khối lượng"><b id="om-modal-weight"></b></td>
                             <td></td>
                             <td data-label="Giá trị"><b id="om-modal-value"></b></td>

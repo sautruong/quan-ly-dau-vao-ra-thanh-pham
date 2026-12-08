@@ -201,13 +201,15 @@
             var $tr = $('<tr data-new="1" data-idx="" data-pid="' + id + '" data-type="' + esc(type) + '"'
                 + ' data-price="' + price + '" data-weight="' + weight + '"'
                 + ' data-stock="' + (hasStock ? (Number(d.stock) || 0) : '') + '"'
+                + ' data-onhand="' + onHandAttr(d.stock) + '"'
                 + ' data-name="' + esc(name) + '" data-unit="' + esc(unit) + '">'
-                + '<td class="text-left"><button type="button" class="om-row-del" title="Bỏ dòng">&times;</button> ' + nameSwapHtml(name) + '</td>'
+                + '<td class="text-left"><button type="button" class="om-row-del no-capture" title="Bỏ dòng">&times;</button> ' + nameSwapHtml(name) + '</td>'
                 + '<td data-label="Số lượng"><input type="text" inputmode="decimal" class="om-qty-input" value="1"> <span class="om-unit">' + esc(unit) + '</span></td>'
+                + '<td class="om-onhand-cell no-capture" data-label="Tồn kho"></td>'
                 + '<td class="om-line-weight" data-label="Khối lượng">' + wt(1 * weight) + '</td>'
                 + '<td class="om-line-price" data-label="Giá bán">' + money(price) + '</td>'
                 + '<td class="om-line-value" data-label="Giá trị">' + money(price) + '</td>'
-                + '<td class="om-status-cell" data-label="Trạng thái"></td>'
+                + '<td class="om-status-cell no-capture" data-label="Trạng thái"></td>'
                 + '</tr>');
             $('#om-modal-body').append($tr);
             refreshRows();
@@ -253,10 +255,12 @@
             rows += '<tr data-idx="' + it.idx + '" data-price="' + it.price + '" data-weight="' + weight + '"'
                   + ' data-pid="' + (it.pid || '') + '" data-type="' + (it.type || 'product') + '"'
                   + ' data-stock="' + (hasStock ? it.stock : '') + '"'
+                  + ' data-onhand="' + onHandAttr(it.on_hand) + '"'
                   + ' data-name="' + esc(it.name) + '" data-unit="' + esc(it.unit || '') + '">'
                   + '<td class="text-left"><button type="button" class="om-row-del no-capture" title="Xóa sản phẩm khỏi đơn">&times;</button> ' + nameSwapHtml(it.name) + '</td>'
                   + '<td data-label="Số lượng"><input type="text" inputmode="decimal" class="om-qty-input" value="' + it.qty + '"> '
                   + '<span class="om-unit">' + esc(it.unit || '') + '</span></td>'
+                  + '<td class="om-onhand-cell no-capture" data-label="Tồn kho"></td>'
                   + '<td class="om-line-weight" data-label="Khối lượng">' + wt(it.qty * weight) + '</td>'
                   + '<td class="om-line-price" data-label="Giá bán">' + money(it.price) + '</td>'
                   + '<td class="om-line-value" data-label="Giá trị">' + money(it.value) + '</td>'
@@ -280,11 +284,22 @@
         return tot;
     }
 
+    /* Cột "Tồn kho": tồn đang có ở NHÀ MÁY (thành phẩm hoặc NVL) đặt cạnh Số lượng để đối chiếu. Chỉ để XEM — báo Đủ/Thiếu vẫn theo
+     * data-stock (NVL không so tồn). Ô mang .no-capture nên không vào ảnh "Chụp" gửi khách. */
+    function onHandAttr(v) { return (v == null || v === '') ? '' : (Number(v) || 0); }
+
+    function paintOnHand($tr) {
+        var v = $tr.attr('data-onhand');
+        $tr.find('.om-onhand-cell').html(v === '' || v == null
+            ? '<span class="om-unit">—</span>'
+            : '<b>' + wt(v) + '</b> <span class="om-unit">' + esc($tr.attr('data-unit') || '') + '</span>');
+    }
+
     // Làm mới trạng thái mọi dòng + nhãn trùng + banner + tổng — gọi sau MỌI thay đổi dòng/SL,
     // vì đổi SL 1 dòng làm đổi trạng thái của các dòng trùng sản phẩm với nó.
     function refreshRows() {
         var tot = qtyTotals();
-        $('#om-modal-body tr').each(function () { updateStatus($(this), tot); });
+        $('#om-modal-body tr').each(function () { updateStatus($(this), tot); paintOnHand($(this)); });
         markDupes();
         updateWarn(tot);
         recalc();
@@ -591,6 +606,7 @@
             $tr.attr('data-new', '1').attr('data-idx', '')
                .attr('data-pid', id).attr('data-type', type)
                .attr('data-stock', hasStock ? (Number(d.stock) || 0) : '')
+               .attr('data-onhand', onHandAttr(d.stock))
                .attr('data-name', name).attr('data-unit', unit)
                .data('price', price).data('weight', weight);
             $tr.find('.om-unit').text(unit);

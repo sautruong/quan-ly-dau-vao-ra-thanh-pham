@@ -519,6 +519,14 @@ tr.ps-empty-row .ps-stt-badge { background: #e2e2e2; color: #b3b3b3; }
     vertical-align: middle; white-space: nowrap;
 }
 .om-order-table tbody tr.is-dupe:not(.is-short) { background: #fffbeb; }
+/* Cột "Tồn kho" (tồn nhà máy) cạnh cột Số lượng: số in đậm, đỏ khi dòng đang thiếu. */
+.om-order-table td.om-onhand-cell { white-space: nowrap; }
+.om-order-table tbody tr.is-short .om-onhand-cell b { color: var(--om-red); }
+/* Cửa sổ máy tính hẹp: bảng 7 cột không đủ chỗ -> cho tên sản phẩm xuống dòng + bớt lề ô, khỏi phải cuộn ngang mới thấy Trạng thái. */
+@media (min-width: 769px) and (max-width: 1180px) {
+    .om-order-view .om-order-table th, .om-order-view .om-order-table td { padding-left: 6px; padding-right: 6px; }
+    .om-order-view .om-order-table td.text-left { white-space: normal; }
+}
 
 /* Sân khấu dựng ảnh "Chụp": vô hình với người dùng (opacity trên lớp NGOÀI — html2canvas chỉ đọc
    style của #om-order-capture trở xuống nên ảnh vẫn đục). Không dùng display:none/visibility vì
@@ -1124,15 +1132,16 @@ input:not(:placeholder-shown) ~ .om-input-clear { display: inline-flex; }
     #om-order-view .om-order-table td.text-left .om-name-swap { padding: 1px 0; border-color: transparent; }
     #om-order-view .om-order-table .om-row-del { order: 2; width: 28px; height: 28px; margin: 0; font-size: 14px; }
     #om-order-view .om-order-table .om-dupe-tag { order: 3; margin: 0; }
-    /* Số lượng + Trạng thái cùng hàng; Khối lượng / Giá bán / Giá trị hàng dưới. */
-    #om-order-view .om-order-table td:nth-child(2) { grid-column: span 3; order: 2; }
-    #om-order-view .om-order-table td.om-status-cell { grid-column: span 3; order: 3; }
+    /* Số lượng + Tồn kho + Trạng thái cùng hàng; Khối lượng / Giá bán / Giá trị hàng dưới. */
+    #om-order-view .om-order-table td:nth-child(2) { grid-column: span 2; order: 2; }
+    #om-order-view .om-order-table td.om-onhand-cell { grid-column: span 2; order: 2; white-space: normal; }
+    #om-order-view .om-order-table td.om-status-cell { grid-column: span 2; order: 3; }
     #om-order-view .om-order-table td.om-line-weight { grid-column: span 2; order: 4; }
     #om-order-view .om-order-table td.om-line-price  { grid-column: span 2; order: 5; }
     #om-order-view .om-order-table td.om-line-value  { grid-column: span 2; order: 6; font-weight: 700; }
     /* Ô nhập số lượng: hiện viền sẵn (cảm ứng không có hover để lộ ô nhập). */
     #om-order-view .om-qty-input {
-        width: 84px; height: 36px; padding: 4px 8px; font-size: 15px; font-weight: 700;
+        width: 68px; height: 36px; padding: 4px 8px; font-size: 15px; font-weight: 700;
         border: 1px solid var(--om-gray-300); background: #fff;
     }
     /* Dòng "Tổng cộng": card riêng nền xanh nhạt, bỏ cái dính-đáy của bảng. */
