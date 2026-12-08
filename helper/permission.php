@@ -213,6 +213,13 @@ function permission_ensure_static_views()
          VALUES ('payroll', 'payroll', 'my_payslip', 'Bảng lương của tôi', 'LƯƠNG', 132, 1)"
     );
 
+    /* Sản xuất — "Định mức" (8/12/2026): định mức 1 đơn vị sản phẩm + giá mua gần nhất của từng thành phần.
+       sort 44 = ngay sau "Công thức sản xuất" (43). Admin thấy ngay; user thường phải được gán view này. */
+    db_query(
+        "INSERT IGNORE INTO tbl_views (module, controller, action, label, group_label, sort, is_active)
+         VALUES ('production_norm', 'production_norm', 'production_norm', 'Định mức', 'SẢN XUẤT', 44, 1)"
+    );
+
     /* Đổi nhãn mục đầu cho khớp bộ 3 (chỉ khi vẫn là nhãn seed gốc — tránh đè tên admin đã
        tự sửa). Dùng UPDATE vì INSERT IGNORE ở trên không sửa được dòng đã có. */
     db_query(
@@ -497,6 +504,7 @@ function permission_view_only_capable_keys()
         ['module' => 'warehouse_outbound',   'controller' => 'warehouse_outbound',   'action' => 'sales_delivery_note'],
         ['module' => 'warehouse_outbound',   'controller' => 'warehouse_outbound',   'action' => 'other_warehouse_outbound'],
         ['module' => 'production_formula',   'controller' => 'production_formula',   'action' => 'production_formula'],
+        ['module' => 'production_norm',      'controller' => 'production_norm',      'action' => 'production_norm'],
         ['module' => 'production_staff',     'controller' => 'production_staff',     'action' => 'plan_for_staff'],
         ['module' => 'cash_transactions',    'controller' => 'cash_transactions',    'action' => 'cash_transactions'],
         ['module' => 'cash_transactions',    'controller' => 'cash_transactions',    'action' => 'purchase_request'],

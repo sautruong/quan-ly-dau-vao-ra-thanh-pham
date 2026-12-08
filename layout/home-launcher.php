@@ -94,6 +94,7 @@ if (!function_exists('home_launcher_view_icon')) {
             'production_staff.plan_for_staff'                  => 'clipboard-list',
             'production_staff.long_term_production_plan'       => 'calendar-days',
             'production_formula.production_formula'            => 'flask',
+            'production_norm.production_norm'                  => 'scale-balanced',
             'order_material.order_material'                    => 'cart-shopping',
             'order_coffee.order_coffee'                        => 'mug-hot',
             'production_label.production_label'                => 'tags',
