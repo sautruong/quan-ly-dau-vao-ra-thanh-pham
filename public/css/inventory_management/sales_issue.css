@@ -1295,3 +1295,50 @@
     .list-sale-product tbody tr.row-shortage:hover td { background: transparent; }
     .list-sale-product tbody tr.row-shortage input { border-color: #f87171; }
 }
+
+/* ============================================
+   "Qui tắc giá" (sales_delivery_note) — nút ở chân bảng, canh trái
+   ============================================ */
+.sdn-table-foot { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.sdn-table-foot .wp-total { align-self: flex-start; margin-left: auto; }
+.sdn-rule { position: relative; }
+.sdn-rule-btn {
+    display: inline-flex; align-items: center; gap: 7px; height: 38px; padding: 0 14px;
+    border: 1.5px solid #bbf7d0; border-radius: 10px; background: #f0fdf4; color: #15803d;
+    font-size: 13.5px; font-weight: 700; cursor: pointer;
+}
+.sdn-rule-btn.active { background: #16a34a; border-color: #16a34a; color: #fff; }
+.sdn-rule-pop {
+    position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 30; width: 290px; padding: 14px;
+    background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; box-shadow: 0 14px 34px rgba(0, 0, 0, .18);
+    text-align: left;
+}
+.sdn-rule-pop[hidden] { display: none; }
+.sdn-rule-pop label { display: block; margin-bottom: 7px; font-size: 13px; font-weight: 700; color: #111827; }
+.sdn-rule-field { display: flex; align-items: center; gap: 8px; }
+.sdn-rule-field input {
+    flex: 1; min-width: 0; height: 38px; padding: 0 10px; border: 1px solid #d1d5db; border-radius: 8px;
+    font-size: 15px; font-weight: 700; text-align: right; color: #111827;
+}
+.sdn-rule-field input:focus { outline: 0; border-color: #16a34a; }
+.sdn-rule-field input.is-error { border-color: #dc2626; background: #fef2f2; }
+.sdn-rule-pop p { margin: 8px 0 12px; font-size: 12px; line-height: 1.5; color: #6b7280; }
+.sdn-rule-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.sdn-rule-actions button { height: 34px; padding: 0 14px; border-radius: 8px; font-size: 13px; font-weight: 700; cursor: pointer; }
+.sdn-rule-off { border: 1px solid #d1d5db; background: #fff; color: #374151; margin-right: auto; }
+.sdn-rule-off[hidden] { display: none; }
+.sdn-rule-apply { border: 1px solid #16a34a; background: #16a34a; color: #fff; }
+
+.sdn-rule-warn { padding: 10px 14px; border: 1px solid #fde68a; border-radius: 10px; background: #fffbeb; color: #92400e; font-size: 13px; line-height: 1.6; text-align: left; }
+.sdn-rule-warn[hidden] { display: none; }
+.sdn-rule-warn p { margin: 0; }
+.sdn-rule-warn ul { margin: 4px 0 0; padding-left: 20px; list-style: disc; }
+.sdn-rule-warn a { color: #1d4ed8; font-weight: 700; text-decoration: underline; }
+.list-sale-product tbody tr.sdn-row-rule-warn td.cell-price { background-color: #fffbeb; }
+.list-sale-product tbody tr.sdn-row-rule-warn td.cell-price input { border-color: #f59e0b; }
+/* Ô đơn giá đủ rộng cho số 7 chữ số (màn 1280–1440px trước đây bị cắt mất chữ số cuối). */
+.list-sale-product tbody td.cell-price input { min-width: 76px; padding-left: 6px; padding-right: 6px; }
+
+@media (max-width: 1000px) {
+    .sdn-table-foot .wp-total { margin-left: 0; width: 100%; }
+}

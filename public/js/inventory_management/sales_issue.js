@@ -83,6 +83,16 @@
     const $btnRec        = document.getElementById('btn-record');
     const $btnEdit       = document.getElementById('btn-edit');
 
+    // "Qui tắc giá" (chỉ có ở sales_delivery_note.php, với người xem được "Định mức") — xem mục cùng tên bên dưới.
+    const $ruleBtn   = document.getElementById('sdn-rule-btn');
+    const $rulePop   = document.getElementById('sdn-rule-pop');
+    const $ruleInput = document.getElementById('sdn-rule-input');
+    const $ruleApply = document.getElementById('sdn-rule-apply');
+    const $ruleOff   = document.getElementById('sdn-rule-off');
+    const $ruleWarn  = document.getElementById('sdn-rule-warn');
+    let priceRule   = null;   // { percent } khi đang áp dụng cho phiếu đang nhập
+    let rulePending = 0;      // số lượt đang chờ giá vốn
+
     const $jeDebit       = document.getElementById('je-debit');
     const $jeCredit      = document.getElementById('je-credit');
     const $jeAmount      = document.getElementById('je-amount');
@@ -462,6 +472,7 @@
         if ($totalValue)  $totalValue.textContent  = fmtMoney(totalV);
         lastTotalV = totalV;
         syncJeAmounts(totalV);
+        renderRuleWarn();
     }
 
     // Click X xoá dòng / typing trong .quantity / .name_product
@@ -514,6 +525,8 @@
             recalcTotals();
         }
         if (e.target.classList.contains('weight-input') || e.target.classList.contains('price-input')) {
+            // Gõ tay đơn giá = giữ giá đó, không còn là giá theo quy tắc.
+            if (e.target.classList.contains('price-input')) clearRowRule(tr);
             // User chỉnh khối lượng/đơn giá → cập nhật cell-total-weight và tổng giá trị
             recalcRow(tr);
             recalcTotals();
@@ -524,6 +537,8 @@
             tr.setAttribute('data-item-type', '');
             tr.classList.remove('row-shortage');
             tr.removeAttribute('title');
+            clearRowRule(tr);
+            renderRuleWarn();
             runProductSearch(e.target);
         }
     });
@@ -633,6 +648,7 @@
                 return;
             }
         }
+        clearRowRule(tr);
         tr.setAttribute('data-product-id', id);
         tr.setAttribute('data-item-type', type);
         activeProductInput.value = text;
@@ -660,6 +676,8 @@
             }
             recalcRow(tr);
             recalcTotals();
+            // Đơn giá danh sách vừa nạp xong; đang có quy tắc giá thì tính đè theo quy tắc.
+            if (priceRule) applyRuleToRows([tr]);
         });
 
         // Auto chuyển focus sang ô .quantity của cùng dòng
@@ -725,6 +743,169 @@
         }
     });
 
+    /* ---------- "Qui tắc giá": Đơn giá = Giá vốn × (100 + %) / 100, làm tròn 1.000 đ ----------
+       Vào trang vẫn lấy đơn giá theo danh sách như cũ; chỉ khi bấm "Áp dụng" mới tính lại, và chỉ cho phiếu
+       đang nhập. Giá vốn lấy từ view "Định mức". Sản phẩm chưa có / chưa tính đủ giá vốn: GIỮ giá danh sách
+       và cảnh báo mềm (không chặn ghi). */
+    const COSTS_URL = '?mod=production_norm&controllers=production_norm&action=get_costs';
+    const NORM_URL  = '?mod=production_norm&controllers=production_norm&action=production_norm&pid=';
+    const RULE_KEY  = 'sdn_price_rule_percent';
+
+    function rowProduct(tr) {
+        const id = parseInt(tr.getAttribute('data-product-id'), 10) || 0;
+        return (id > 0 && tr.getAttribute('data-item-type') !== 'material') ? id : 0;
+    }
+    function setRowPrice(tr, price) {
+        const $p = tr.querySelector('.price-input');
+        if ($p) $p.value = String(price || '');
+        tr.setAttribute('data-unit-price', String(price || 0));
+    }
+    function clearRowRule(tr) {
+        tr.removeAttribute('data-price-before-rule');
+        tr.removeAttribute('data-rule-warn');
+        tr.classList.remove('sdn-row-rule-warn');
+        const $p = tr.querySelector('.price-input');
+        if ($p) $p.removeAttribute('title');
+    }
+    function percentText(n) { return String(n).replace('.', ','); }
+    function parsePercent(raw) {
+        const s = String(raw || '').replace(/[\s%]/g, '').replace(',', '.');
+        if (!/^\d+(\.\d+)?$/.test(s)) return null;
+        const n = Number(s);
+        return n <= 1000 ? n : null;
+    }
+    function costProblem(c) {
+        if (!c || c.status === 'none') return 'chưa có giá vốn (chưa có định mức)';
+        const why = [];
+        if (c.no_price) why.push(c.no_price + ' thành phần chưa có giá');
+        if (c.zero) why.push(c.zero + ' thành phần định mức 0');
+        if (c.dup) why.push(c.dup + ' dòng thành phần bị trùng');
+        return why.length ? 'giá vốn chưa đủ: ' + why.join(', ') : 'giá vốn quá nhỏ để làm tròn 1.000 đ';
+    }
+
+    function updateRuleUI() {
+        if (!$ruleBtn) return;
+        $ruleBtn.classList.toggle('active', !!priceRule);
+        $ruleBtn.querySelector('span').textContent = priceRule ? 'Qui tắc giá: +' + percentText(priceRule.percent) + '%' : 'Qui tắc giá';
+        $ruleOff.hidden = !priceRule;
+    }
+
+    /* Khung cảnh báo mềm — dựng lại từ chính các dòng đang có. */
+    function renderRuleWarn() {
+        if (!$ruleWarn) return;
+        const rows = Array.from($tbody.querySelectorAll('tr'));
+        const bad = priceRule ? rows.filter(tr => rowProduct(tr) && tr.hasAttribute('data-rule-warn')) : [];
+        const materials = priceRule
+            ? rows.filter(tr => tr.getAttribute('data-item-type') === 'material' && (parseInt(tr.getAttribute('data-product-id'), 10) || 0) > 0).length
+            : 0;
+        rows.forEach(tr => tr.classList.toggle('sdn-row-rule-warn', bad.indexOf(tr) !== -1));
+
+        // Người không được xem "Định mức" thì không đưa link (bấm vào chỉ gặp trang không có quyền).
+        const canViewNorm = $ruleWarn.dataset.canViewNorm === '1';
+        let html = '';
+        if (bad.length) {
+            html += '<p><i class="fa-solid fa-triangle-exclamation"></i> <b>' + bad.length + ' sản phẩm đang giữ đơn giá theo danh sách.</b> '
+                + (canViewNorm ? 'Vào "Định mức"' : 'Báo người phụ trách "Định mức"') + ' bổ sung rồi bấm Áp dụng lại.</p><ul>'
+                + bad.map(tr => '<li><b>' + escapeHtml(tr.querySelector('.name_product').value) + '</b> — ' + escapeHtml(tr.getAttribute('data-rule-warn'))
+                    + (canViewNorm ? ' · <a href="' + NORM_URL + rowProduct(tr) + '" target="_blank" rel="noopener">Xem Định mức</a>' : '') + '</li>').join('')
+                + '</ul>';
+        }
+        if (materials) html += '<p>' + materials + ' dòng nguyên vật liệu không áp quy tắc (giữ đơn giá theo danh sách).</p>';
+        $ruleWarn.innerHTML = html;
+        $ruleWarn.hidden = !html;
+    }
+
+    function resetPriceRule() {
+        priceRule = null;
+        updateRuleUI();
+        renderRuleWarn();
+    }
+    /* "Bỏ quy tắc": trả đơn giá về như trước khi áp. Dòng user đã gõ tay thì giữ nguyên. */
+    function turnRuleOff() {
+        $tbody.querySelectorAll('tr[data-price-before-rule]').forEach(tr => {
+            setRowPrice(tr, parseFloat(tr.getAttribute('data-price-before-rule')) || 0);
+            clearRowRule(tr);
+        });
+        resetPriceRule();
+        recalcTotals();
+    }
+
+    function applyRuleToRows(rows) {
+        const rule = priceRule;
+        const targets = rows.map(tr => ({ tr: tr, id: rowProduct(tr) })).filter(t => t.id);
+        if (!rule || !targets.length) { recalcTotals(); return; }
+        rulePending++;
+        fetch(COSTS_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ product_ids: JSON.stringify(targets.map(t => t.id)) }).toString()
+        }).then(r => r.json()).then(res => {
+            if (!res || !res.success) throw new Error('costs');
+            if (rule !== priceRule) return;          // đã đổi / bỏ quy tắc trong lúc chờ
+            targets.forEach(t => {
+                const tr = t.tr;
+                if (!tr.isConnected || rowProduct(tr) !== t.id) return;
+                if (!tr.hasAttribute('data-price-before-rule')) {
+                    tr.setAttribute('data-price-before-rule', tr.getAttribute('data-unit-price') || '0');
+                }
+                const c = res.data[t.id];
+                const price = (c && c.status === 'full') ? Math.round(c.total * (100 + rule.percent) / 100 / 1000) * 1000 : 0;
+                const $p = tr.querySelector('.price-input');
+                if (price > 0) {
+                    setRowPrice(tr, price);
+                    tr.removeAttribute('data-rule-warn');
+                    if ($p) $p.title = 'Giá vốn ' + fmtMoney(Math.round(c.total)) + ' + ' + percentText(rule.percent) + '%';
+                } else {
+                    setRowPrice(tr, parseFloat(tr.getAttribute('data-price-before-rule')) || 0);
+                    tr.setAttribute('data-rule-warn', costProblem(c));
+                    if ($p) $p.title = costProblem(c) + ' — đang giữ đơn giá theo danh sách';
+                }
+            });
+        }).catch(() => {
+            // Không lấy được giá vốn thì tắt hẳn quy tắc — không để nút báo "đang áp" mà giá chưa đổi.
+            if (rule === priceRule) turnRuleOff();
+            showAutoToast('Không lấy được giá vốn nên chưa áp quy tắc giá. Đơn giá giữ theo danh sách.');
+        }).then(() => {
+            rulePending--;
+            recalcTotals();
+        });
+    }
+
+    if ($ruleBtn) {
+        const closeRulePop = () => { $rulePop.hidden = true; };
+        const submitRule = () => {
+            const percent = parsePercent($ruleInput.value);
+            if (percent === null) { $ruleInput.classList.add('is-error'); $ruleInput.focus(); return; }
+            try { localStorage.setItem(RULE_KEY, String(percent)); } catch (e) {}
+            priceRule = { percent: percent };
+            updateRuleUI();
+            closeRulePop();
+            const rows = Array.from($tbody.querySelectorAll('tr'));
+            if (!rows.some(rowProduct)) showAutoToast('Đã đặt quy tắc giá. Chọn sản phẩm là đơn giá tự tính theo quy tắc.');
+            applyRuleToRows(rows);
+        };
+        $ruleBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (!$rulePop.hidden) { closeRulePop(); return; }
+            let last = '';
+            try { last = localStorage.getItem(RULE_KEY) || ''; } catch (e2) {}
+            $ruleInput.value = priceRule ? percentText(priceRule.percent) : percentText(last);
+            $ruleInput.classList.remove('is-error');
+            $rulePop.hidden = false;
+            $ruleInput.focus();
+            $ruleInput.select();
+        });
+        $rulePop.addEventListener('click', (e) => e.stopPropagation());
+        document.addEventListener('click', closeRulePop);
+        $ruleApply.addEventListener('click', submitRule);
+        $ruleOff.addEventListener('click', () => { turnRuleOff(); closeRulePop(); });
+        $ruleInput.addEventListener('input', () => $ruleInput.classList.remove('is-error'));
+        $ruleInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') { e.preventDefault(); submitRule(); }
+            else if (e.key === 'Escape') closeRulePop();
+        });
+    }
+
     // ---------- Collect & Record ----------
     // Trả về items hỗn hợp gồm cả product (TP) và material (NVL).
     // Mỗi item gắn tr_ref + type để xử lý kết quả từ server.
@@ -776,6 +957,7 @@
             // Đang sửa batch — đã ẩn nút, nhưng vẫn chặn an toàn.
             return;
         }
+        if (rulePending) { showAutoToast('Đang tính đơn giá theo quy tắc giá, bấm lại sau giây lát.'); return; }
         if (!selectedCustomer || !selectedCustomer.id) {
             alert('Hãy chọn khách hàng từ danh sách trước.');
             $cust.focus();
@@ -1314,6 +1496,7 @@
     let editing = { group_key: null, customer_id: 0 };
 
     function enterEditMode(batch) {
+        resetPriceRule();   // phiếu cũ giữ nguyên giá đã ghi, muốn tính lại thì bấm Áp dụng
         editing.group_key   = batch.group_key;
         editing.customer_id = batch.customer && batch.customer.id ? batch.customer.id : 0;
         if (window.JE && window.JE.loadTemplatesAsBlocks) window.JE.loadTemplatesAsBlocks();
@@ -1372,6 +1555,7 @@
     }
 
     function exitEditMode() {
+        resetPriceRule();
         editing = { group_key: null, customer_id: 0 };
         $banner.style.display = 'none';
         $btnRec.style.display = '';
@@ -1467,6 +1651,7 @@
             alert('Chọn "Sửa" ở lịch sử trước.');
             return;
         }
+        if (rulePending) { showAutoToast('Đang tính đơn giá theo quy tắc giá, bấm lại sau giây lát.'); return; }
         if (!selectedCustomer || !selectedCustomer.id) {
             alert('Thiếu khách hàng.');
             return;

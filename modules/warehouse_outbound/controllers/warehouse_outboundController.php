@@ -21,8 +21,11 @@ function sales_delivery_noteAction()
     $type_export = 'sales_issue';
     // 100 batch nạp sẵn; JS phân trang 10 dòng/page.
     $history     = im_get_recent_sales_issue_batches(100);
+    // "Qui tắc giá" ai vào được màn này cũng dùng; riêng link "Xem Định mức" cần quyền xem view đó.
+    require_once __DIR__ . '/../../production_norm/models/production_normModel.php';
 
     load_view('sales_delivery_note', [
+        'can_view_norm'  => pn_user_can_view(),
         'plan_date'      => $plan_date,
         'history'        => $history,
         'type_export'    => $type_export,

@@ -127,6 +127,23 @@
                 <button type="button" class="btn-add-sale-row" id="btn-add-sale-row">
                     <i class="fa-solid fa-plus"></i> Thêm dòng
                 </button>
+                <div class="sdn-table-foot">
+                <div class="sdn-rule">
+                    <button type="button" class="sdn-rule-btn" id="sdn-rule-btn" aria-haspopup="dialog">
+                        <i class="fa-solid fa-percent"></i> <span>Qui tắc giá</span>
+                    </button>
+                    <div class="sdn-rule-pop" id="sdn-rule-pop" role="dialog" aria-label="Qui tắc giá" hidden>
+                        <label for="sdn-rule-input">Phần trăm cộng thêm từ giá vốn</label>
+                        <div class="sdn-rule-field">
+                            <input type="text" id="sdn-rule-input" inputmode="decimal" autocomplete="off" placeholder="vd: 5"><b>%</b>
+                        </div>
+                        <p>Đơn giá = Giá vốn + phần trăm này, làm tròn đến 1.000 đ. Giá vốn lấy theo view "Định mức".</p>
+                        <div class="sdn-rule-actions">
+                            <button type="button" class="sdn-rule-off" id="sdn-rule-off" hidden>Bỏ quy tắc</button>
+                            <button type="button" class="sdn-rule-apply" id="sdn-rule-apply">Áp dụng</button>
+                        </div>
+                    </div>
+                </div>
                 <div class="wp-total">
                     <div class="wp-weight">
                         <div class="label">Tổng khối lượng:</div>
@@ -141,6 +158,8 @@
                         <div class="result">197,000,000 đ</div>
                     </div>
                 </div>
+                </div>
+                <div class="sdn-rule-warn" id="sdn-rule-warn" aria-live="polite" data-can-view-norm="<?php echo !empty($can_view_norm) ? '1' : '0'; ?>" hidden></div>
             </div>
             <div class="wp-button">
                 <div class="btn-record" id="btn-record">
