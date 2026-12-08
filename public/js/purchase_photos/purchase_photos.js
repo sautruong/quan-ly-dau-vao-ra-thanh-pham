@@ -25,12 +25,14 @@
         editing: null,        // payload phiếu đang sửa (null = phiếu mới)
         sup: null,            // NCC đang chọn ở form: {id,name,short}
         remove: {},           // key 'pph:12' | 'wri:5' -> {src,id}  (ảnh sẽ gỡ khi Lưu)
+        supByKind: {},        // đang sửa mà đổi tab: NCC đã chọn của từng tab (hai sổ NCC khác nhau)
         saving: false,
         filter: { sup: null, q: '', from: '', to: '' }
     };
 
     function $(id) { return document.getElementById(id); }
     var el = {
+        left: $('pph-left'), move: $('pph-move'), moveText: $('pph-move-text'),
         tabs: $('pph-tabs'), form: $('pph-form'), formTitle: $('pph-form-title'), formCancel: $('pph-form-cancel'),
         date: $('pph-date'), dateNote: $('pph-date-note'), dateNoteText: $('pph-date-note-text'), dateToday: $('pph-date-today'),
         supInput: $('pph-sup-input'), supList: $('pph-sup-list'), supAdd: $('pph-sup-add'),
@@ -378,10 +380,10 @@
 
     /* ------------------------------------------------------------ form: mới / sửa */
     function resetForm() {
-        S.editing = null; S.remove = {};
+        S.editing = null; S.remove = {}; S.supByKind = {};
         el.formTitle.textContent = 'Phiếu ảnh mới';
         el.formCancel.hidden = true;
-        el.saveText.textContent = 'Lưu phiếu';
+        renderMove();                                   // không sửa gì -> ẩn dải báo chuyển tab, nút về "Lưu phiếu"
         setDate(CFG.today || new Date().toISOString().slice(0, 10));
         setSupplier(null);
         el.existing.hidden = true; el.existingList.innerHTML = '';
@@ -391,32 +393,59 @@
     }
 
     function startEdit(t) {
-        S.editing = t; S.remove = {};
+        if (t.kind !== S.kind) showTab(t.kind);         // phiếu đang nằm ở tab kia (vừa đổi tab, hoặc người khác vừa chuyển): mở đúng tab của nó
+        S.editing = t; S.remove = {}; S.supByKind = {};
         el.formTitle.textContent = 'Sửa phiếu · ' + t.date_vn;
         el.formCancel.hidden = false;
-        el.saveText.textContent = 'Lưu thay đổi';
         setDate(t.date);
         if (dz) dz.clear();
         setSupplier(t.supplier_id ? { id: t.supplier_id, name: t.supplier_name, short: t.supplier_short || t.supplier_name } : null);
         renderExisting();
+        renderMove();
         el.form.classList.add('is-editing');
-        el.form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        el.left.scrollIntoView({ behavior: 'smooth', block: 'start' });   // thấy cả 2 tab: đang sửa thì tab là chỗ chuyển phiếu
     }
     el.formCancel.addEventListener('click', function () {
+        if (S.saving) return;
         if (!okToDiscard('Hủy sửa')) return;           // "Hủy sửa" bỏ luôn cả ảnh mới đang chờ lưu
+        var back = movingTo() ? S.editing.kind : '';
         resetForm();
+        if (back) showTab(back);                        // đang định chuyển mà hủy: về lại tab phiếu đang nằm
     });
+
+    /* ------------------------------------------------------------ đang sửa: CHUYỂN phiếu sang tab kia (nhập nhầm) */
+    // Đang sửa mà bấm tab kia = chuyển CHÍNH phiếu đó sang tab ấy: giữ nguyên ảnh + ngày đang sửa, CHƯA ghi gì cho tới khi bấm Lưu;
+    // bấm lại tab cũ (hoặc "Hủy sửa") là thôi chuyển. movingTo() = '' nghĩa là không chuyển.
+    function movingTo() { return S.editing && S.editing.kind !== S.kind ? S.kind : ''; }
+    function tabName(kind) { return kind === 'expense' ? 'Chi phí' : 'Mua hàng'; }
+    // Ảnh HDMH là hóa đơn của phiếu Nhập mua hàng hóa nên không đi theo sang Chi phí.
+    function staysBehind(f) { return movingTo() === 'expense' && !!f.from_receipt; }
+
+    // Dải báo trước khi ghi (nói rõ cái gì KHÔNG đi theo) + nhãn nút Lưu.
+    function renderMove() {
+        var t = S.editing, to = movingTo();
+        el.move.hidden = !to;
+        el.saveText.textContent = !t ? 'Lưu phiếu' : (to ? 'Lưu & chuyển sang ' + tabName(to) : 'Lưu thay đổi');
+        if (!to) { el.moveText.innerHTML = ''; return; }
+        var lines = ['Bấm <b>Lưu</b> để chuyển phiếu từ <b>' + tabName(t.kind) + '</b> sang <b>' + tabName(to) + '</b>.'];
+        if (t.supplier_id) lines.push('NCC “' + esc(t.supplier_short || t.supplier_name) + '” không đi theo (mỗi tab một danh sách) — chọn lại hoặc để trống.');
+        var stay = t.files.filter(staysBehind).length;
+        if (stay) lines.push(stay + ' ảnh HDMH ở lại phiếu Nhập mua hàng hóa.');
+        if (t.cash) lines.push('Khoản chi “' + esc(t.cash.description) + '” sẽ được bỏ liên kết.');
+        lines.push('Bấm tab <b>' + tabName(t.kind) + '</b> để thôi chuyển.');
+        el.moveText.innerHTML = lines.map(function (l) { return '<div>' + l + '</div>'; }).join('');
+    }
 
     function renderExisting() {
         var t = S.editing;
         if (!t || !t.files.length) { el.existing.hidden = true; el.existingList.innerHTML = ''; return; }
         el.existing.hidden = false;
         el.existingList.innerHTML = t.files.map(function (f, i) {
-            var key = f.src + ':' + f.id, gone = !!S.remove[key];
-            return '<div class="pph-ex' + (gone ? ' is-gone' : '') + '" data-key="' + esc(key) + '" data-i="' + i + '">'
+            var key = f.src + ':' + f.id, stay = staysBehind(f), gone = !stay && !!S.remove[key];
+            return '<div class="pph-ex' + (gone ? ' is-gone' : '') + (stay ? ' is-stay' : '') + '" data-key="' + esc(key) + '" data-i="' + i + '">'
                  + (f.is_image ? '<img src="' + esc(f.url) + '" alt="" loading="lazy">' : '<i class="fa-solid fa-file-pdf"></i>')
-                 + (f.from_receipt ? '<span class="pph-ex-tag" title="Ảnh này cũng nằm ở phiếu Nhập mua hàng hóa">HDMH</span>' : '')
-                 + '<button type="button" class="pph-ex-x" data-act="toggle" aria-label="' + (gone ? 'Giữ lại ảnh' : 'Gỡ ảnh') + '">' + (gone ? '↺' : '&times;') + '</button>'
+                 + (f.from_receipt ? '<span class="pph-ex-tag" title="Ảnh này cũng nằm ở phiếu Nhập mua hàng hóa">' + (stay ? 'Ở lại' : 'HDMH') + '</span>' : '')
+                 + (stay ? '' : '<button type="button" class="pph-ex-x" data-act="toggle" aria-label="' + (gone ? 'Giữ lại ảnh' : 'Gỡ ảnh') + '">' + (gone ? '↺' : '&times;') + '</button>')
                  + '</div>';
         }).join('');
     }
@@ -445,8 +474,23 @@
         if (!getDate()) { T.toast('Hãy chọn ngày ghi.', 'warn'); return; }
         // Nhà cung cấp KHÔNG bắt buộc (user chốt 3/12/2026): để trống thì phiếu lưu là "Không xác định ncc" (NO_SUP), bổ sung tên sau bằng nút Sửa.
         var staged = dz ? dz.getFiles() : [];
-        var keepExisting = S.editing ? S.editing.files.filter(function (f) { return !S.remove[f.src + ':' + f.id]; }).length : 0;
-        if (!staged.length && !keepExisting) { T.toast('Chưa có ảnh nào — hãy chụp, dán hoặc chọn ảnh.', 'warn'); return; }
+        var keepExisting = S.editing ? S.editing.files.filter(function (f) { return !staysBehind(f) && !S.remove[f.src + ':' + f.id]; }).length : 0;
+        if (!staged.length && !keepExisting) {
+            T.toast(S.editing && S.editing.files.some(staysBehind)
+                ? 'Không có ảnh nào để chuyển — ảnh HDMH ở lại bên Mua hàng.'
+                : 'Chưa có ảnh nào — hãy chụp, dán hoặc chọn ảnh.', 'warn', 4200);
+            return;
+        }
+
+        // Chụp trạng thái form NGAY lúc bấm: thu nhỏ ảnh mất vài giây, thao tác trong lúc đó không được đổi nội dung gửi đi.
+        var moveTo = movingTo();
+        var fd = new FormData();
+        fd.append('id', S.editing ? S.editing.id : 0);
+        fd.append('kind', S.kind);
+        if (moveTo) fd.append('move_to', moveTo);
+        fd.append('date', getDate());
+        fd.append('supplier_id', S.sup ? S.sup.id : 0);
+        fd.append('remove', JSON.stringify(Object.keys(S.remove).map(function (k) { return S.remove[k]; })));
 
         S.saving = true;
         el.save.disabled = true;
@@ -454,12 +498,6 @@
         el.saveText.textContent = 'Đang xử lý ảnh…';
         Promise.all(staged.map(T.downscale)).then(function (files) {
             el.saveText.textContent = 'Đang tải lên…';
-            var fd = new FormData();
-            fd.append('id', S.editing ? S.editing.id : 0);
-            fd.append('kind', S.kind);
-            fd.append('date', getDate());
-            fd.append('supplier_id', S.sup ? S.sup.id : 0);
-            fd.append('remove', JSON.stringify(Object.keys(S.remove).map(function (k) { return S.remove[k]; })));
             files.forEach(function (f) { fd.append('files[]', f, f.name); });
             return post('save', fd, true);
         }).then(function (res) {
@@ -467,6 +505,9 @@
             if (!res || !res.ok) { T.toast((res && res.message) || 'Không lưu được phiếu.', 'err', 5000); return; }
             var t = res.ticket;
             if (res.errors && res.errors.length) T.toast('Đã lưu, nhưng có ảnh bị bỏ qua: ' + res.errors.join('; '), 'warn', 6000);
+            else if (moveTo) T.toast('Đã chuyển phiếu sang tab ' + tabName(moveTo) + '.'
+                + (!t.supplier_id ? ' Nhà cung cấp đang là “' + NO_SUP + '”, bấm Sửa để bổ sung.'
+                    : res.dup > 0 ? ' Lưu ý: đây là phiếu thứ ' + (res.dup + 1) + ' của “' + (t.supplier_short || 'nhà cung cấp') + '” trong ngày.' : ''), 'ok', 4500);
             else if (!t.supplier_id) T.toast('Đã lưu phiếu ảnh — nhà cung cấp đang là “' + NO_SUP + '”, bấm Sửa để bổ sung sau.', 'warn', 4800);
             else T.toast(res.dup > 0
                 ? 'Đã lưu. Lưu ý: đây là phiếu thứ ' + (res.dup + 1) + ' của “' + (t.supplier_short || 'nhà cung cấp') + '” trong ngày.'
@@ -484,13 +525,15 @@
     // Tải đúng MỘT trang theo bộ lọc + trang + số dòng hiện tại. focusId: nhảy tới trang chứa phiếu đó.
     // Máy tính: danh sách là vùng CUỘN RIÊNG trong thẻ Lịch sử nên đổi trang / bộ lọc phải đưa nó về đầu; keepScroll = true (xóa / liên kết
     // một phiếu giữa danh sách) thì giữ nguyên vị trí cuộn. Điện thoại: danh sách không phải vùng cuộn nên dòng này vô hại.
+    var listSeq = 0;
     function reload(focusId, keepScroll) {
-        var f = S.filter;
+        var f = S.filter, mine = ++listSeq;
         el.list.classList.add('is-loading');
         return post('list', {
             kind: S.kind, q: f.q, supplier_id: f.sup ? f.sup.id : 0, from: f.from, to: f.to,
             page: S.page, per_page: S.perPage, focus_id: focusId || 0
         }).then(function (res) {
+            if (mine !== listSeq) return;              // bấm qua lại 2 tab nhanh: bỏ phản hồi cũ, đừng vẽ nhầm danh sách tab kia
             el.list.classList.remove('is-loading');
             if (res && res.ok) {
                 S.tickets = res.tickets || [];
@@ -933,23 +976,35 @@
         el.supInput.placeholder = chi ? 'Tìm NCC chi phí…' : 'Tìm theo tên viết tắt…';
         el.fSup.placeholder = 'Tất cả nhà cung cấp';
     }
-    el.tabs.addEventListener('click', function (e) {
-        var b = e.target.closest('.pph-tab');
-        if (!b || b.getAttribute('data-kind') === S.kind) return;
-        // Có ảnh chờ lưu -> câu hỏi nêu rõ số ảnh (kèm "bỏ phần đang sửa" nếu đang sửa); chưa có ảnh mà đang sửa -> câu hỏi cũ.
-        if (pendingCount()) { if (!okToDiscard('Chuyển tab' + (S.editing ? ' (và bỏ phần đang sửa)' : ''))) return; }
-        else if (S.editing && !window.confirm('Đang sửa một phiếu — chuyển tab sẽ bỏ phần đang sửa. Chuyển?')) return;
-        S.kind = b.getAttribute('data-kind');
+    // Đổi tab đang xem: nút tab + chữ gợi ý + lịch sử. KHÔNG đụng vào form.
+    function showTab(kind) {
+        S.kind = kind;
         el.tabs.querySelectorAll('.pph-tab').forEach(function (x) {
-            var on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-selected', on ? 'true' : 'false');
+            var on = x.getAttribute('data-kind') === kind; x.classList.toggle('on', on); x.setAttribute('aria-selected', on ? 'true' : 'false');
         });
         document.body.setAttribute('data-pph-kind', S.kind);
         applyKindText();
-        resetForm();
         resetFilter(true);
         el.list.innerHTML = '<div class="pph-empty"><p>Đang tải…</p></div>';
         el.pager.innerHTML = '';
         reload();
+    }
+    el.tabs.addEventListener('click', function (e) {
+        var b = e.target.closest('.pph-tab');
+        if (!b || S.saving || b.getAttribute('data-kind') === S.kind) return;
+        var kind = b.getAttribute('data-kind');
+        if (S.editing) {
+            // Đang sửa: không bỏ gì cả — chuyển (hoặc thôi chuyển) chính phiếu này. Mỗi tab một sổ NCC nên nhớ NCC riêng từng tab.
+            S.supByKind[S.kind] = S.sup;
+            showTab(kind);
+            setSupplier(S.supByKind[kind] || null);
+            renderExisting();
+            renderMove();
+            return;
+        }
+        if (!okToDiscard('Chuyển tab')) return;         // phiếu MỚI: chuyển tab là bỏ ảnh đang chờ lưu như trước
+        showTab(kind);
+        resetForm();
     });
 
     /* ------------------------------------------------------------ khởi động */

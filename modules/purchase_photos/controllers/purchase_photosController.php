@@ -194,7 +194,8 @@ function supplier_createAction()
 }
 
 /**
- * POST multipart: id (0 = phiếu mới), kind, date, supplier_id, files[] (ảnh thêm), remove (JSON [{src,id}] ảnh gỡ).
+ * POST multipart: id (0 = phiếu mới), kind, date, supplier_id, files[] (ảnh thêm), remove (JSON [{src,id}] ảnh gỡ),
+ * move_to ('purchase'|'expense': chỉ khi SỬA — chuyển phiếu nhập nhầm sang tab kia; khi đó kind và supplier_id là của tab MỚI).
  * Trả {ok, ticket, dup, errors[]}. `dup` = số phiếu KHÁC cùng (loại, ngày, NCC) — chỉ để báo, không bao giờ chặn.
  */
 function saveAction()
@@ -208,7 +209,14 @@ function saveAction()
         // Tạo mới = hôm nay; sửa = theo NGÀY LẬP của phiếu (qua ngày là chặn) — chặn Ở MÁY CHỦ chứ không chỉ ẩn nút.
         if ($deny = pph_deny($old ? 'edit' : 'create', $old ? $old['created_at'] : null)) return ['ok' => false, 'message' => $deny];
 
-        $kind = $old ? $old['kind'] : pph_kind($_POST['kind'] ?? 'purchase');
+        // Chuyển tab chỉ khi client nói RÕ bằng move_to (không suy ra từ `kind`, để một lời gọi thiếu/cũ không vô tình chuyển phiếu).
+        $move = $old ? (string) ($_POST['move_to'] ?? '') : '';
+        if (($move !== 'purchase' && $move !== 'expense') || ($old && $move === $old['kind'])) $move = '';
+        $kind = $old ? ($move !== '' ? $move : $old['kind']) : pph_kind($_POST['kind'] ?? 'purchase');
+        // Form đang ở tab khác loại thật của phiếu (người khác vừa chuyển nó) -> NCC gửi lên thuộc sổ kia: bắt tải lại, đừng ghi nhầm.
+        if ($old && isset($_POST['kind']) && pph_kind($_POST['kind']) !== $kind) {
+            return ['ok' => false, 'message' => 'Phiếu này vừa được chuyển sang tab khác — hãy tải lại trang rồi sửa tiếp.'];
+        }
         $date = pph_norm_date($_POST['date'] ?? '');
         if ($date === '') return ['ok' => false, 'message' => 'Ngày ghi không hợp lệ.'];
 
@@ -236,13 +244,20 @@ function saveAction()
         // --- Sửa phiếu có sẵn: không để phiếu hết sạch ảnh (muốn bỏ hết thì xoá phiếu)
         $cur = pph_ticket_payload($id);
         $cur_keys = [];
-        foreach ($cur['files'] as $f) $cur_keys[$f['src'] . ':' . $f['id']] = true;
+        $stay = 0;       // ảnh HDMH ở lại bên Mua hàng khi chuyển sang Chi phí: không tính, và cũng KHÔNG được gỡ (gỡ = xoá hóa đơn bên đó)
+        foreach ($cur['files'] as $f) {
+            if ($move === 'expense' && !empty($f['from_receipt'])) { $stay++; continue; }
+            $cur_keys[$f['src'] . ':' . $f['id']] = true;
+        }
         $gone = 0;
         foreach ($remove as $r) { if (isset($cur_keys[($r['src'] ?? '') . ':' . (int) ($r['id'] ?? 0)])) $gone++; }
         if (count($cur_keys) - $gone <= 0 && !$has_new) {
-            return ['ok' => false, 'message' => 'Phiếu phải còn ít nhất 1 ảnh. Muốn bỏ hết ảnh hãy xoá cả phiếu.'];
+            return ['ok' => false, 'message' => $stay > 0
+                ? 'Không có ảnh nào để chuyển: ảnh HDMH là hóa đơn của phiếu Nhập mua hàng hóa nên ở lại bên Mua hàng.'
+                : 'Phiếu phải còn ít nhất 1 ảnh. Muốn bỏ hết ảnh hãy xoá cả phiếu.'];
         }
 
+        if ($move !== '') pph_ticket_move($id, $move, $uid);
         pph_ticket_update($id, $date, $sid, $uid);
         foreach ($remove as $r) {
             $key = ($r['src'] ?? '') . ':' . (int) ($r['id'] ?? 0);

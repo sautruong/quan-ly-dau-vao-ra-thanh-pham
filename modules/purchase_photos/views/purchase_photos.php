@@ -47,6 +47,12 @@
                         <button type="button" class="pph-link" id="pph-form-cancel" hidden>Hủy sửa</button>
                     </div>
 
+                    <!-- Đang sửa mà bấm tab kia = CHUYỂN phiếu sang tab đó (nhập nhầm): báo trước, chỉ ghi khi bấm Lưu -->
+                    <div class="pph-move" id="pph-move" role="status" hidden>
+                        <i class="fa-solid fa-right-left" aria-hidden="true"></i>
+                        <div id="pph-move-text"></div>
+                    </div>
+
                     <?php /* Ngày ghi dùng bộ chọn ngày CHUNG của app ở chế độ CHỈ NGÀY (data-date-only): máy tính hiện nút ngày màu xanh;
                              điện thoại (≤768px) ẨN ô này, thay bằng icon LỊCH trên header — bấm để đổi ngày (xem public/js/shared/datetime_picker.js).
                              Giá trị là datetime-local, phần giờ cố định 00:00:00 và không dùng tới. */ ?>

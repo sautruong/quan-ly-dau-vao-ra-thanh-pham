@@ -386,6 +386,30 @@ if (!function_exists('pph_ensure_tables')) {
         return true;
     }
 
+    /**
+     * CHUYỂN phiếu sang tab kia (Mua hàng ⇄ Chi phí) khi nhập nhầm. Gọi TRƯỚC pph_ticket_update (nơi đặt NCC của sổ mới).
+     * Phiếu giữ nguyên mã, ảnh của chính nó, người lập, ngày lập. Những thứ chỉ có nghĩa ở tab cũ thì gỡ:
+     *  · NCC: hai tab dùng HAI SỔ khác nhau, giữ id cũ sẽ trỏ nhầm sang một NCC khác;
+     *  · liên kết thu chi (chỉ tab Chi phí);
+     *  · ảnh HDMH (chỉ tab Mua hàng): CHỈ gỡ tham chiếu — file và hóa đơn ở phiếu Nhập mua hàng hóa còn nguyên.
+     */
+    function pph_ticket_move($id, $to_kind, $user_id)
+    {
+        $id = (int) $id;
+        $to = pph_kind($to_kind);
+        $t  = pph_ticket_get($id);
+        if (!$t || $t['kind'] === $to) return false;
+        if ($to === 'expense') db_delete('pph_files', "ticket_id = $id AND wri_id IS NOT NULL");
+        db_update('pph_tickets', [
+            'kind'        => $to,
+            'supplier_id' => null,
+            'cash_id'     => null,
+            'updated_by'  => (int) $user_id,
+            'updated_at'  => pph_now(),
+        ], "id = $id");
+        return true;
+    }
+
     function pph_ticket_touch($id, $user_id)
     {
         $id = (int) $id;
