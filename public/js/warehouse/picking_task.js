@@ -890,46 +890,160 @@
         return ten ? '<span class="wpk-ava-name" title="' + esc(ten) + '">' + esc(ten) + '</span>' : '';
     }
 
+    /* ---- Ô tìm theo tên hàng hóa (cạnh tiêu đề): có từ khoá thì thẻ đổi sang dạng "kết quả tìm" ---- */
+    var histKw = '';        // từ khoá đang áp dụng
+    var histKwTimer = null;
+    var histReq = 0;        // đánh số lượt hỏi: đang gõ tiếp thì bỏ câu trả lời của lượt cũ về trễ
+
+    /** 'YYYY-MM-DD HH:MM:SS' -> 'dd/mm/yyyy'. */
+    function ngayThang(s) {
+        var p = String(s || '').split(/[- :]/);
+        return p.length >= 3 ? p[2] + '/' + p[1] + '/' + p[0] : '';
+    }
+
+    function thePhieu(r) {
+        var mau = r.accent || '#16a34a';
+        return '<div class="wpk-hist-card" data-slip-id="' + r.id + '" style="--c: ' + esc(mau) + '">' +
+            '<div class="wpk-hist-top">' +
+                '<b class="wpk-hist-cust">' + esc(r.label) + '</b>' +
+                (Number(r.synced)
+                    ? '<span class="wpk-hist-ok">Đã cập nhật đơn</span>'
+                    : '<span class="wpk-hist-wait">Chờ cập nhật</span>') +
+            '</div>' +
+            '<div class="wpk-hist-mid">' +
+                '<span>' + esc(ngayGio(r.done_at)) + '</span>' +
+                '<span>' + r.lines + ' SP</span>' +
+                '<span><b>' + esc(chuoiKien({ text: r.kien, weight: r.weight })) + '</b></span>' +
+            '</div>' +
+            '<div class="wpk-hist-bot">' +
+                '<div class="wpk-hist-who">' + avatarsHtml(r.pickers) + tenNguoiSoanHtml(r.pickers) + '</div>' +
+                (ME.is_admin ? '<button type="button" class="wpk-hist-del" title="Xoá phiếu soạn"><i class="fa-solid fa-trash-can"></i></button>' : '') +
+            '</div>' +
+            '</div>';
+    }
+
+    /** Thẻ khi đang tìm: chi nhánh · ngày soạn · số kiện · người soạn · CHỈ các mặt hàng khớp từ khoá (tên - số lượng thực soạn). */
+    function theKetQuaTim(r) {
+        var dong = (r.found || []).map(function (f) {
+            var sl = Number(f.off)   // hàng ngoài luồng không có số lượng, chỉ có số kg (nếu kho nhập)
+                ? '<span class="wpk-tag wpk-tag-off">ngoài luồng</span>' + (Number(f.kg) > 0 ? ' ' + numKg(f.kg) + ' kg' : '')
+                : esc((num(f.qty) + ' ' + (f.unit || '')).trim());
+            var khong = !Number(f.off) && !Number(f.qty);   // có trên phiếu nhưng thực soạn 0 -> chữ xám
+            return '<li><span class="wpk-find-name">' + esc(f.name) + '</span><b class="wpk-find-qty' + (khong ? ' is-zero' : '') + '">' + sl + '</b></li>';
+        }).join('');
+        return '<div class="wpk-hist-card wpk-find-card" data-slip-id="' + r.id + '" style="--c: ' + esc(r.accent || '#16a34a') + '">' +
+            '<div class="wpk-hist-top">' +
+                '<b class="wpk-hist-cust">' + esc(r.label) + '</b>' +
+                '<span class="wpk-find-date" title="Ngày soạn"><i class="fa-regular fa-calendar-days" aria-hidden="true"></i> ' + esc(ngayThang(r.done_at)) + '</span>' +
+            '</div>' +
+            '<div class="wpk-find-kien">Số kiện: <b>' + esc(chuoiKien({ text: r.kien, weight: r.weight })) + '</b></div>' +
+            '<div class="wpk-hist-bot">' +
+                '<div class="wpk-hist-who">' + avatarsHtml(r.pickers) + tenNguoiSoanHtml(r.pickers) + '</div>' +
+            '</div>' +
+            '<ul class="wpk-find-list">' + dong + '</ul>' +
+            '</div>';
+    }
+
     function loadHistory() {
         var $body = $('#wpk-hist-body');
         if (!$body.length) return;
+        var luot = ++histReq;
+        var kw = histKw;
         $.getJSON(BASE + 'history', {
             from: $('#hf-date-from').val() || '',
             to:   $('#hf-date-to').val() || '',
             page: histPage,
-            per:  $('#hf-page-size').val() || 4
+            per:  $('#hf-page-size').val() || 4,
+            kw:   kw
         }, function (res) {
+            if (luot !== histReq) return;
             if (!res || !res.ok) { $body.html('<p class="wpk-hist-empty">Không tải được lịch sử.</p>'); return; }
             var d = res.data;
+            var tim = !!d.searching;
             histPage = d.page;
-            $('#hf-count').text(d.total ? ('Tổng ' + d.total + ' phiếu') : '');
+            $('#hf-count').text(d.total ? ((tim ? 'Tìm thấy ' : 'Tổng ') + d.total + ' phiếu') : '');
+            $body.toggleClass('is-find', tim);
             if (!d.rows.length) {
-                $body.html('<p class="wpk-hist-empty">Chưa có phiếu nào soạn xong.</p>');
+                $body.html('<p class="wpk-hist-empty">' + (tim
+                    ? 'Không có phiếu đã soạn nào có hàng khớp “' + esc(kw) + '”.'
+                    : 'Chưa có phiếu nào soạn xong.') + '</p>');
             } else {
-                $body.html(d.rows.map(function (r) {
-                    var mau = r.accent || '#16a34a';
-                    return '<div class="wpk-hist-card" data-slip-id="' + r.id + '" style="--c: ' + esc(mau) + '">' +
-                        '<div class="wpk-hist-top">' +
-                            '<b class="wpk-hist-cust">' + esc(r.label) + '</b>' +
-                            (Number(r.synced)
-                                ? '<span class="wpk-hist-ok">Đã cập nhật đơn</span>'
-                                : '<span class="wpk-hist-wait">Chờ cập nhật</span>') +
-                        '</div>' +
-                        '<div class="wpk-hist-mid">' +
-                            '<span>' + esc(ngayGio(r.done_at)) + '</span>' +
-                            '<span>' + r.lines + ' SP</span>' +
-                            '<span><b>' + esc(chuoiKien({ text: r.kien, weight: r.weight })) + '</b></span>' +
-                        '</div>' +
-                        '<div class="wpk-hist-bot">' +
-                            '<div class="wpk-hist-who">' + avatarsHtml(r.pickers) + tenNguoiSoanHtml(r.pickers) + '</div>' +
-                            (ME.is_admin ? '<button type="button" class="wpk-hist-del" title="Xoá phiếu soạn"><i class="fa-solid fa-trash-can"></i></button>' : '') +
-                        '</div>' +
-                        '</div>';
-                }).join(''));
+                $body.html(d.rows.map(tim ? theKetQuaTim : thePhieu).join(''));
             }
             renderHistPager(d.total_pages);
+        }).fail(function () {
+            if (luot === histReq) $body.html('<p class="wpk-hist-empty">Không tải được lịch sử.</p>');
         });
     }
+
+    /** Áp từ khoá trong ô tìm. Gõ liên tục thì đợi ngừng tay một nhịp; Enter / nút ✕ thì chạy ngay. */
+    function apTuKhoa(ngayLapTuc) {
+        clearTimeout(histKwTimer);
+        var raw = $('#wpk-hist-q').val() || '';
+        $('#wpk-hist-q-clear').prop('hidden', raw === '');
+        var chay = function () {
+            var kw = raw.trim();
+            if (kw === histKw) return;
+            histKw = kw;
+            histPage = 1;
+            loadHistory();
+        };
+        if (ngayLapTuc) chay(); else histKwTimer = setTimeout(chay, 300);
+    }
+    $(document).on('input', '#wpk-hist-q', function () { apTuKhoa(false); });
+    $(document).on('keydown', '#wpk-hist-q', function (e) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            apTuKhoa(true);
+            if (mqDienThoai && mqDienThoai.matches) this.blur();   // điện thoại: cất bàn phím để thấy kết quả
+        } else if (e.key === 'Escape') {
+            this.value = '';
+            apTuKhoa(true);
+        }
+    });
+    $(document).on('click', '#wpk-hist-q-clear', function () {
+        $('#wpk-hist-q').val('').trigger('focus');
+        apTuKhoa(true);
+    });
+
+    /* ---- Điện thoại: chạm vào ô tìm thì tiêu đề thu lại, ô nở hết bề ngang; ô còn trống mà chạm ra ngoài thì trả như cũ.
+       Ẩn/hiện + chuyển động nằm ở CSS (chỉ áp từ 768px trở xuống); ở đây chỉ bật/tắt lớp .is-searching. ---- */
+    function doBeNgangTieuDe() {
+        var h = document.querySelector('.wpk-history .history-bar .history');
+        if (h && h.scrollWidth) h.style.setProperty('--wpk-title-w', h.scrollWidth + 'px');
+    }
+    function moRongOTim(mo) {
+        $('.wpk-history .history-bar').toggleClass('is-searching', mo);
+    }
+    // Đo sẵn lúc mở trang (và lại khi phông chữ tải xong) để ngay lần chạm đầu tiên chuyển động đã bắt đầu đúng mép chữ.
+    // Xoay máy / đổi cỡ thì cỡ chữ tiêu đề có thể đổi -> đo lại, kẻo chữ bị cắt theo số đo cũ.
+    $(doBeNgangTieuDe);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(doBeNgangTieuDe);
+    window.addEventListener('resize', doBeNgangTieuDe);
+    $(document).on('focusin', '#wpk-hist-q', function () {
+        doBeNgangTieuDe();
+        moRongOTim(true);
+    });
+    $(document).on('focusout', '#wpk-hist-q', function () {
+        if (this.value.trim()) return;      // đang có từ khoá: giữ ô rộng cho tới khi xoá
+        this.value = '';
+        $('#wpk-hist-q-clear').prop('hidden', true);
+        moRongOTim(false);
+    });
+    // iPhone: chạm vào vùng trống không phải lúc nào cũng làm ô mất con trỏ -> tự bắt cú CHẠM ra ngoài (vuốt để cuộn thì không tính).
+    var diemCham = null;
+    document.addEventListener('touchstart', function (e) {
+        var t = e.touches[0];
+        diemCham = t ? { x: t.clientX, y: t.clientY } : null;
+    }, { passive: true });
+    document.addEventListener('touchend', function (e) {
+        var o = document.getElementById('wpk-hist-q');
+        var t = e.changedTouches[0];
+        if (!o || document.activeElement !== o || !diemCham || !t) return;
+        if (e.target.closest && e.target.closest('.wpk-hist-search, input, textarea, select')) return;
+        if (Math.abs(t.clientX - diemCham.x) > 10 || Math.abs(t.clientY - diemCham.y) > 10) return;
+        o.blur();
+    }, { passive: true });
 
     /* Dãy số trang RÚT GỌN — cùng kiểu chuẩn của các danh sách khác trong app (pageRange ở inventory_management/dashboard.js,
        yêu cầu R2-4): cửa sổ vài trang quanh trang hiện tại + 1 số nhảy ở giữa phần bị ẩn + trang cuối.
@@ -996,6 +1110,11 @@
     $(document).on('click', '#hf-reset', function () {
         $('#hf-date-from, #hf-date-to').val('');
         $('#hf-page-size').val('4');
+        clearTimeout(histKwTimer);
+        histKw = '';
+        $('#wpk-hist-q').val('');
+        $('#wpk-hist-q-clear').prop('hidden', true);
+        moRongOTim(false);
         histPage = 1; loadHistory();
     });
 

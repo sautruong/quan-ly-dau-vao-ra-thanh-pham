@@ -355,7 +355,7 @@ function finish_slipAction()
  *  AJAX — Lịch sử soạn hàng
  * -------------------------------------------------------------------*/
 
-/** Danh sách phiếu đã soạn xong (lọc ngày + phân trang). Chi nhánh chỉ thấy phiếu đơn của mình. */
+/** Danh sách phiếu đã soạn xong (lọc ngày + tìm theo tên hàng `kw` + phân trang). Chi nhánh chỉ thấy phiếu đơn của mình. */
 function historyAction()
 {
     list($u, $staff) = wh_guard_json_view();
@@ -366,7 +366,8 @@ function historyAction()
             (string) ($_REQUEST['to'] ?? ''),
             (int) ($_REQUEST['page'] ?? 1),
             (int) ($_REQUEST['per'] ?? 10),
-            $staff ? 0 : (int) $u['id']
+            $staff ? 0 : (int) $u['id'],
+            (string) ($_REQUEST['kw'] ?? '')
         ),
     ]);
 }

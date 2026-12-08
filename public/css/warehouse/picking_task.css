@@ -1180,7 +1180,68 @@ button.wpk-offkg.is-flash { animation: wpkKgFlash 1.1s ease; }
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
+/* ---- Ô tìm theo tên hàng: nằm ngay cạnh phải tiêu đề; khối lọc ngày vẫn chiếm trọn một hàng riêng bên dưới ---- */
+.wpk-history .history-bar { display: flex; flex-wrap: wrap; align-items: center; column-gap: 14px; }
+.wpk-history .history-bar .history { margin: 0; }
+.wpk-history .history-bar .history-filter { flex: 0 0 100%; }
+.wpk-hist-search {
+    position: relative; display: flex; align-items: center;
+    flex: 1 1 150px; max-width: 360px; margin: 4px 0;
+}
+.wpk-hist-search > i { position: absolute; left: 12px; font-size: 13px; color: #9ca3af; pointer-events: none; }
+.wpk-hist-search input {
+    width: 100%; height: 38px; box-sizing: border-box; padding: 0 36px 0 34px;
+    border: 1px solid #d1d5db; border-radius: 10px; background: #fff;
+    font-family: inherit; font-size: 14px; color: #111827; outline: none;
+}
+.wpk-hist-search input:focus { border-color: #16a34a; box-shadow: 0 0 0 3px rgba(22, 163, 74, .12); }
+.wpk-hist-search button {
+    position: absolute; right: 4px; display: inline-flex; align-items: center; justify-content: center;
+    width: 30px; height: 30px; border: 0; border-radius: 8px; background: transparent; color: #9ca3af; cursor: pointer;
+}
+.wpk-hist-search button:hover { color: #374151; background: #f3f4f6; }
+.wpk-hist-search button[hidden] { display: none; }
+
+/* ---- Thẻ kết quả tìm: chi nhánh · ngày soạn · số kiện · người soạn · các mặt hàng khớp ---- */
+.wpk-hist-cards > .wpk-hist-empty { grid-column: 1 / -1; }
+.wpk-find-date { flex: 0 0 auto; font-size: 13px; font-weight: 600; color: #374151; white-space: nowrap; }
+.wpk-find-date i { color: #9ca3af; font-weight: 400; }
+.wpk-find-kien { font-size: 12.5px; color: #6b7280; }
+.wpk-find-kien b { color: #111827; }
+.wpk-find-list { margin: 8px 0 0; padding: 4px 0 0; list-style: none; border-top: 1px dashed #e5e7eb; }
+.wpk-find-list li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 4px 0; font-size: 13.5px; }
+.wpk-find-list li + li { border-top: 1px solid #f4f5f7; }
+.wpk-find-name { min-width: 0; color: #111827; overflow-wrap: anywhere; }
+.wpk-find-qty { flex: 0 0 auto; color: #15803d; font-weight: 700; white-space: nowrap; }
+.wpk-find-qty.is-zero { color: #9ca3af; }
+
+@media (min-width: 769px) {
+    /* Thẻ kết quả có tên hàng nên cần rộng hơn thẻ lịch sử thường. */
+    .wpk-hist-cards.is-find { grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); align-items: start; }
+}
+
 @media (max-width: 768px) {
+    /* Điện thoại: tiêu đề và ô tìm luôn chung MỘT hàng (chiều cao hàng không đổi nên thẻ bên dưới không nhảy). Chạm vào ô thì JS gắn
+       .is-searching: tiêu đề thu về 0 + mờ đi, ô tự nở hết bề ngang. --wpk-title-w = bề ngang thật của tiêu đề (JS đo). */
+    .wpk-history .history-bar { flex-wrap: nowrap; column-gap: 0; }
+    .wpk-history .history-bar .history {
+        flex: 0 0 auto; overflow: hidden; white-space: nowrap;
+        max-width: var(--wpk-title-w, 240px); margin-right: 10px; opacity: 1;
+        transition: max-width .3s ease, margin-right .3s ease, opacity .22s ease .08s;
+    }
+    .wpk-history .history-bar.is-searching .history {
+        max-width: 0; margin-right: 0; opacity: 0;
+        transition: max-width .3s ease, margin-right .3s ease, opacity .16s ease;
+    }
+    .wpk-hist-search { flex: 1 1 0; min-width: 0; max-width: none; }
+    .wpk-hist-search > i { left: 10px; }
+    /* 16px: nhỏ hơn thì iPhone tự phóng to cả trang khi chạm vào ô. Ô trống không có nút ✕ nên chừa lề phải ít; chữ gợi ý 14px
+       để "Tìm tên hàng…" vẫn đủ chữ khi ô đang thu bên cạnh tiêu đề. */
+    .wpk-hist-search input { font-size: 16px; padding: 0 4px 0 30px; text-overflow: ellipsis; }
+    .wpk-hist-search input::placeholder { font-size: 14px; }
+    .wpk-hist-search input:not(:placeholder-shown) { padding-right: 30px; }
+    .wpk-hist-search button { right: 2px; width: 28px; }
+
     /* Khối "Khách hàng / Người nhận / Địa chỉ" ẩn mặc định — bấm tab khách (chip đang mở) mới hiện trong sheet. */
     .wpk-info { display: none; }
     .wpk-chip.is-open .wpk-chip-info { display: inline-block; }
@@ -1190,4 +1251,15 @@ button.wpk-offkg.is-flash { animation: wpkKgFlash 1.1s ease; }
     .wpk-page { padding-top: 0; }
     .wpk-chips { padding: 0 0 6px; }
     .wpk-slip { margin-top: 6px; }
+}
+
+/* Máy hẹp (360px…): tiêu đề lịch sử nhỏ lại một chút để ô tìm bên cạnh còn chỗ. */
+@media (max-width: 374px) {
+    .wpk-history .history p { font-size: 16px; }
+}
+
+/* Máy đặt "giảm chuyển động": tiêu đề lịch sử vẫn ẩn/hiện khi tìm nhưng không trượt (phải đứng SAU khối điện thoại mới đè được). */
+@media (prefers-reduced-motion: reduce) {
+    .wpk-history .history-bar .history,
+    .wpk-history .history-bar.is-searching .history { transition: none; }
 }

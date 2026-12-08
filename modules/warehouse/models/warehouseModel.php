@@ -1080,16 +1080,160 @@ function wh_slip_pickers($slip_id, $done_by = 0)
     return $out;
 }
 
+/* ---- Tìm phiếu theo TÊN HÀNG HÓA (ô tìm cạnh tiêu đề "Lịch sử soạn hàng") ---- */
+
+/** Tách tên thành các chữ không dấu: "Ô Long (1kg)" -> ['o', 'long', '1kg']. */
+function wh_name_words($s)
+{
+    static $map = null;
+    if ($map === null) {
+        $map = [];
+        $groups = [
+            'a' => 'àáạảãâầấậẩẫăằắặẳẵ', 'e' => 'èéẹẻẽêềếệểễ', 'i' => 'ìíịỉĩ',
+            'o' => 'òóọỏõôồốộổỗơờớợởỡ', 'u' => 'ùúụủũưừứựửữ', 'y' => 'ỳýỵỷỹ', 'd' => 'đ',
+        ];
+        foreach ($groups as $base => $chars) {
+            foreach (preg_split('//u', $chars, -1, PREG_SPLIT_NO_EMPTY) as $ch) $map[$ch] = $base;
+        }
+    }
+    $s = strtr(mb_strtolower((string) $s, 'UTF-8'), $map);
+    $s = (string) preg_replace('/[\x{0300}-\x{036f}]/u', '', $s);   // dấu gõ rời (ký tự tổ hợp)
+    return preg_split('/[^\p{L}\p{N}]+/u', $s, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+}
+
 /**
- * Danh sách phiếu ĐÃ soạn xong, lọc theo khoảng ngày + phân trang.
+ * Tên có khớp từ khoá không ($kw = wh_name_words của từ khoá). Khớp khi: viết liền / viết rời khác nhau ("olong" ~ "Ô Long",
+ * "1 kg" ~ "1kg"); hoặc đủ mọi chữ, không cần đúng thứ tự ("bot royal" ~ "Bột Sữa Royal's"); gõ MỘT chữ thì nằm đâu trong tên cũng được.
+ * Nhiều chữ thì mỗi chữ gõ phải là phần đầu của một chữ trong tên — để "o long" không dính vào "kẹo longan".
+ */
+function wh_name_match($name, $kw)
+{
+    $words = wh_name_words($name);
+    if (!$words || !$kw) return false;
+
+    $compact = implode('', $kw);
+    foreach ($words as $i => $t) {
+        if (count($kw) === 1 && strpos($t, $compact) !== false) return true;
+        if (strpos(implode('', array_slice($words, $i)), $compact) === 0) return true;
+    }
+
+    foreach ($kw as $w) {
+        $found = false;
+        foreach ($words as $t) {
+            if (strpos($t, $w) === 0) { $found = true; break; }
+        }
+        if (!$found) return false;
+    }
+    return true;
+}
+
+/**
+ * Mỗi SP / NVL có thể có 2 tên: tên đầy đủ và tên thường gọi (tên ngắn). Bản chụp phiếu chỉ giữ 1 tên -> tra bảng này để gõ tên nào cũng
+ * ra, và để thẻ kết quả hiện tên thường gọi. Khoá "<loại>|<tên chữ thường>" -> ['short' => tên thường gọi, 'other' => [tên còn lại]].
+ */
+function wh_goods_name_map()
+{
+    $map = [];
+    $sources = [
+        'product'  => 'SELECT product_name AS full_name, common_product_name AS short_name FROM products',
+        'material' => 'SELECT material_name AS full_name, common_material_name AS short_name FROM material_information',
+    ];
+    foreach ($sources as $type => $sql) {
+        foreach ((db_fetch_array($sql) ?: []) as $r) {
+            $full  = trim((string) $r['full_name']);
+            $short = trim((string) $r['short_name']);
+            if ($full === '' || $short === '') continue;
+            $kf = $type . '|' . mb_strtolower($full, 'UTF-8');
+            $ks = $type . '|' . mb_strtolower($short, 'UTF-8');
+            if (!isset($map[$kf])) $map[$kf] = ['short' => $short, 'other' => []];
+            $map[$kf]['other'][] = $short;
+            if (!isset($map[$ks])) $map[$ks] = ['short' => $short, 'other' => []];
+            $map[$ks]['short'] = $short;
+            $map[$ks]['other'][] = $full;
+        }
+    }
+    return $map;
+}
+
+/**
+ * Các dòng của 1 phiếu có tên khớp từ khoá, gộp dòng trùng tên + đơn vị. Trả [{name, unit, qty (thực soạn), off, kg}].
+ * $for_guest: chi nhánh KHÔNG được thấy hàng ngoài luồng (xem wh_get_slip) nên cũng không được dò ra bằng ô tìm.
+ */
+function wh_history_found_items($items, $kw, $names, $for_guest)
+{
+    $out = [];
+    foreach ((array) $items as $i) {
+        $type = (string) ($i['type'] ?? '');
+        $off  = !empty($i['off']) || $type === 'offflow';
+        if ($off && $for_guest) continue;
+
+        $name = (string) ($i['name'] ?? '');
+        $info = null;
+        if (!$off) {
+            $low = mb_strtolower(trim($name), 'UTF-8');
+            foreach (($type !== '' ? [$type] : ['product', 'material']) as $t) {
+                if (isset($names[$t . '|' . $low])) { $info = $names[$t . '|' . $low]; break; }
+            }
+        }
+        $match = false;
+        foreach (array_merge([$name], $info ? $info['other'] : []) as $n) {
+            if (wh_name_match($n, $kw)) { $match = true; break; }
+        }
+        if (!$match) continue;
+
+        $show = $info ? $info['short'] : $name;
+        $unit = $off ? '' : (string) ($i['unit'] ?? '');
+        $key  = ($off ? '1|' : '0|') . mb_strtolower($show . '|' . $unit, 'UTF-8');
+        if (!isset($out[$key])) $out[$key] = ['name' => $show, 'unit' => $unit, 'qty' => 0.0, 'off' => $off ? 1 : 0, 'kg' => 0.0];
+        if ($off) $out[$key]['kg'] += (float) ($i['kg'] ?? 0);
+        else      $out[$key]['qty'] += (float) ($i['pick'] ?? 0);
+    }
+    return array_values($out);
+}
+
+/** Giữ lại những phiếu có hàng khớp từ khoá, gắn 'found'. Đọc bản chụp lúc báo xong; phiếu không có bản chụp thì đọc dòng hiện tại. */
+function wh_history_search($slips, $kw, $for_guest)
+{
+    $names = wh_goods_name_map();
+
+    $no_snap = [];
+    foreach ($slips as $s) {
+        if (trim((string) $s['finish_snapshot']) === '') $no_snap[] = (int) $s['id'];
+    }
+    $live = [];
+    if ($no_snap) {
+        foreach ((db_fetch_array(
+            'SELECT slip_id, item_type, product_name, unit, qty_actual, weight_kg FROM wh_picking_items
+             WHERE removed = 0 AND slip_id IN (' . implode(',', $no_snap) . ') ORDER BY seq ASC, id ASC'
+        ) ?: []) as $d) {
+            $live[(int) $d['slip_id']][] = [
+                'name' => $d['product_name'], 'unit' => $d['unit'], 'pick' => $d['qty_actual'], 'type' => $d['item_type'],
+                'kg'   => $d['item_type'] === 'offflow' ? $d['weight_kg'] : 0,
+            ];
+        }
+    }
+
+    $out = [];
+    foreach ($slips as $s) {
+        $snap  = json_decode((string) $s['finish_snapshot'], true);
+        $items = (is_array($snap) && !empty($snap['items'])) ? $snap['items'] : ($live[(int) $s['id']] ?? []);
+        $found = wh_history_found_items($items, $kw, $names, $for_guest);
+        if ($found) {
+            $s['found'] = $found;
+            $out[] = $s;
+        }
+    }
+    return $out;
+}
+
+/**
+ * Lịch sử phiếu đã soạn xong, lọc theo khoảng ngày + phân trang.
  * Lọc theo done_at (ngày báo xong) chứ không phải sent_at — người tra cứu nghĩ theo
  * "hôm đó soạn cái gì", không phải "hôm đó admin gửi cái gì".
- */
-/**
- * Lịch sử phiếu đã soạn xong.
  * $owner_uid > 0: CHỈ phiếu của các đơn do user đó đặt (chi nhánh xem lịch sử soạn đơn của mình).
+ * $keyword khác rỗng: CHỈ phiếu có hàng hóa khớp tên; mỗi dòng trả thêm 'found' (các mặt hàng khớp + số lượng thực soạn).
  */
-function wh_history_slips($from = '', $to = '', $page = 1, $per_page = 10, $owner_uid = 0)
+function wh_history_slips($from = '', $to = '', $page = 1, $per_page = 10, $owner_uid = 0, $keyword = '')
 {
     wh_ensure_tables();
     $page = max(1, (int) $page);
@@ -1104,15 +1248,22 @@ function wh_history_slips($from = '', $to = '', $page = 1, $per_page = 10, $owne
     $w = implode(' AND ', $where);
     $join = $owner_uid > 0 ? 'INNER JOIN factory_order_sales_history h ON h.id = s.order_id' : '';
 
-    $rows = db_fetch_array(
-        "SELECT s.id, s.order_id, s.customer_name, s.customer_short, s.accent, s.done_at, s.done_by,
-                s.synced, s.synced_at, s.finish_snapshot
-         FROM wh_picking_slips s
-         $join
-         WHERE $w
-         ORDER BY s.done_at DESC, s.id DESC
-         LIMIT $per OFFSET $off"
-    ) ?: [];
+    $sql = "SELECT s.id, s.order_id, s.customer_name, s.customer_short, s.accent, s.done_at, s.done_by,
+                   s.synced, s.synced_at, s.finish_snapshot
+            FROM wh_picking_slips s
+            $join
+            WHERE $w
+            ORDER BY s.done_at DESC, s.id DESC";
+    $kw = wh_name_words(mb_substr((string) $keyword, 0, 100, 'UTF-8'));
+    if ($kw) {
+        // Tìm theo hàng: tên nằm trong JSON bản chụp nên phải lọc ở PHP rồi mới phân trang.
+        $matched = wh_history_search(db_fetch_array($sql) ?: [], $kw, $owner_uid > 0);
+        $total   = count($matched);
+        $rows    = array_slice($matched, $off, $per);
+    } else {
+        $rows  = db_fetch_array("$sql LIMIT $per OFFSET $off") ?: [];
+        $total = (int) db_num_rows("SELECT s.id FROM wh_picking_slips s $join WHERE $w");
+    }
 
     foreach ($rows as &$r) {
         $snap = json_decode((string) $r['finish_snapshot'], true);
@@ -1147,9 +1298,9 @@ function wh_history_slips($from = '', $to = '', $page = 1, $per_page = 10, $owne
     }
     unset($r);
 
-    $total = (int) db_num_rows("SELECT s.id FROM wh_picking_slips s $join WHERE $w");
     return [
         'rows'        => $rows,
+        'searching'   => (bool) $kw,   // từ khoá chỉ toàn ký hiệu ("-", "%") coi như không tìm -> màn hình phải vẽ thẻ thường
         'total'       => $total,
         'page'        => $page,
         'per_page'    => $per,

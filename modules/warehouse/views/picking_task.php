@@ -120,6 +120,12 @@ $accent = $slip && !empty($slip['accent']) ? (string) $slip['accent'] : '#16a34a
             <div class="wpk-history">
                 <div class="history-bar">
                     <div class="history"><p><span class="wpk-hist-ico" aria-hidden="true"><i class="fa-solid fa-clock-rotate-left"></i></span>Lịch sử soạn hàng</p></div>
+                    <!-- Tìm theo tên hàng hóa trong phiếu cũ. Đứng NGOÀI .history-filter vì điện thoại ẩn cả khối lọc đó. -->
+                    <div class="wpk-hist-search">
+                        <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+                        <input type="text" id="wpk-hist-q" placeholder="Tìm tên hàng…" maxlength="100" autocomplete="off" enterkeyhint="search" aria-label="Tìm phiếu đã soạn theo tên hàng hóa">
+                        <button type="button" id="wpk-hist-q-clear" title="Xoá từ khoá" aria-label="Xoá từ khoá" hidden><i class="fa-solid fa-xmark"></i></button>
+                    </div>
                     <div class="history-filter" id="history-filter">
                         <div class="hf-group hf-daterange">
                             <span class="hf-cal-icon"><i class="fa-regular fa-calendar-days"></i></span>
