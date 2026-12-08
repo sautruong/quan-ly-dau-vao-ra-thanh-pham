@@ -1650,7 +1650,7 @@ function im_get_investment_items_for_date($date)
                   FROM product_materials pm
                   LEFT JOIN material_information mi ON mi.id = pm.material_id
                   WHERE pm.product_id = $pid
-                  ORDER BY pm.id ASC";
+                  ORDER BY pm.sort_order ASC, pm.id ASC";
         $mats = db_fetch_array($sql_m) ?: [];
         $materials = array_map(function ($m) {
             return [
@@ -1801,11 +1801,12 @@ function im_search_materials($keyword)
 
 /**
  * Cập nhật toàn bộ định mức (BOM) của 1 product trong product_materials theo
- * danh sách hiện trên giao diện — kiểu "tìm kiếm & thay thế":
- *   - Xoá hết product_materials của product_id rồi insert lại theo đúng thứ tự
- *     hiển thị (id tăng dần ⇒ giữ thứ tự top→bottom khi đọc ORDER BY pm.id ASC).
+ * danh sách hiện trên giao diện:
+ *   - Thành phần đã có thì UPDATE tại chỗ, mới thì INSERT, bỏ đi thì DELETE.
+ *   - sort_order = vị trí trên giao diện (1..n) — cùng cột mà "Công thức sản xuất" và
+ *     "Định mức" dùng. Trước 8/12/2026 hàm này xoá hết rồi chèn lại nên sort_order về 0,
+ *     mất thứ tự đã kéo ở hai view kia.
  *   - Dedupe theo material_id (giữ vị trí xuất hiện đầu tiên, value cuối cùng).
- *   - product_materials.id không bị tham chiếu FK bởi bảng nào nên xoá/insert an toàn.
  * $materials = [{material_id, quantity_required}, ...]. Trả false nếu rỗng (không
  * cho phép xoá sạch định mức bằng cách gửi list trống).
  */
@@ -1824,14 +1825,30 @@ function im_update_product_materials($product_id, $materials)
     }
     if (empty($clean)) return false;
 
-    db_delete('product_materials', "product_id = $pid");
-    foreach ($clean as $mid => $qr) {
-        db_insert('product_materials', [
-            'product_id'        => $pid,
-            'material_id'       => $mid,
-            'quantity_required' => $qr,
-        ]);
+    // Dòng đang có, gom theo NVL. NVL bị trùng dòng: giữ dòng đầu, phần dư xoá ở bước cuối.
+    $existing = [];
+    $stale    = [];
+    $rows = db_fetch_array("SELECT id, material_id FROM product_materials
+                            WHERE product_id = $pid ORDER BY sort_order ASC, id ASC") ?: [];
+    foreach ($rows as $r) {
+        $mid = (int) $r['material_id'];
+        if (isset($clean[$mid]) && !isset($existing[$mid])) {
+            $existing[$mid] = (int) $r['id'];
+        } else {
+            $stale[] = (int) $r['id'];
+        }
     }
+
+    $order = 0;
+    foreach ($clean as $mid => $qr) {
+        $data = ['quantity_required' => $qr, 'sort_order' => ++$order];
+        if (isset($existing[$mid])) {
+            db_update('product_materials', $data, 'id = ' . $existing[$mid]);
+        } else {
+            db_insert('product_materials', ['product_id' => $pid, 'material_id' => $mid] + $data);
+        }
+    }
+    if ($stale) db_delete('product_materials', 'id IN (' . implode(',', $stale) . ')');
     return true;
 }
 

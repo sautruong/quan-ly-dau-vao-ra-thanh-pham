@@ -350,6 +350,17 @@
         var row = recipe[+tr.dataset.idx]; if (!row) return;
         if (e.target.classList.contains('pf-qty-input')) {
             if (isUnitLocked()) { paintRow(tr, row); return; } // đang khóa công thức gốc -> bỏ qua mọi thay đổi
+            // Bấm vào ô rồi bấm ra mà không gõ gì: KHÔNG lưu. Ô chỉ hiện số đã làm tròn (vài số lẻ), lưu ngược
+            // lại sẽ làm mất độ chính xác của định mức (6 số lẻ).
+            var shownMv = row.base * multiplier;
+            var shownText = (!shownMv || isNaN(shownMv)) ? '' : displayQty(shownMv, row.unit, pfQtyDecimals).num;
+            if (e.target.value === shownText) {
+                if (normEdit.active && +tr.dataset.idx === normEdit.idx) {
+                    e.target.classList.remove('pf-norm-active');
+                    normEdit.active = false;
+                }
+                return;
+            }
             // --- Chế độ Thay đổi định mức (tam suất) ---
             if (normEdit.active && +tr.dataset.idx === normEdit.idx) {
                 e.target.classList.remove('pf-norm-active');

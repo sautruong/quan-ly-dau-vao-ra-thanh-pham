@@ -172,7 +172,7 @@ if (!function_exists('iac_ensure_tables')) {
                 "SELECT pm.material_id, pm.quantity_required
                    FROM product_materials pm
                   WHERE pm.product_id = {$pid} AND pm.material_id > 0
-                  ORDER BY pm.id ASC"
+                  ORDER BY pm.sort_order ASC, pm.id ASC"
             ) ?: [];
 
             // LUẬT ±3%: nếu tìm được lần sản xuất trước có sản lượng lệch ≤3%, dùng lại lượng

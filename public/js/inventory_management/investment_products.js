@@ -140,16 +140,22 @@
         return Number(String(s || '').replace(/[^\d.-]/g, '')) || 0;
     }
 
-    function round2(n) {
+    // Định mức (product_materials.quantity_required) lưu 6 số lẻ — làm tròn ít hơn là mất hương liệu / phụ gia nhỏ.
+    function round6(n) {
         const x = Number(n) || 0;
-        return Math.round(x * 100) / 100;
+        return Math.round(x * 1e6) / 1e6;
     }
 
-    function formatQR2(v) { return round2(v).toFixed(2); }
+    // Hiện tối thiểu 2 số lẻ, dài hơn chỉ khi định mức thực sự có.
+    function formatQR(v) {
+        return round6(v).toFixed(6).replace(/(\.\d{2}\d*?)0+$/, '$1');
+    }
 
     function formatTotalQty(v) {
         const n = Number(v) || 0;
         const r = Math.round(n * 100) / 100;
+        // Lượng rất nhỏ (làm tròn 2 số lẻ ra 0) thì hiện đủ, không thì tưởng là 0.
+        if (r === 0 && round6(n) !== 0) return round6(n).toFixed(6).replace(/0+$/, '');
         return Number.isInteger(r) ? String(r) : r.toFixed(2).replace(/\.?0+$/, '');
     }
 
@@ -205,7 +211,7 @@
                                placeholder="Tên thành phần" autocomplete="off">${escapeHtml(mat.material_name || '')}</textarea>
                         <ul class="material-dropdown"></ul>
                     </div>
-                    <input type="text" class="input-formula" value="${hasQty ? formatQR2(qr) + 'x' + productQty : ''}" readonly>
+                    <input type="text" class="input-formula" value="${hasQty ? formatQR(qr) + 'x' + productQty : ''}" readonly>
                     <input type="text" class="input-total-qty" value="${totalQty ? formatTotalQty(totalQty) : ''}">
                     <div class="mat-cost-wrap">
                         <span class="mat-cost-label">Tổng:</span>
@@ -399,7 +405,7 @@
         const price = Number($li.getAttribute('data-purchase-price')) || 0;
         const totalQty  = qr * productQty;
         const totalCost = totalQty * price;
-        $li.querySelector('.input-formula').value   = formatQR2(qr) + 'x' + productQty;
+        $li.querySelector('.input-formula').value   = formatQR(qr) + 'x' + productQty;
         $li.querySelector('.input-total-qty').value = formatTotalQty(totalQty);
         $li.querySelector('.input-cost').value      = formatMoney(totalCost);
     }
@@ -409,6 +415,16 @@
     function readMaterialTotalQty($li) {
         const $inp = $li.querySelector('.input-total-qty');
         return parseFloat($inp ? $inp.value : '0') || 0;
+    }
+
+    // Định mức của 1 dòng khi "Cập nhật định mức". Ô tổng chỉ hiện 2 số lẻ nên dòng CHƯA sửa phải giữ
+    // đúng số đã lưu, không được tính ngược từ số đã làm tròn trên màn hình.
+    function normOfRow($li, productQty) {
+        const qr    = Number($li.getAttribute('data-quantity-required')) || 0;
+        const $inp  = $li.querySelector('.input-total-qty');
+        const shown = qr * productQty;
+        const untouched = $inp && $inp.value === (shown ? formatTotalQty(shown) : '');
+        return untouched ? qr : round6(readMaterialTotalQty($li) / productQty);
     }
 
     // ---------- Giá vốn xuất NVL theo MÔ HÌNH 2 LỚP GIÁ (server-side) ----------
@@ -513,13 +529,13 @@
                     newTotal = map[mid];
                 }
                 if (!isFinite(newTotal) || newTotal < 0) return;
-                const newQR = round2(newTotal / productQty);
+                const newQR = round6(newTotal / productQty);
                 $li.setAttribute('data-quantity-required', newQR);
                 const price = Number($li.getAttribute('data-purchase-price')) || 0;
                 const $inp = $li.querySelector('.input-total-qty');
                 if ($inp) $inp.value = formatTotalQty(newTotal);
                 const $f = $li.querySelector('.input-formula');
-                if ($f) $f.value = formatQR2(newQR) + 'x' + productQty;
+                if ($f) $f.value = formatQR(newQR) + 'x' + productQty;
                 const $c = $li.querySelector('.input-cost');
                 if ($c) $c.value = formatMoney(newTotal * price);
                 clearLineCost($li);
@@ -679,12 +695,12 @@
             recomputeMaterialRow($li, productQty);
             return;
         }
-        // qty_required mới = total / quantity (tròn 2 chữ số) — chỉ dùng cho .input-formula
+        // qty_required mới = total / quantity (tròn 6 số lẻ) — chỉ dùng cho .input-formula
         // và lưu DB. KHÔNG ghi đè .input-total-qty (giữ đúng giá trị user vừa nhập).
-        const newQR = round2(newTotal / productQty);
+        const newQR = round6(newTotal / productQty);
         $li.setAttribute('data-quantity-required', newQR);
         const price = Number($li.getAttribute('data-purchase-price')) || 0;
-        $li.querySelector('.input-formula').value = formatQR2(newQR) + 'x' + productQty;
+        $li.querySelector('.input-formula').value = formatQR(newQR) + 'x' + productQty;
         // Hiển thị tạm qty×giá; clear override cũ rồi gọi server tính giá vốn 2 lớp.
         $li.querySelector('.input-cost').value    = formatMoney(newTotal * price);
         clearLineCost($li);
@@ -828,10 +844,10 @@
         const productQty = Number($product.getAttribute('data-quantity')) || 0;
         const totalQty   = readMaterialTotalQty($li);
         const price      = Number($li.getAttribute('data-purchase-price')) || 0;
-        const qr         = productQty > 0 ? round2(totalQty / productQty) : 0;
+        const qr         = productQty > 0 ? round6(totalQty / productQty) : 0;
         $li.setAttribute('data-quantity-required', qr);
         const $f = $li.querySelector('.input-formula');
-        if ($f) $f.value = productQty > 0 ? formatQR2(qr) + 'x' + productQty : '';
+        if ($f) $f.value = productQty > 0 ? formatQR(qr) + 'x' + productQty : '';
         const $c = $li.querySelector('.input-cost');
         if ($c) $c.value = formatMoney(totalQty * price);
     }
@@ -1027,8 +1043,7 @@
             const mid  = parseInt($li.getAttribute('data-material-id'), 10) || 0;
             const name = ($li.querySelector('.input-material-name').value || '').trim();
             if (!mid) { if (name !== '') invalid = true; return; }
-            const totalQty = readMaterialTotalQty($li);
-            materials.push({ material_id: mid, quantity_required: totalQty / productQty });
+            materials.push({ material_id: mid, quantity_required: normOfRow($li, productQty) });
         });
 
         if (invalid) {
