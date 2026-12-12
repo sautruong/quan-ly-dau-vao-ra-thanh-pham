@@ -173,14 +173,37 @@
 /* Ô nhập việc lever 1 */
 .tk-add-box { padding: 8px 14px 12px; border-bottom: 1px solid var(--tk-border); }
 
+.tk-add-input-wrap { position: relative; }
+
 .tk-add-input {
     width: 100%;
     border: 1px solid var(--tk-blue);
     border-radius: 8px;
-    padding: 9px 11px;
+    padding: 9px 54px 9px 11px;
     font-size: 14px;
     outline: none;
+    box-sizing: border-box;
 }
+
+.tk-add-submit {
+    position: absolute;
+    right: 5px;
+    top: 50%;
+    transform: translateY(-50%);
+    background: var(--tk-blue);
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    padding: 5px 10px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    line-height: 1.4;
+    white-space: nowrap;
+}
+
+.tk-add-submit:hover { background: var(--tk-blue-dark); }
+.tk-add-submit:active { opacity: .85; }
 
 /* Nhắc hẹn KHÔNG còn đặt lúc thêm việc — dời sang chuông trên .tk-item-row (chỉ hiện khi hover). */
 .tk-add-cancel {

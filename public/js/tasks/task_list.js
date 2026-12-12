@@ -205,6 +205,15 @@
             openAddBox(card);
             return;
         }
+        if (e.target.closest('.tk-add-submit')) {
+            var inp = card.querySelector('.tk-add-input');
+            var content = inp.value.trim();
+            if (!content) { inp.focus(); return; }
+            addLever1(card, content);
+            inp.value = '';
+            inp.focus();
+            return;
+        }
         if (e.target.closest('.tk-add-cancel')) {
             closeAddBox(card);
             return;

@@ -55,7 +55,10 @@
 
             <!-- Ô nhập việc lever 1 (ẩn cho tới khi bấm "Thêm việc cần làm") -->
             <div class="tk-add-box" hidden>
-                <input type="text" class="tk-add-input" placeholder="Nhập việc cần làm rồi Enter…" maxlength="500">
+                <div class="tk-add-input-wrap">
+                    <input type="text" class="tk-add-input" placeholder="Nhập việc cần làm…" maxlength="500">
+                    <button type="button" class="tk-add-submit">Thêm</button>
+                </div>
                 <button type="button" class="tk-add-cancel">Hủy</button>
             </div>
 
