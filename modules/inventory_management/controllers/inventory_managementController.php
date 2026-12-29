@@ -11,6 +11,7 @@ if (!function_exists('__im_intelephense_hint_stub')) {
 
 require_once __DIR__ . '/../../../libraries/warehouse_receipt_invoices.php';
 require_once __DIR__ . '/../../../libraries/print_settings.php';
+require_once __DIR__ . '/../../../libraries/production_output_log.php';
 
 function construct()
 {
@@ -93,7 +94,9 @@ function remove_day_productAction()
     }
     if ($date === '') $date = date('Y-m-d');
 
+    $pol_sum = pol_day_sums([$pid], $date, 'fg_receipt_production');   // tổng SL sắp bị gỡ (cho nhật ký)
     $res_rdp = im_remove_day_product($pid, $date);
+    if (!empty($res_rdp['success'])) pol_log_removed_day($pid, $date, $pol_sum[$pid] ?? 0, $source);
     // Gỡ 1 sản phẩm khỏi ngày → giá vốn của ngày đó phải dựng lại (bớt đi sản phẩm này).
     // Chỉ chạy cho nguồn 'dashboard'; bên investment_products người dùng đang thao tác tay.
     if ($source === 'dashboard') {
@@ -183,12 +186,14 @@ function record_stockAction()
     /* GHI ĐÈ (anh Sáu chốt 11/8/2026): người dùng đã bấm "Ghi đè" ở hộp cảnh báo trùng.
        Dọn sạch bản ghi CŨ của các sản phẩm trong ngày TRƯỚC khi ghi, để số mới THAY THẾ số cũ
        thay vì cộng thêm một bản ghi thứ hai. */
+    $pol_prev = [];   // [product_id => tổng SL cũ trong ngày] — chỉ có khi "Ghi đè" (cho nhật ký)
     if (!empty($_POST['overwrite'])) {
         $pids = [];
         foreach ($items as $it) {
             $p = (int) ($it['product_id'] ?? 0);
             if ($p > 0) $pids[$p] = $p;
         }
+        $pol_prev = pol_day_sums(array_values($pids), $ca !== null ? $ca : date('Y-m-d'), $type_import);
         im_overwrite_clear_previous(array_values($pids), $ca !== null ? $ca : date('Y-m-d'), $type_import);
     }
 
@@ -205,6 +210,9 @@ function record_stockAction()
         if ($si_id > 0) {
             $count++;
             $recorded[$pid] = ($recorded[$pid] ?? 0) + $qty;
+            $pol_before = isset($pol_prev[$pid]) ? (float) $pol_prev[$pid] : null;
+            unset($pol_prev[$pid]);   // chỉ dòng ĐẦU của sản phẩm mang số cũ; dòng sau là thêm bình thường
+            pol_log_created($type_import, $si_id, $pol_before);
             if ($first_si_id === 0) $first_si_id = $si_id;
             if ($type_import === 'other_receipt') {
                 $sum_total += $qty * im_compute_product_cost_per_unit($pid);
@@ -388,6 +396,7 @@ function edit_batch_stockAction()
         $iid = (int) ($it['import_id'] ?? 0);
         if ($iid > 0) $iid_list[] = $iid;
     }
+    $pol_before = pol_snapshot_imports($iid_list);   // ảnh chụp TRƯỚC khi sửa, để nhật ký so trước → sau
     if ($iid_list) {
         $rows_old = db_fetch_array(
             "SELECT DISTINCT DATE(created_at) AS d FROM stock_imports WHERE id IN (" . implode(',', $iid_list) . ")"
@@ -415,6 +424,8 @@ function edit_batch_stockAction()
             }
         }
     }
+
+    pol_log_edits($pol_before, $import_ids, $scope ?: 'fg_receipt_production');
 
     // other_receipt: đồng bộ lại 2 dòng bút toán cho batch (user có thể override
     // account_code/amount qua form GHI BÚT TOÁN KẾ TOÁN).
@@ -465,7 +476,9 @@ function delete_batch_stockAction()
         im_delete_other_receipt_transactions($import_ids);
     }
 
+    $pol_items = im_get_batch($group_key, $scope);   // chụp các dòng của phiếu TRƯỚC khi xoá (cho nhật ký)
     $removed = im_delete_batch($group_key, $scope);
+    if ($removed > 0) pol_log_deleted($pol_items, $group_key, $scope ?: 'fg_receipt_production');
     // Xoá cả phiếu sản lượng → dựng lại giá vốn của ngày đó từ phần sản lượng CÒN LẠI
     // (ngày có thể còn phiếu khác). Không còn gì thì iac_sync_date chỉ xoá batch giá vốn cũ.
     iac_after_production_change($scope ?: 'fg_receipt_production', [$group_key]);
@@ -475,6 +488,50 @@ function delete_batch_stockAction()
         'removed' => $removed,
         'history' => im_get_recent_batches(im_history_limit($scope), $scope),
     ]);
+    exit;
+}
+
+/**
+ * JSON: NHẬT KÝ CHI TIẾT của view "Nhập sản lượng sản xuất" (nút cạnh tiêu đề "Lịch sử").
+ * Ai thêm / sửa / xoá, lúc nào, sản phẩm nào, số lượng trước → sau (libraries/production_output_log.php).
+ * GET: act ('' tất cả | create | edit | delete), page (từ 1), limit (≤100, mặc định 20).
+ * Trả: items của trang đó + total (tổng dòng khớp bộ lọc) + page + pages.
+ * QUYỀN: action này KHÔNG nằm trong danh mục view nên router cho mọi người đã đăng nhập đi qua —
+ * phải tự chặn ở đây: chỉ admin hoặc người được gán view "Nhập sản lượng sản xuất".
+ */
+function activity_logAction()
+{
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+
+    $user = permission_current_user();
+    $allowed = false;
+    if ($user) {
+        if (permission_is_admin($user)) {
+            $allowed = true;
+        } else {
+            $view = permission_find_view('inventory_management', 'inventory_management', 'dashboard');
+            $allowed = $view && permission_user_has_view((int) $user['id'], (int) $view['id']);
+        }
+    }
+    if (!$allowed) {
+        http_response_code(403);
+        echo json_encode(['ok' => false, 'message' => 'Bạn không có quyền xem nhật ký này.'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    $act = (string) ($_GET['act'] ?? '');
+    if (!in_array($act, ['', 'create', 'edit', 'delete'], true)) $act = '';
+    $res = pol_list(POL_TYPE, $act, (int) ($_GET['page'] ?? 1), (int) ($_GET['limit'] ?? 20));
+    echo json_encode([
+        'ok'       => true,
+        'today'    => date('Y-m-d'),
+        'items'    => $res['items'],
+        'total'    => $res['total'],
+        'page'     => $res['page'],
+        'pages'    => $res['pages'],
+        'per_page' => $res['per_page'],
+    ], JSON_UNESCAPED_UNICODE);
     exit;
 }
 

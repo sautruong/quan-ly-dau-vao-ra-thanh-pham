@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="<?php echo asset_ver('public/css/all.css'); ?>">
     <link rel="stylesheet" href="<?php echo asset_ver('public/css/global.css'); ?>">
     <link rel="stylesheet" href="<?php echo asset_ver('public/css/inventory_management/dashboard.css'); ?>">
+    <link rel="stylesheet" href="<?php echo asset_ver('public/css/inventory_management/activity_log.css'); ?>">
 
     <link rel="stylesheet" href="<?php echo asset_ver('public/css/shared/app_shell.css'); ?>">
     <link rel="stylesheet" href="<?php echo asset_ver('public/css/shared/datetime_picker.css'); ?>">
@@ -104,6 +105,9 @@
             <div class="history-bar">
                 <div class="history">
                     <p><span class="history-icon"><i class="fa-solid fa-clock-rotate-left"></i></span>Lịch sử</p>
+                    <button type="button" class="act-log-btn" id="act-log-open" aria-haspopup="dialog" aria-controls="actlog" aria-label="Nhật ký chi tiết" title="Nhật ký chi tiết">
+                        <span class="act-log-ico"><i class="fa-solid fa-list-check"></i></span><span>Nhật ký</span>
+                    </button>
                 </div>
                 <div class="history-filter" id="history-filter">
                 <div class="hf-group hf-daterange">
@@ -153,6 +157,36 @@
         </div>
 
     </div>
+    <!-- NHẬT KÝ CHI TIẾT: màn toàn màn hình, ✕ ở góc trên trái để đóng -->
+    <div class="actlog" id="actlog" role="dialog" aria-modal="true" aria-label="Nhật ký chi tiết" tabindex="-1" hidden>
+        <div class="actlog-top">
+            <button type="button" class="actlog-close" id="actlog-close" aria-label="Đóng nhật ký">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+            <div class="actlog-title">
+                <strong>Nhật ký chi tiết</strong>
+                <small>Nhập sản lượng sản xuất</small>
+            </div>
+            <button type="button" class="actlog-refresh" id="actlog-refresh" aria-label="Tải lại" title="Tải lại">
+                <i class="fa-solid fa-arrows-rotate"></i>
+            </button>
+        </div>
+        <div class="actlog-filters" role="group" aria-label="Lọc theo hoạt động">
+            <button type="button" class="actlog-chip" data-act="" aria-pressed="true">Tất cả</button>
+            <button type="button" class="actlog-chip" data-act="create" aria-pressed="false">Thêm</button>
+            <button type="button" class="actlog-chip" data-act="edit" aria-pressed="false">Sửa</button>
+            <button type="button" class="actlog-chip" data-act="delete" aria-pressed="false">Xoá</button>
+        </div>
+        <div class="actlog-body">
+            <div class="actlog-inner">
+                <div id="actlog-list"></div>
+            </div>
+        </div>
+        <nav class="actlog-foot" id="actlog-pager" aria-label="Phân trang nhật ký" hidden>
+            <div class="actlog-pg-info" id="actlog-pg-info"></div>
+            <div class="actlog-pg-btns" id="actlog-pg-btns"></div>
+        </nav>
+    </div>
     <script>
         window.INVENTORY_CONFIG = {
             baseUrl: '?mod=inventory_management&controllers=inventory_management&action='
@@ -164,6 +198,7 @@
         };
     </script>
     <script src="<?php echo asset_ver('public/js/inventory_management/dashboard.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/inventory_management/activity_log.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/shared/check_database.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/shared/datetime_picker.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/shared/app_shell.js'); ?>"></script>

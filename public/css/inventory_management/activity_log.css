@@ -1,0 +1,332 @@
+/* =====================================================================
+   NHẬT KÝ CHI TIẾT — view Nhập sản lượng sản xuất
+   Nút cạnh tiêu đề "Lịch sử" + màn xem TOÀN MÀN HÌNH (thiết kế cho điện thoại trước,
+   máy tính chỉ giới hạn bề rộng cột nội dung cho dễ đọc). Class tiền tố .actlog / .al-
+   ===================================================================== */
+
+/* ---- Nút mở "Nhật ký": KHÔNG nền cả nút, chỉ icon có nền tròn (như icon "Lịch sử"); canh phải hàng tiêu đề ----
+   Nút nằm trong .history (cùng khối với tiêu đề); .history chiếm CẢ HÀNG (flex-basis 100%) và dàn 2 đầu (space-between sẵn có)
+   → tiêu đề sát trái, nút sát phải ở mọi bề rộng. Bộ lọc xuống hàng dưới (điện thoại vốn đã ẩn bộ lọc). */
+.act-log-btn {
+    display: inline-flex;
+    align-items: center;
+    align-self: center;
+    gap: 8px;
+    min-height: 36px;
+    margin: 0;
+    padding: 0 2px 0 6px;
+    border: 0;
+    background: transparent;
+    color: #15803d;
+    font-family: inherit;
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+.act-log-ico {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: #d1fae5;
+    color: #15803d;
+    font-size: 13px;
+    transition: background-color .15s ease;
+}
+.act-log-btn:hover { color: #166534; }
+.act-log-btn:hover .act-log-ico { background: #a7f3d0; }
+.act-log-btn:active .act-log-ico { background: #86efac; }
+.act-log-btn:focus { outline: none; }
+.act-log-btn:focus-visible .act-log-ico { outline: 2px solid #15803d; outline-offset: 2px; }
+.history-bar .history { flex: 1 1 100%; }
+/* ---- Màn xem toàn màn hình ---- */
+html.actlog-lock, html.actlog-lock body { overflow: hidden; }
+
+.actlog[hidden] { display: none; }
+.actlog {
+    position: fixed;
+    inset: 0;
+    z-index: 100010;                 /* trên cả bong bóng chat (99990) */
+    display: flex;
+    flex-direction: column;
+    background: #f3f4f6;
+    color: #111827;
+    overscroll-behavior: contain;
+    font-family: inherit;
+}
+
+/* viền focus: chỉ hiện khi dùng bàn phím, kiểu gọn — không để viền đen mặc định của trình duyệt */
+.actlog:focus { outline: none; }
+.actlog button:focus { outline: none; }
+.actlog button:focus-visible { outline: 2px solid #15803d; outline-offset: 2px; }
+
+.actlog-top {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: calc(env(safe-area-inset-top, 0px) + 6px) 6px 6px;
+    background: #fff;
+    border-bottom: 1px solid #e5e7eb;
+}
+.actlog-close, .actlog-refresh {
+    flex: 0 0 auto;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: #111827;
+    font-size: 20px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+.actlog-refresh { font-size: 16px; color: #4b5563; }
+.actlog-close:active, .actlog-refresh:active { background: #f3f4f6; }
+.actlog-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    line-height: 1.25;
+}
+.actlog-title strong { font-size: 17px; font-weight: 700; }
+.actlog-title small {
+    font-size: 12px;
+    color: #6b7280;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.actlog-filters {
+    flex: 0 0 auto;
+    display: flex;
+    gap: 8px;
+    padding: 10px 12px;
+    background: #fff;
+    border-bottom: 1px solid #e5e7eb;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+.actlog-filters::-webkit-scrollbar { display: none; }
+.actlog-chip {
+    flex: 0 0 auto;
+    height: 36px;
+    padding: 0 16px;
+    border: 1px solid #d1d5db;
+    border-radius: 999px;
+    background: #fff;
+    color: #374151;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+.actlog-chip[aria-pressed="true"] { background: #15803d; border-color: #15803d; color: #fff; }
+
+.actlog-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 0 12px calc(env(safe-area-inset-bottom, 0px) + 28px);
+}
+.actlog-inner { max-width: 720px; margin: 0 auto; }
+
+/* tiêu đề ngày dính đầu khi cuộn */
+.actlog-day {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    margin: 0 -12px;
+    padding: 12px 12px 6px;
+    background: #f3f4f6;
+    font-size: 13px;
+    font-weight: 700;
+    color: #4b5563;
+}
+
+.actlog-card {
+    margin: 0 0 10px;
+    padding: 12px;
+    background: #fff;
+    border: 1px solid #e5e7eb;
+    border-radius: 14px;
+}
+.al-head { display: flex; align-items: center; gap: 10px; }
+.al-av {
+    flex: 0 0 32px;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    color: #fff;
+    font-size: 13px;
+    font-weight: 700;
+}
+.al-av img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.al-who {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.al-time {
+    flex: 0 0 auto;
+    font-size: 12px;
+    color: #6b7280;
+    font-variant-numeric: tabular-nums;
+}
+
+/* hàng 2: hành động (trái) — Phiếu <ngày giờ ghi> (phải) · hàng 3: sản phẩm (trái) — số lượng (phải) */
+.al-row { display: flex; align-items: center; gap: 4px 12px; margin-top: 10px; }
+.al-row-main { align-items: baseline; flex-wrap: wrap; margin-top: 8px; }
+.al-chip {
+    flex: 0 0 auto;
+    padding: 3px 8px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: .3px;
+    text-transform: uppercase;
+    background: #e5e7eb;
+    color: #374151;
+}
+.al-chip.create    { background: #dcfce7; color: #166534; }
+.al-chip.overwrite { background: #ede9fe; color: #5b21b6; }
+.al-chip.edit      { background: #fef3c7; color: #92400e; }
+.al-chip.delete    { background: #fee2e2; color: #991b1b; }
+.al-chip.remove    { background: #e5e7eb; color: #374151; }
+.al-slip .al-k { margin-right: 0; }
+.al-slip {
+    flex: 0 1 auto;
+    margin-left: auto;
+    font-size: 13px;
+    color: #374151;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+.al-prod {
+    flex: 1 1 150px;
+    min-width: 0;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+}
+
+.al-qty {
+    flex: 0 0 auto;
+    margin-left: auto;          /* canh phải; xuống dòng vẫn nằm sát mép phải */
+    text-align: right;
+    white-space: nowrap;
+    font-size: 18px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+}
+.al-qty small { font-size: 12px; font-weight: 600; color: #6b7280; }
+.al-qty.is-up   { color: #15803d; }
+.al-qty.is-down { color: #b91c1c; }
+.al-old { color: #9ca3af; text-decoration: line-through; text-decoration-thickness: 1px; }
+.al-arrow { margin: 0 2px; color: #9ca3af; font-weight: 600; }
+.al-delta {
+    margin-left: 4px;
+    padding: 1px 8px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+    vertical-align: 2px;
+}
+.al-delta.up   { background: #dcfce7; color: #166534; }
+.al-delta.down { background: #fee2e2; color: #991b1b; }
+.al-same { margin-left: 4px; font-size: 12px; font-weight: 500; color: #6b7280; }
+
+.al-sub { margin-top: 6px; font-size: 13px; line-height: 1.45; color: #4b5563; overflow-wrap: anywhere; }
+.al-k { color: #6b7280; font-weight: 600; margin-right: 4px; }
+
+.actlog-empty, .actlog-error {
+    padding: 56px 16px;
+    text-align: center;
+    color: #6b7280;
+    font-size: 14px;
+}
+.actlog-empty i { display: block; margin-bottom: 10px; font-size: 32px; color: #d1d5db; }
+.actlog-empty p, .actlog-error p { margin: 0 0 6px; }
+.actlog-empty small { display: block; max-width: 260px; margin: 0 auto; line-height: 1.4; color: #9ca3af; }
+.actlog-retry {
+    height: 40px;
+    margin-top: 10px;
+    padding: 0 20px;
+    border: 1px solid #d1d5db;
+    border-radius: 12px;
+    background: #fff;
+    color: #111827;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.actlog-list.is-loading, #actlog-list.is-loading { opacity: .45; pointer-events: none; transition: opacity .12s ease; }
+
+/* ---- Thanh phân trang ở chân màn hình (luôn thấy, không phải cuộn hết trang mới tới) ---- */
+.actlog-foot {
+    flex: 0 0 auto;
+    padding: 8px 8px calc(env(safe-area-inset-bottom, 0px) + 8px);
+    background: #fff;
+    border-top: 1px solid #e5e7eb;
+    text-align: center;
+}
+.actlog-foot[hidden] { display: none; }
+.actlog-pg-info { margin-bottom: 6px; font-size: 12px; color: #6b7280; font-variant-numeric: tabular-nums; }
+.actlog-pg-btns { display: flex; align-items: center; justify-content: center; gap: 4px; }
+.pg-btn {
+    flex: 0 0 auto;
+    min-width: 38px;
+    height: 38px;
+    padding: 0 8px;
+    border: 1px solid #d1d5db;
+    border-radius: 10px;
+    background: #fff;
+    color: #374151;
+    font-size: 14px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+.pg-btn:active:not([disabled]) { background: #f3f4f6; }
+.pg-btn.is-on { background: #15803d; border-color: #15803d; color: #fff; cursor: default; }
+.pg-btn[disabled] { opacity: .4; cursor: not-allowed; }
+.pg-nav { font-size: 12px; }
+.pg-dots { flex: 0 0 auto; min-width: 16px; color: #9ca3af; font-weight: 700; }
+@media (max-width: 360px) {
+    .actlog-pg-btns { gap: 2px; }
+    .pg-btn { min-width: 32px; height: 36px; padding: 0 4px; }
+    .pg-dots { min-width: 12px; }
+}
+@media (min-width: 769px) {
+    .actlog-body { padding-left: 24px; padding-right: 24px; }
+    .actlog-day { margin: 0 -24px; padding: 14px 24px 6px; }
+    .actlog-card { padding: 14px 16px; }
+    .actlog-filters { padding-left: 24px; padding-right: 24px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .actlog:not([hidden]) { animation: actlog-in .16s ease-out; }
+}
+@keyframes actlog-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
