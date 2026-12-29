@@ -36,6 +36,7 @@
     const $dateTime  = document.getElementById('record-datetime');
     const $totalCost = document.querySelector('#total-list .total-list-value-cost');
     const $totalVal  = document.querySelector('#total-list-value .total-list-value-amount');
+    const $totalCount = document.querySelector('#total-count .total-count-number');
 
     // ---------- Journal Entry (form GHI BÚT TOÁN KẾ TOÁN) ----------
     const JE_DEFAULTS = { debit: '155', credit: '152' };
@@ -612,11 +613,13 @@
 
     function recomputeGrandTotals() {
         let totalCost = 0, totalValue = 0;
-        $list.querySelectorAll('.product-item').forEach($p => {
+        const $products = $list.querySelectorAll('.product-item'); // mỗi sản phẩm của ngày = 1 thẻ
+        $products.forEach($p => {
             const totals = $p.querySelectorAll('.sub-total .total p');
             if (totals[0]) totalCost  += parseMoney(totals[0].textContent);
             if (totals[1]) totalValue += parseMoney(totals[1].textContent);
         });
+        if ($totalCount) $totalCount.textContent = $products.length;
         if ($totalCost) $totalCost.textContent = formatMoney(totalCost);
         if ($totalVal)  $totalVal.textContent  = formatMoney(totalValue);
         jeSyncAmountFromTotals();

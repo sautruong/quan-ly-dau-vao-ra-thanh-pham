@@ -862,18 +862,26 @@ textarea.input-material-name {
 
 /* ============================================
    GRAND TOTALS (toàn list)
-   - total-list + total-list-value gom chung 1 cụm, rộng vừa nội dung, canh PHẢI.
+   - total-count (số SP) đứng bên trái, cùng hàng với total-list.
+   - total-list + total-list-value chung 1 cột (bằng bề rộng), cả cụm canh PHẢI.
    ============================================ */
 .total-wrap {
     align-self: flex-end;          /* .content là flex-column -> đẩy cụm sang phải */
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;          /* 2 dòng tổng bằng nhau theo dòng rộng nhất */
+    display: grid;
+    grid-template-columns: auto auto;
+    grid-template-areas:
+        "count cost"
+        ".     value";
     gap: 10px;
     width: fit-content;
     max-width: 100%;
 }
 
+.total-count { grid-area: count; }
+.total-list { grid-area: cost; }
+.total-list-value { grid-area: value; }
+
+.total-count,
 .total-list,
 .total-list-value {
     width: auto;
@@ -887,6 +895,13 @@ textarea.input-material-name {
     margin-bottom: 0;
 }
 
+.total-count {
+    background: var(--color-white);
+    border: 1.5px solid var(--color-gray-300, #d1d5db);
+    margin-top: 4px;
+    gap: 12px;
+}
+
 .total-list {
     background: linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%);
     border: 1.5px solid var(--color-green);
@@ -898,12 +913,20 @@ textarea.input-material-name {
     border: 1.5px solid #1a85cc;
 }
 
+.total-count p,
 .total-list p,
 .total-list-value p {
     margin: 0;
     font-size: 18px;
     font-weight: 700;
     letter-spacing: 0.3px;
+    white-space: nowrap;
+}
+
+.total-count p { color: var(--color-gray-700, #374151); }
+.total-count .total-count-number {
+    color: var(--color-gray-900, #111827);
+    font-size: 22px;
 }
 
 .total-list p:first-child {
@@ -1122,24 +1145,45 @@ textarea.input-material-name {
         text-align: center;
     }
 
-    /* ----- Grand totals: label 1 dòng, tiền dòng dưới canh giữa ----- */
+    /* ----- Grand totals: label 1 dòng, số dòng dưới canh giữa.
+       Hàng 1: [Tổng sản phẩm][Tổng vốn], hàng 2: Giá trị hàng hóa trải hết ngang. ----- */
     .total-wrap {
         width: 100%;
         align-self: auto;
+        grid-template-columns: auto minmax(0, 1fr);
+        grid-template-areas:
+            "count cost"
+            "value value";
     }
+    .total-count,
     .total-list,
     .total-list-value {
         width: 100%;
         flex-direction: column;
+        justify-content: center;
         align-items: center;
         gap: 2px;
-        padding: 12px 16px;
+        padding: 12px 10px;
         text-align: center;
     }
+    .total-count p,
     .total-list p,
     .total-list-value p,
+    .total-count .total-count-number,
     .total-list .total-list-value-cost,
     .total-list-value .total-list-value-amount {
         font-size: 15px;
+        letter-spacing: 0;
     }
+}
+
+/* Máy rất hẹp (320px): 2 ô chung hàng phải thu chữ mới không tràn. */
+@media (max-width: 360px) {
+    .total-wrap { gap: 8px; }
+    .total-count,
+    .total-list { padding: 10px 6px; }
+    .total-count p,
+    .total-list p,
+    .total-count .total-count-number,
+    .total-list .total-list-value-cost { font-size: 13px; }
 }

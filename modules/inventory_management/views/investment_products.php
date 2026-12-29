@@ -96,6 +96,10 @@
             <ul class="list-product" id="list-product"></ul>
 
             <div class="total-wrap">
+                <div class="total-count" id="total-count">
+                    <p>Tổng sản phẩm:</p>
+                    <p class="total-count-number">0</p>
+                </div>
                 <div class="total-list" id="total-list">
                     <p>Tổng vốn sản xuất:</p>
                     <p class="total-list-value-cost">0 đ</p>
