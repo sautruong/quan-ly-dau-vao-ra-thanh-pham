@@ -10,6 +10,7 @@
  * ĐỒNG BỘ 2 CHIỀU VỚI "NHẬP MUA HÀNG HÓA" (kind = 'purchase'):
  *   Hai bên nối với nhau THEO NGÀY + NHÀ CUNG CẤP, không có khoá ngoại cứng:
  *     · phiếu ảnh (ngày D, NCC S)  <->  các phiếu nhập mua stock_import_invoices có DATE(created_at)=D và supplier_id=S.
+ *     · Cùng (D, S) có NHIỀU phiếu ảnh thì mỗi phiếu ảnh nhận phiếu nhập theo thứ tự lập (xem pph_split_receipts).
  *   Vì vậy chụp ảnh TRƯỚC khi nhập phiếu vẫn được: lúc phiếu nhập mua ra đời, nó tự "thấy" ảnh (không ai phải bấm nối),
  *   và mô tả tự đổi từ dạng "chỉ có NCC" sang dạng "có tên hàng + số lượng".
  *   · Chiều phiếu ảnh -> phiếu nhập: pph_receipt_extra_files() — ô "Copy HDMH" của phiếu nhập hiện thêm ảnh của phiếu ảnh.
@@ -566,6 +567,24 @@ if (!function_exists('pph_ensure_tables')) {
         return $rows;
     }
 
+    /**
+     * CHIA các phiếu nhập mua cho các phiếu ảnh của CÙNG (ngày, NCC) theo THỨ TỰ lập: phiếu ảnh thứ 1 <-> phiếu nhập thứ 1,
+     * thứ 2 <-> thứ 2… (user 11/12/2026: một NCC giao 2 phiếu trong ngày thì mỗi phiếu ảnh phải diễn giải đúng phiếu của nó,
+     * trước đó cả hai cùng cộng gộp). Phiếu nhập DƯ dồn vào phiếu ảnh cuối — nên chỉ có 1 phiếu ảnh thì nó nhận tất cả;
+     * phiếu ảnh DƯ thì chưa có phiếu nhập (diễn giải chỉ có tên NCC, nhập thêm phiếu là tự có).
+     * Hai mảng id đều đã xếp tăng dần. Trả [ticket_id => [invoice_id, ...]].
+     */
+    function pph_split_receipts(array $ticket_ids, array $invoice_ids)
+    {
+        $ticket_ids = array_values($ticket_ids);
+        $out = [];
+        foreach ($ticket_ids as $t) $out[(int) $t] = [];
+        $last = count($ticket_ids) - 1;
+        if ($last < 0) return $out;
+        foreach (array_values($invoice_ids) as $i => $inv) $out[(int) $ticket_ids[min($i, $last)]][] = (int) $inv;
+        return $out;
+    }
+
     function pph_fmt_qty($q)
     {
         $s = number_format((float) $q, 2, ',', '');
@@ -645,8 +664,8 @@ if (!function_exists('pph_ensure_tables')) {
 
     /**
      * Chiều phiếu nhập -> phiếu ảnh. Gọi sau khi HDMH của phiếu nhập $invoice_id vừa được lưu ($saved = các dòng
-     * wri_save_uploaded_files()['saved']): tạo (hoặc dùng lại phiếu mới nhất của) phiếu ảnh cùng NGÀY + NCC của phiếu nhập
-     * và ghi tham chiếu tới từng HDMH. KHÔNG làm hỏng việc lưu HDMH nếu có lỗi — người gọi phải bọc try/catch.
+     * wri_save_uploaded_files()['saved']): tìm phiếu ảnh cùng NGÀY + NCC được chia đúng phiếu nhập này (chưa có phiếu ảnh nào
+     * thì tạo) và ghi tham chiếu tới từng HDMH. KHÔNG làm hỏng việc lưu HDMH nếu có lỗi — người gọi phải bọc try/catch.
      */
     function pph_sync_from_receipt($invoice_id, array $saved, $user_id)
     {
@@ -658,11 +677,18 @@ if (!function_exists('pph_ensure_tables')) {
         $date = date('Y-m-d', strtotime((string) $inv['created_at']));
         $sid  = (int) $inv['supplier_id'];
 
-        // Phiếu ảnh SỚM NHẤT của (ngày, NCC): cùng quy tắc với pph_build() — HDMH chưa tham chiếu cũng chỉ hiện ở phiếu sớm nhất,
-        // nên gắn vào đúng phiếu đó thì ảnh không nhảy từ phiếu này sang phiếu khác khi có thêm phiếu cùng ngày.
-        $t = db_fetch_row("SELECT id FROM pph_tickets WHERE kind = 'purchase' AND ticket_date = '" . escape_string($date)
-            . "' AND supplier_id = $sid ORDER BY id ASC LIMIT 1");
-        $tid = $t ? (int) $t['id'] : pph_ticket_create('purchase', $date, $sid, (int) $user_id);
+        // Cùng quy tắc chia với pph_build() (pph_split_receipts) để hóa đơn nằm chung phiếu ảnh với phần diễn giải của nó.
+        $tids = array_map('intval', array_column(db_fetch_array("SELECT id FROM pph_tickets WHERE kind = 'purchase' AND ticket_date = '"
+            . escape_string($date) . "' AND supplier_id = $sid ORDER BY id ASC") ?: [], 'id'));
+        if ($tids) {
+            $tid = $tids[0];
+            $invoices = array_values(array_unique(array_map('intval', array_column(pph_receipts_for($date, $sid), 'id'))));
+            foreach (pph_split_receipts($tids, $invoices) as $t => $own) {
+                if (in_array($invoice_id, $own, true)) { $tid = $t; break; }
+            }
+        } else {
+            $tid = pph_ticket_create('purchase', $date, $sid, (int) $user_id);
+        }
         if ($tid <= 0) return 0;
 
         $n = 0;
@@ -831,11 +857,10 @@ if (!function_exists('pph_ensure_tables')) {
             ];
         }
 
-        // --- chỉ với purchase: phiếu nhập mua khớp ngày + NCC (mô tả + HDMH chưa được tham chiếu)
-        $receipts = [];      // "date|sid" => [invoice rows]
-        $items    = [];      // "date|sid" => [item rows]
-        $wri_free = [];      // "date|sid" => [wri rows chưa ai tham chiếu]
-        $first_of = [];      // "date|sid" => id phiếu ảnh sớm nhất (nơi hiện HDMH chưa tham chiếu)
+        // --- chỉ với purchase: phiếu nhập mua khớp ngày + NCC, CHIA cho từng phiếu ảnh (mô tả + HDMH chưa được tham chiếu)
+        $mine     = [];      // ticket_id => [invoice_id, ...] phiếu nhập mua thuộc phiếu ảnh này (pph_split_receipts)
+        $items    = [];      // invoice_id => [item rows]
+        $wri_free = [];      // invoice_id => [wri rows chưa ai tham chiếu]
         if ($kind === 'purchase') {
             $dates = []; $sids = [];
             foreach ($rows as $r) {
@@ -848,35 +873,38 @@ if (!function_exists('pph_ensure_tables')) {
                        FROM stock_import_invoices i LEFT JOIN warehouse_receipts w ON w.import_invoice_id = i.id
                       WHERE i.supplier_id IN (" . implode(',', array_keys($sids)) . ") AND DATE(i.created_at) IN ($dq)
                       ORDER BY i.id ASC") ?: [];
-                $inv_key = []; $wr_key = [];
+                $inv_of = [];      // "date|sid" => [invoice_id => true] (theo thứ tự id)
+                $wr_inv = [];      // wr_id => invoice_id
+                $all_inv = [];     // invoice_id => true
                 foreach ($invs as $i) {
-                    $k = $i['d'] . '|' . (int) $i['supplier_id'];
-                    $receipts[$k][] = $i;
-                    $inv_key[(int) $i['id']] = $k;
-                    if ((int) $i['wr_id'] > 0) $wr_key[(int) $i['wr_id']] = $k;
+                    $inv_of[$i['d'] . '|' . (int) $i['supplier_id']][(int) $i['id']] = true;
+                    $all_inv[(int) $i['id']] = true;
+                    if ((int) $i['wr_id'] > 0) $wr_inv[(int) $i['wr_id']] = (int) $i['id'];
                 }
-                if ($inv_key) {
-                    foreach (pph_receipt_items(array_keys($inv_key)) as $it) {
-                        $items[$inv_key[(int) $it['import_invoice_id']]][] = $it;
+                if ($all_inv) {
+                    foreach (pph_receipt_items(array_keys($all_inv)) as $it) {
+                        $items[(int) $it['import_invoice_id']][] = $it;
                     }
                 }
-                if ($wr_key) {
+                if ($wr_inv) {
                     $refd = [];
                     foreach (db_fetch_array("SELECT wri_id FROM pph_files WHERE wri_id IS NOT NULL") ?: [] as $x) $refd[(int) $x['wri_id']] = true;
                     foreach (db_fetch_array(
                         "SELECT id, wr_id, file_url, created_at FROM warehouse_receipt_invoices
-                          WHERE type = 'purchase_invoice' AND wr_id IN (" . implode(',', array_keys($wr_key)) . ") ORDER BY id ASC") ?: [] as $w) {
+                          WHERE type = 'purchase_invoice' AND wr_id IN (" . implode(',', array_keys($wr_inv)) . ") ORDER BY id ASC") ?: [] as $w) {
                         if (isset($refd[(int) $w['id']])) continue;
-                        $wri_free[$wr_key[(int) $w['wr_id']]][] = $w;
+                        $wri_free[$wr_inv[(int) $w['wr_id']]][] = $w;
                     }
                 }
-                // phiếu ảnh sớm nhất của từng (ngày, NCC) — TOÀN BỘ, không chỉ trong trang đang xem
+                // mọi phiếu ảnh của từng (ngày, NCC) — TOÀN BỘ, không chỉ trong trang đang xem — rồi chia phiếu nhập cho chúng
+                $tk_of = [];
                 foreach (db_fetch_array(
-                    "SELECT ticket_date AS d, supplier_id, MIN(id) AS first_id FROM pph_tickets
+                    "SELECT id, ticket_date, supplier_id FROM pph_tickets
                       WHERE kind = 'purchase' AND supplier_id IN (" . implode(',', array_keys($sids)) . ") AND ticket_date IN ($dq)
-                      GROUP BY ticket_date, supplier_id") ?: [] as $x) {
-                    $first_of[$x['d'] . '|' . (int) $x['supplier_id']] = (int) $x['first_id'];
+                      ORDER BY id ASC") ?: [] as $x) {
+                    $tk_of[$x['ticket_date'] . '|' . (int) $x['supplier_id']][] = (int) $x['id'];
                 }
+                foreach ($tk_of as $k => $tids) $mine += pph_split_receipts($tids, array_keys($inv_of[$k] ?? []));
             }
         }
 
@@ -902,11 +930,12 @@ if (!function_exists('pph_ensure_tables')) {
         foreach ($rows as $r) {
             $tid = (int) $r['id'];
             $sid = (int) $r['supplier_id'];
-            $key = $r['ticket_date'] . '|' . $sid;
             $sup = $sid > 0 ? ($sups[$sid] ?? null) : null;
             $fl  = $files[$tid] ?? [];
-            if ($kind === 'purchase' && $sid > 0 && ($first_of[$key] ?? 0) === $tid) {
-                foreach ($wri_free[$key] ?? [] as $w) {
+            $its = [];                                   // dòng hàng của các phiếu nhập mua thuộc RIÊNG phiếu ảnh này
+            foreach ($mine[$tid] ?? [] as $iv) {         // chỉ có với purchase đã chọn NCC
+                foreach ($items[$iv] ?? [] as $it) $its[] = $it;
+                foreach ($wri_free[$iv] ?? [] as $w) {   // HDMH chưa tham chiếu: hiện cùng phiếu ảnh nhận phiếu nhập đó
                     $fl[] = ['key' => 'w' . (int) $w['id'], 'src' => 'wri', 'id' => (int) $w['id'],
                              'url' => (string) $w['file_url'], 'name' => basename((string) $w['file_url']),
                              'is_image' => pph_is_image_url($w['file_url']), 'from_receipt' => true];
@@ -922,8 +951,8 @@ if (!function_exists('pph_ensure_tables')) {
                 'supplier_id'    => $sid,
                 'supplier_name'  => $sup ? $sup['name'] : '',
                 'supplier_short' => $sup ? $sup['short'] : '',
-                'description'    => pph_make_description($kind, $r['ticket_date'], $sup ? $sup['name'] : '', $items[$key] ?? [], $c),
-                'has_receipt'    => !empty($receipts[$key]),
+                'description'    => pph_make_description($kind, $r['ticket_date'], $sup ? $sup['name'] : '', $its, $c),
+                'has_receipt'    => !empty($mine[$tid]),
                 'files'          => $fl,
                 'file_count'     => count($fl),
                 'cash_id'        => (int) $r['cash_id'],

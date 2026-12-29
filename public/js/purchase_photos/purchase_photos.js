@@ -549,13 +549,38 @@
         });
     }
 
+    /* ---- MÁY TÍNH: rê chuột vào ảnh nhỏ -> nút sao chép ĐÚNG tấm đó ---- */
+    // Không lồng được button trong button nên bọc ô ảnh + nút sao chép chung trong .pph-thw. Điện thoại không có rê chuột -> giữ nguyên ô ảnh.
+    function withCopy(thumb, f) {
+        if (!T.isDesk || !T.isDesk()) return thumb;
+        return '<span class="pph-thw">' + thumb
+             + '<button type="button" class="pph-cp" data-copy="' + esc(f.url) + '" title="Sao chép ảnh này" aria-label="Sao chép ảnh này"><i class="fa-regular fa-copy"></i></button></span>';
+    }
+    // Một chỗ bắt chung cho ảnh ở danh sách, hộp Xem và hộp Share (nút nằm CẠNH ô ảnh nên bấm vào không mở ảnh).
+    document.addEventListener('click', function (e) {
+        var b = e.target.closest ? e.target.closest('.pph-cp') : null;
+        if (!b || b.disabled) return;
+        e.preventDefault();
+        var icon = b.querySelector('i');
+        b.disabled = true;
+        T.copyImages([b.getAttribute('data-copy')]).then(function () {
+            T.toast('Đã sao chép ảnh — qua Zalo bấm Ctrl+V để dán.', 'ok', 2600);
+            b.classList.add('is-done');
+            icon.className = 'fa-solid fa-check';
+            clearTimeout(b._done);
+            b._done = setTimeout(function () { b.classList.remove('is-done'); icon.className = 'fa-regular fa-copy'; }, 1600);
+        }).catch(function (err) {
+            T.toast(err && err.message ? err.message : 'Không sao chép được ảnh.', 'err', 5200);
+        }).then(function () { b.disabled = false; });
+    });
+
     function thumbsHtml(t) {
         var imgs = t.files.filter(function (f) { return f.is_image; });
         var show = imgs.slice(0, 6);
         var more = t.files.length - show.length;
         var h = show.map(function (f) {
             var i = t.files.indexOf(f);
-            return '<button type="button" class="pph-th" data-act="gal" data-i="' + i + '"><img src="' + esc(f.url) + '" alt="" loading="lazy"></button>';
+            return withCopy('<button type="button" class="pph-th" data-act="gal" data-i="' + i + '"><img src="' + esc(f.url) + '" alt="" loading="lazy"></button>', f);
         }).join('');
         if (more > 0) h += '<button type="button" class="pph-th pph-th-more" data-act="gal" data-i="' + show.length + '">+' + more + '</button>';
         if (!t.files.length) h = '<span class="pph-muted">Chưa có ảnh</span>';
@@ -567,7 +592,7 @@
         if (t.kind === 'purchase') {
             n += t.has_receipt
                 ? '<span class="pph-badge pph-badge-ok" title="Đã có phiếu Nhập mua hàng hóa cùng ngày + nhà cung cấp"><i class="fa-solid fa-link"></i> Đã có phiếu nhập mua</span>'
-                : '<span class="pph-badge pph-badge-wait" title="Chưa có phiếu Nhập mua hàng hóa cùng ngày + nhà cung cấp"><i class="fa-regular fa-clock"></i> Chưa có phiếu nhập mua</span>';
+                : '<span class="pph-badge pph-badge-wait" title="Chưa có phiếu Nhập mua hàng hóa tương ứng (cùng ngày + nhà cung cấp)"><i class="fa-regular fa-clock"></i> Chưa có phiếu nhập mua</span>';
         } else {
             n += t.cash
                 ? '<span class="pph-badge pph-badge-ok" title="' + esc(t.cash.description) + '"><i class="fa-solid fa-link"></i> Đã liên kết thu chi · ' + money(t.cash.amount) + '</span>'
@@ -753,7 +778,7 @@
                 html:
                     '<div class="pph-sh-sec"><div class="pph-sh-h">Hình ảnh <small>(' + imgs.length + ')</small></div>'
                   +   '<div class="pph-sh-grid">' + imgs.map(function (f, i) {
-                        return '<button type="button" class="pph-vg" data-i="' + i + '"><img src="' + esc(f.url) + '" alt="" loading="lazy"></button>';
+                        return withCopy('<button type="button" class="pph-vg" data-i="' + i + '"><img src="' + esc(f.url) + '" alt="" loading="lazy"></button>', f);
                       }).join('') + '</div></div>'
                   + '<div class="pph-sh-sec">'
                   +   '<div class="pph-sh-h">Mô tả <small>(đi cùng ảnh · sửa được)</small></div>'
@@ -822,7 +847,7 @@
                 html: '<p class="pph-hint">Kiểm tra (hoặc sửa) rồi bấm <b>Sao chép</b>.</p>'
                     + '<textarea class="pph-input pph-ta" id="pph-prev-ta" rows="4"></textarea>'
                     + (t.kind === 'purchase' && !t.has_receipt
-                        ? '<p class="pph-hint pph-hint-warn"><i class="fa-regular fa-clock"></i> Chưa có phiếu Nhập mua hàng hóa của nhà cung cấp này trong ngày — nhập phiếu xong, mô tả sẽ tự có thêm tên hàng và số lượng.</p>' : ''),
+                        ? '<p class="pph-hint pph-hint-warn"><i class="fa-regular fa-clock"></i> Phiếu ảnh này chưa có phiếu Nhập mua hàng hóa tương ứng — nhập phiếu xong, mô tả sẽ tự có thêm tên hàng và số lượng.</p>' : ''),
                 foot: '<button type="button" class="pph-btn pph-btn-ghost" id="pph-prev-close">Đóng</button>'
                     + '<button type="button" class="pph-btn pph-btn-primary" id="pph-prev-copy"><i class="fa-regular fa-copy"></i> Sao chép</button>'
             });
@@ -852,7 +877,7 @@
                     + '<div class="pph-badges">' + statusHtml(t) + '</div>'
                     + '<div class="pph-view-grid">' + (t.files.map(function (f, i) {
                         return f.is_image
-                            ? '<button type="button" class="pph-vg" data-i="' + i + '"><img src="' + esc(f.url) + '" alt="" loading="lazy">' + (f.from_receipt ? '<span class="pph-ex-tag">HDMH</span>' : '') + '</button>'
+                            ? withCopy('<button type="button" class="pph-vg" data-i="' + i + '"><img src="' + esc(f.url) + '" alt="" loading="lazy">' + (f.from_receipt ? '<span class="pph-ex-tag">HDMH</span>' : '') + '</button>', f)
                             : '<a class="pph-vg pph-vg-file" href="' + esc(f.url) + '" target="_blank" rel="noopener"><i class="fa-solid fa-file-pdf"></i><span>' + esc(f.name) + '</span></a>';
                     }).join('') || '<span class="pph-muted">Chưa có ảnh</span>') + '</div>'
                     + (t.cash ? '<p class="pph-hint"><i class="fa-solid fa-link"></i> Khoản chi: ' + esc(t.cash.description) + ' · ' + money(t.cash.amount) + ' · ' + esc(t.cash.date_vn) + '</p>' : ''),

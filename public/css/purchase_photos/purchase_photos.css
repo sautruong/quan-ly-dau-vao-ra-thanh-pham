@@ -298,6 +298,16 @@ select.pph-input { cursor: pointer; }
 }
 .pph-th img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .pph-th-more { font-size: 15px; font-weight: 800; color: #4b5563; }
+/* MÁY TÍNH: rê chuột vào ảnh nhỏ -> nút sao chép đúng ảnh đó (danh sách, hộp Xem, hộp Share). JS chỉ dựng nút khi có chuột. */
+.pph-thw { position: relative; display: grid; flex: 0 0 auto; }
+.pph-cp {
+    position: absolute; top: 4px; right: 4px; width: 30px; height: 30px; min-width: 0; margin: 0; padding: 0;
+    display: flex; align-items: center; justify-content: center;
+    border: 0; border-radius: 8px; background: rgba(17, 24, 39, .78); color: #fff; font-size: 14px; cursor: pointer;
+    opacity: 0; transition: opacity .12s ease, background-color .12s ease;
+}
+.pph-thw:hover .pph-cp, .pph-cp:focus-visible, .pph-cp.is-done { opacity: 1; }
+.pph-cp:hover, .pph-cp.is-done { background: #16a34a; }
 /* Hàng 3 nút IMG · Share · Desc ở chân thẻ (giống hộp Xem): 3 cột đều nhau trên MỘT hàng. Nhãn ngắn/dài đổi theo .pph-vl-* ở dưới. */
 .pph-i-foot {
     grid-area: foot; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
