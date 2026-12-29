@@ -91,7 +91,12 @@
         </div>
         <div class="app-todo-add" id="app-todo-add">
             <input type="text" class="app-todo-input" id="app-todo-input"
-                   placeholder="Thêm việc cần làm, nhấn Enter…" maxlength="500" autocomplete="off">
+                   placeholder="Thêm việc cần làm, nhấn Enter…" data-ph-mobile="Thêm việc.." enterkeyhint="send"
+                   maxlength="500" autocomplete="off">
+            <?php /* Nút gửi: CHỈ hiện trên mobile (CSS ≤768px) — máy tính vẫn nhấn Enter */ ?>
+            <button type="button" class="app-todo-send is-empty" id="app-todo-send" aria-label="Thêm việc" title="Thêm việc">
+                <i class="fa-solid fa-paper-plane"></i>
+            </button>
         </div>
     </div>
 </div>

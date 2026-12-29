@@ -963,8 +963,10 @@ body .btn-check-db:not(.app-cdb-icon) { display: none; }
 #app-todo.is-view-only .app-todo-text { cursor: default; }
 #app-todo.is-view-only .app-todo-add { display: none; }
 .app-todo-empty { padding: 26px 16px; text-align: center; color: var(--app-gray-500); font-size: 13px; }
-.app-todo-add { padding: 10px 12px; border-top: 1px solid var(--app-gray-100); }
+.app-todo-add { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--app-gray-100); }
+.app-todo-send { display: none; }   /* chỉ bật ở @media 768px (mobile) */
 .app-todo-input {
+    flex: 1 1 auto; min-width: 0;
     width: 100%; box-sizing: border-box;
     border: 1px solid var(--app-gray-200); border-radius: 9px;
     padding: 9px 12px; font: inherit; font-size: 13px; outline: none;
@@ -1782,6 +1784,18 @@ body .btn-check-db:not(.app-cdb-icon) { display: none; }
     .app-todo-list::-webkit-scrollbar { display: none; }
     .app-todo-text { font-size: 14.5px; }
     .app-todo-add { flex: 0 0 auto; padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px)); }
+    /* Nút gửi icon máy bay giấy, tròn xanh, cạnh phải ô nhập; mờ khi ô trống */
+    .app-todo-send {
+        display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
+        width: 42px; height: 42px; padding: 0;
+        border: 0; border-radius: 50%;
+        background: var(--app-green, #096926); color: #fff; font-size: 16px; cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+        transition: opacity .15s ease, transform .1s ease;
+    }
+    .app-todo-send i { margin-left: -2px; }   /* máy bay giấy lệch phải về mắt nhìn → kéo nhẹ về giữa */
+    .app-todo-send:active { transform: scale(.94); }
+    .app-todo-send.is-empty { opacity: .4; }
 
     /* Điểm nhắc: thanh đầu + 3 tab cố định, chỉ phần nội dung (.app-remind-body) cuộn */
     .app-remind-dropdown { overflow: hidden; }

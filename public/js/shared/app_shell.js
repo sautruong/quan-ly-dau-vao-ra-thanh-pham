@@ -1480,12 +1480,12 @@
                 }).catch(function () { chk.disabled = false; chk.checked = !want; });
             });
 
-            /* ---------- Thêm task: Enter ---------- */
-            input.addEventListener('keydown', function (e) {
-                if (e.key !== 'Enter') return;
+            /* ---------- Thêm task: Enter (máy tính) hoặc nút gửi (mobile) ---------- */
+            function addTask() {
                 var v = input.value.trim();
                 if (!v || !state.activeId || !state.canEdit) return;
                 input.value = '';
+                syncSend();
                 post('todoCreate', { list_id: state.activeId, content: v }).then(function (res) {
                     if (!res || !res.ok) return;
                     setBadge(res.pending);
@@ -1494,7 +1494,37 @@
                     list.insertAdjacentHTML('afterbegin', itemHtml(res.item));
                     lastItemsSig = itemsSig(collectItems());
                 }).catch(function () {});
+            }
+            input.addEventListener('keydown', function (e) {
+                if (e.key !== 'Enter') return;
+                addTask();
             });
+
+            /* Nút gửi (chỉ hiện trên mobile): mờ khi ô trống; bấm không làm mất bàn phím để gõ việc kế tiếp. */
+            var sendBtn = document.getElementById('app-todo-send');
+            function syncSend() {
+                if (sendBtn) sendBtn.classList.toggle('is-empty', !input.value.trim());
+            }
+            input.addEventListener('input', syncSend);
+            if (sendBtn) {
+                sendBtn.addEventListener('mousedown', function (e) { e.preventDefault(); });   // giữ tiêu điểm ở ô nhập
+                sendBtn.addEventListener('click', function () {
+                    addTask();
+                    try { input.focus(); } catch (err) { /* bỏ qua */ }
+                });
+            }
+            syncSend();
+
+            /* Placeholder: mobile ngắn gọn "Thêm việc.." (data-ph-mobile), máy tính giữ câu có gợi ý Enter. */
+            var phDesktop = input.getAttribute('placeholder') || '';
+            var phMobile = input.getAttribute('data-ph-mobile') || phDesktop;
+            var phMq = window.matchMedia ? window.matchMedia('(max-width: 768px)') : null;
+            function applyPlaceholder() { input.placeholder = (phMq && phMq.matches) ? phMobile : phDesktop; }
+            applyPlaceholder();
+            if (phMq) {
+                if (phMq.addEventListener) phMq.addEventListener('change', applyPlaceholder);
+                else if (phMq.addListener) phMq.addListener(applyPlaceholder);
+            }
 
             function collectItems() {
                 return Array.prototype.map.call(list.querySelectorAll('.app-todo-item'), function (it) {
