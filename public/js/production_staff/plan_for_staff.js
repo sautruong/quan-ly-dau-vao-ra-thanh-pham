@@ -454,13 +454,32 @@
             .catch(function () { alert('Lỗi kết nối khi lưu.'); });
     }
 
-    function hideResults(el) { if (el) { el.style.display = 'none'; el.innerHTML = ''; } }
+    function hideResults(el) { if (el) { el.style.display = 'none'; el.innerHTML = ''; el.classList.remove('drop-up'); } }
+
+    // Dropdown mặc định xổ xuống; nếu dưới ô nhập không đủ chỗ (sát đáy màn hình / bị bàn phím che)
+    // mà phía trên rộng hơn thì xổ lên.
+    function placeResults(el) {
+        el.classList.remove('drop-up');
+        el.style.maxHeight = '';   // đo theo chiều cao tự nhiên (tối đa 220px theo CSS)
+        var vv = window.visualViewport;
+        var vh = vv ? vv.height : window.innerHeight;
+        var vtop = vv ? vv.offsetTop : 0;
+        var box = el.getBoundingClientRect();
+        var pk = el.parentNode.getBoundingClientRect();
+        var below = vtop + vh - pk.bottom;
+        var above = pk.top - vtop;
+        var up = box.height > below && above > below;
+        if (up) el.classList.add('drop-up');
+        // Khung không cao quá khoảng trống còn lại (tối đa 220px như CSS) -> không bị cắt mép màn hình, danh sách tự cuộn.
+        el.style.maxHeight = Math.max(110, Math.min(220, (up ? above : below) - 8)) + 'px';
+    }
 
     function renderResults(el, items, onPick) {
         el.innerHTML = '';
         if (!items.length) {
             el.innerHTML = '<div class="no-result">Không tìm thấy nguyên liệu</div>';
             el.style.display = 'block';
+            placeResults(el);
             return;
         }
         items.forEach(function (item) {
@@ -471,6 +490,7 @@
             el.appendChild(d);
         });
         el.style.display = 'block';
+        placeResults(el);
     }
 
     var content = document.querySelector('.content');
@@ -509,6 +529,8 @@
                 if (kw.length < 1) { hideResults(results); return; }
                 timer = setTimeout(function () {
                     postForm('search_material', { keyword: kw }).then(function (res) {
+                        // Kết quả của từ khóa cũ về trễ (đã gõ tiếp / đã xóa) -> bỏ, khỏi ghi đè dropdown mới.
+                        if ((input.value || '').trim() !== kw) return;
                         activeIdx = -1;
                         renderResults(results, res.data || [], function (item) {
                             wrap._justPicked = true;
