@@ -203,6 +203,149 @@ if (!function_exists('prm_ensure_tables')) {
     }
 
     /* ============================================================
+     *  SO KHỚP "NHẬP SẢN LƯỢNG" VỚI "KẾ HOẠCH SẢN XUẤT HẰNG NGÀY"
+     *
+     *  User chốt 15/12/2026: sau giờ nhắc, danh sách SẢN PHẨM đã nhập ở view "Nhập sản lượng sản
+     *  xuất" mà KHỚP danh sách sản phẩm trong "Kế hoạch sản xuất hằng ngày" thì KHÔNG đẩy chuông;
+     *  hai danh sách không khớp thì đẩy chuông cho admin. So theo TẬP sản phẩm (không so số lượng).
+     *
+     *  Danh sách kế hoạch của ngày D lấy ở đâu: bảng production_plans KHÔNG có cột ngày — nó chỉ chứa
+     *  kế hoạch ĐANG chạy (lần công bố gần nhất). Nên:
+     *    · kế hoạch đang chạy đúng là của ngày D  → đọc production_plans (đã gồm sản phẩm nhân viên
+     *      thêm / admin gỡ trong ngày);
+     *    · kế hoạch ngày D+1 đã được công bố trước giờ nhắc (production_plans đã bị thay) → đọc bản
+     *      gốc của ngày D ở long_term_production_plans.
+     * ============================================================ */
+
+    /** Ngày của kế hoạch hằng ngày ĐANG nằm trong production_plans (card công bố gần nhất).
+     *  Cùng nguồn với ltpn_current_plan_date() nhưng không nạp thư viện đó. '' nếu chưa rõ. */
+    function prm_current_plan_date()
+    {
+        if (!db_fetch_row("SHOW TABLES LIKE 'ltp_share_state'")) return '';
+        $r = db_fetch_row(
+            "SELECT plan_date FROM ltp_share_state
+              WHERE shared_at IS NOT NULL
+              ORDER BY last_change_at DESC, shared_at DESC LIMIT 1"
+        );
+        return ($r && !empty($r['plan_date'])) ? (string) $r['plan_date'] : '';
+    }
+
+    /** Đủ bảng để so khớp không (thiếu bảng thì db_query in lỗi + exit, làm hỏng cả nhịp poll chung). */
+    function prm_compare_ready()
+    {
+        static $ok = null;
+        if ($ok !== null) return $ok;
+        $ok = true;
+        foreach (['production_plans', 'long_term_production_plans', 'stock_imports', 'products'] as $t) {
+            if (!db_fetch_row("SHOW TABLES LIKE '" . escape_string($t) . "'")) { $ok = false; break; }
+        }
+        return $ok;
+    }
+
+    /** [product_id => tên thường gọi] từ kết quả truy vấn có cột pid, name. */
+    function prm_rows_to_map($rows)
+    {
+        $m = [];
+        foreach (($rows ?: []) as $r) {
+            $pid = (int) $r['pid'];
+            if ($pid <= 0) continue;
+            $name = trim((string) ($r['name'] ?? ''));
+            $m[$pid] = $name !== '' ? $name : ('SP #' . $pid);
+        }
+        return $m;
+    }
+
+    /** Sản phẩm của "Kế hoạch sản xuất hằng ngày" ứng với ngày $date (số lượng kế hoạch > 0). */
+    function prm_plan_products($date)
+    {
+        $d    = date('Y-m-d', strtotime($date));
+        $name = "COALESCE(NULLIF(p.common_product_name, ''), p.product_name)";
+        if (prm_current_plan_date() === $d) {
+            $rows = db_fetch_array(
+                "SELECT pp.product_id AS pid, MAX($name) AS name
+                   FROM production_plans pp
+                   LEFT JOIN products p ON p.id = pp.product_id
+                  WHERE pp.quantity > 0
+                  GROUP BY pp.product_id"
+            );
+        } else {
+            $safe = escape_string($d);
+            $rows = db_fetch_array(
+                "SELECT l.product_id AS pid, MAX($name) AS name
+                   FROM long_term_production_plans l
+                   LEFT JOIN products p ON p.id = l.product_id
+                  WHERE l.plan_date = '{$safe}' AND l.quantity > 0
+                  GROUP BY l.product_id"
+            );
+        }
+        return prm_rows_to_map($rows);
+    }
+
+    /** Sản phẩm đã nhập ở view "Nhập sản lượng sản xuất" trong ngày $date (số lượng > 0). */
+    function prm_output_products($date)
+    {
+        $safe = escape_string(date('Y-m-d', strtotime($date)));
+        $name = "COALESCE(NULLIF(p.common_product_name, ''), p.product_name)";
+        $rows = db_fetch_array(
+            "SELECT si.product_id AS pid, MAX($name) AS name
+               FROM stock_imports si
+               LEFT JOIN products p ON p.id = si.product_id
+              WHERE si.type_import = '" . PRM_TYPE_IMPORT . "'
+                AND DATE(si.created_at) = '{$safe}'
+                AND si.product_id IS NOT NULL
+                AND si.quantity > 0
+              GROUP BY si.product_id"
+        );
+        return prm_rows_to_map($rows);
+    }
+
+    /** So hai danh sách của ngày $date. 'match' = true khi hai tập sản phẩm bằng nhau. */
+    function prm_compare_lists($date = null)
+    {
+        $d       = $date ?: prm_today();
+        $plan    = prm_plan_products($d);
+        $out     = prm_output_products($d);
+        $missing = array_diff_key($plan, $out);   // có trong kế hoạch, chưa nhập
+        $extra   = array_diff_key($out, $plan);   // đã nhập, không có trong kế hoạch
+        return [
+            'date'    => $d,
+            'plan'    => $plan,
+            'out'     => $out,
+            'missing' => $missing,
+            'extra'   => $extra,
+            'match'   => !$missing && !$extra,
+        ];
+    }
+
+    /** "A, B, C và N sản phẩm khác" — tối đa $max tên. */
+    function prm_list_names(array $map, $max = 5)
+    {
+        $names = array_values($map);
+        sort($names);
+        $s = implode(', ', array_slice($names, 0, $max));
+        if (count($names) > $max) $s .= ' và ' . (count($names) - $max) . ' sản phẩm khác';
+        return $s;
+    }
+
+    /** Nội dung chuông/chat khi hai danh sách không khớp. */
+    function prm_mismatch_text(array $cmp, $cfg)
+    {
+        $head = trim((string) ($cfg['message'] ?? ''));
+        if ($head === '') {
+            $head = 'Đến ' . date('H:i', strtotime($cfg['remind_time'])) . ' ngày ' . date('d/m/Y', strtotime($cmp['date']))
+                  . ' danh sách nhập sản lượng sản xuất không khớp kế hoạch sản xuất hằng ngày.';
+        }
+        $parts = [];
+        if ($cmp['missing']) {
+            $parts[] = 'Có trong kế hoạch nhưng chưa nhập (' . count($cmp['missing']) . '): ' . prm_list_names($cmp['missing']) . '.';
+        }
+        if ($cmp['extra']) {
+            $parts[] = 'Đã nhập nhưng không có trong kế hoạch (' . count($cmp['extra']) . '): ' . prm_list_names($cmp['extra']) . '.';
+        }
+        return trim($head . ' ' . implode(' ', $parts));
+    }
+
+    /* ============================================================
      *  QUÉT + NHẮC
      * ============================================================ */
 
@@ -218,9 +361,30 @@ if (!function_exists('prm_ensure_tables')) {
         if ((string) $cfg['last_notified_date'] === prm_today()) return;
         if (time() < strtotime(prm_today() . ' ' . $cfg['remind_time'])) return;
 
-        // Đã có dữ liệu → không nhắc, và CHỐT LUÔN là "xong việc hôm nay" để các nhịp poll sau
-        // không phải đếm lại suốt buổi tối.
-        if (prm_has_production_on()) {
+        // Hai danh sách (nhập sản lượng ↔ kế hoạch sản xuất hằng ngày) KHỚP → không nhắc, và CHỐT LUÔN
+        // là "xong việc hôm nay" để các nhịp poll sau không phải so lại suốt buổi tối. (15/12/2026)
+        // Thiếu bảng thì lùi về cách cũ (chỉ hỏi "hôm nay đã có ai nhập chưa") thay vì làm vỡ nhịp poll.
+        $text  = '';
+        $title = 'Nhập sản lượng không khớp kế hoạch sản xuất';
+        if (prm_compare_ready()) {
+            $cmp = prm_compare_lists(prm_today());
+            $done = $cmp['match'];
+            if (!$done) {
+                $text = prm_mismatch_text($cmp, $cfg);
+                if (!$cmp['out']) $title = 'Chưa nhập sản lượng sản xuất hôm nay';
+            }
+        } else {
+            $done = prm_has_production_on();
+            if (!$done) {
+                $title = 'Chưa nhập sản lượng sản xuất hôm nay';
+                $text  = trim((string) ($cfg['message'] ?? ''));
+                if ($text === '') {
+                    $text = 'Đến ' . date('H:i', strtotime($cfg['remind_time'])) . ' ngày '
+                          . date('d/m/Y') . ' vẫn chưa có ai nhập sản lượng sản xuất hôm nay.';
+                }
+            }
+        }
+        if ($done) {
             db_update('production_reminder_configs', [
                 'last_notified_date' => prm_today(),
                 'last_notified_at'   => prm_now(),
@@ -228,15 +392,9 @@ if (!function_exists('prm_ensure_tables')) {
             return;
         }
 
-        $text = trim((string) ($cfg['message'] ?? ''));
-        if ($text === '') {
-            $text = 'Đến ' . date('H:i', strtotime($cfg['remind_time'])) . ' ngày '
-                  . date('d/m/Y') . ' vẫn chưa có ai nhập sản lượng sản xuất hôm nay.';
-        }
-
         if (!empty($cfg['notify_bell'])) {
             notify_admins(
-                'Chưa nhập sản lượng sản xuất hôm nay',
+                $title,
                 $text,
                 'inventory_management/dashboard',
                 'general'

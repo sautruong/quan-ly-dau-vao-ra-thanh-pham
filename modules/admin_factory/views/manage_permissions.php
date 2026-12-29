@@ -439,7 +439,7 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
                                           nút này nằm ngoài mọi checkbox và KHÔNG bị disable theo user.
                                         */ ?>
                                         <button type="button" class="prm-gear" id="btn-prm-setting"
-                                                title="Cài đặt nhắc nhở: đến giờ mà chưa ai nhập sản lượng thì đẩy chuông / nhắn chat">
+                                                title="Cài đặt nhắc nhở: đến giờ mà danh sách nhập sản lượng không khớp kế hoạch sản xuất hằng ngày thì đẩy chuông / nhắn chat">
                                             <i class="fa-solid fa-bell"></i>
                                         </button>
                                         <?php endif; ?>
@@ -605,8 +605,10 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
             </div>
             <div class="prm-body">
                 <p class="prm-note">
-                    Đến giờ đã hẹn, nếu <strong>chưa có ai nhập sản lượng</strong> trong ngày
-                    (view “Nhập sản lượng sản xuất”), hệ thống sẽ nhắc. Mỗi ngày nhắc đúng một lần.
+                    Đến giờ đã hẹn, hệ thống so danh sách sản phẩm đã nhập ở view “Nhập sản lượng sản xuất”
+                    với danh sách trong <strong>Kế hoạch sản xuất hằng ngày</strong>: <strong>khớp</strong> thì
+                    không nhắc, <strong>không khớp</strong> thì nhắc (nêu rõ sản phẩm thiếu / thừa).
+                    Mỗi ngày nhắc đúng một lần.
                     <span id="prm-today-state"></span>
                 </p>
 
