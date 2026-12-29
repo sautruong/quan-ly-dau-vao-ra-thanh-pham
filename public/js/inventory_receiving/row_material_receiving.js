@@ -431,42 +431,196 @@
     /* ============================================
        Material dropdown (per row, on .cell-name input)
        ============================================ */
-    function showMaterialDropdown($tr, items) {
-        const $dd = $tr.querySelector('.material-dropdown');
-        if (!items.length) {
-            $dd.innerHTML = '<li class="empty">Không tìm thấy hàng hóa</li>';
-        } else {
-            $dd.innerHTML = items.map(it => {
-                const type = it.type === 'product' ? 'product' : 'material';
-                const badge = type === 'product' ? 'TP' : 'NVL';
-                return `<li data-id="${it.id}" data-type="${type}" data-unit="${escapeHtml(it.unit || '')}">` +
-                       `<span class="item-dd-badge item-dd-badge-${type}">${badge}</span>` +
-                       `${escapeHtml(it.name)}</li>`;
+    // MỘT khung gắn vào <body> (không nằm trong ô: .wp-list-material có cuộn ngang nên khung trong ô bị cắt),
+    // đặt theo ô .cell-name đang gõ. Bảng 3 cột Mã | Tên hàng | Tồn; chân có nút "Thêm" (nếu được phép)
+    // mở khung "Thêm nhanh nguyên vật liệu".
+    const $qamMask = document.getElementById('qam-mask');   // chỉ có khi user được phép thêm nhanh
+    const $matDd = document.createElement('div');
+    $matDd.className = 'mdd';
+    document.body.appendChild($matDd);
+    let matDdInput = null;      // ô .cell-name đang mở dropdown
+    let matDdAbove = false;     // đang mở LÊN TRÊN ô (dưới ô hết chỗ, vd. bàn phím ảo)
+
+    function fmtStock(n) {
+        return (Number(n) || 0).toLocaleString('vi-VN', { maximumFractionDigits: 3 });
+    }
+
+    function showMaterialDropdown($input, items) {
+        matDdInput = $input;
+        const rows = !items.length
+            ? '<li class="empty">Không tìm thấy hàng hóa</li>'
+            : items.map(it => {
+                const type  = it.type === 'product' ? 'product' : 'material';
+                const code  = String(it.code || '').trim();
+                const stock = Number(it.stock) || 0;
+                return `<li data-id="${it.id}" data-type="${type}">` +
+                       `<span class="mdd-code mdd-code-${type}${code ? '' : ' is-blank'}">${code ? escapeHtml(code) : '—'}</span>` +
+                       `<span class="mdd-name">${escapeHtml(it.name)}</span>` +
+                       `<span class="mdd-stock${stock <= 0 ? ' is-out' : ''}">${fmtStock(stock)}` +
+                       `${it.unit ? ' <small>' + escapeHtml(it.unit) + '</small>' : ''}</span></li>`;
             }).join('');
-        }
-        $dd.classList.add('active');
+        const foot = $qamMask
+            ? '<div class="mdd-foot"><button type="button" class="mdd-add"><i class="fa-solid fa-plus"></i> Thêm</button></div>'
+            : '';
+        $matDd.innerHTML = '<div class="mdd-head"><span>Mã</span><span>Tên hàng</span><span>Tồn</span></div>' +
+                           '<ul class="mdd-list">' + rows + '</ul>' + foot;
+        $matDd.classList.add('active');
+        positionMaterialDropdown(true);
     }
 
-    function hideMaterialDropdown($tr) {
-        const $dd = $tr.querySelector('.material-dropdown');
-        if ($dd) { $dd.classList.remove('active'); $dd.innerHTML = ''; }
+    function hideMaterialDropdown() {
+        $matDd.classList.remove('active');
+        $matDd.innerHTML = '';
+        matDdInput = null;
     }
 
-    // Đánh dấu item đang chọn trong dropdown NVL (điều hướng bằng phím mũi tên).
+    /* refit = tính lại chiều cao + mở lên/xuống: chỉ khi mở hoặc khổ màn hình đổi. Cuộn trang thì chỉ bám theo ô,
+       không đổi chiều cao (kẻo nút "Thêm" chạy khỏi tay). */
+    function positionMaterialDropdown(refit) {
+        if (!matDdInput || !matDdInput.isConnected) { hideMaterialDropdown(); return; }
+        const $wrap = matDdInput.closest('.cell-name-wrap') || matDdInput;
+        const r = $wrap.getBoundingClientRect();
+        // Ô đã cuộn khuất khỏi màn hình → đóng, khỏi để khung lơ lửng.
+        if (r.bottom < 0 || r.top > window.innerHeight) { hideMaterialDropdown(); return; }
+        const vw = document.documentElement.clientWidth;
+        const width = Math.min(Math.max(520, r.width), vw - 16);   // tối thiểu 520px cho đủ 3 cột
+        $matDd.style.width = width + 'px';
+        $matDd.style.left  = Math.max(8, Math.min(r.left, vw - width - 8)) + 'px';
+        if (refit) fitMaterialList(r);
+        $matDd.style.top = (matDdAbove ? r.top - 4 - $matDd.offsetHeight : r.bottom + 4) + 'px';
+    }
+
+    function fitMaterialList(inputRect) {
+        const $list = $matDd.querySelector('.mdd-list');
+        if (!$list) return;
+        const vv = window.visualViewport;
+        const vvTop = vv ? vv.offsetTop : 0;
+        const bottom = vvTop + (vv ? vv.height : window.innerHeight);
+        const header = document.querySelector('.app-header');     // thanh đầu dính che mất phần trên
+        const top = Math.max(vvTop, header ? header.getBoundingClientRect().bottom : 0);
+        const chrome = $matDd.offsetHeight - $list.offsetHeight;   // tiêu đề + chân
+        const below = bottom - inputRect.bottom - 12 - chrome;
+        const above = inputRect.top - top - 12 - chrome;
+        matDdAbove = below < 140 && above > below;
+        $list.style.maxHeight = Math.max(96, Math.min(260, matDdAbove ? above : below)) + 'px';
+    }
+
+    window.addEventListener('scroll', () => {
+        if ($matDd.classList.contains('active')) positionMaterialDropdown(false);
+    }, true);   // bắt cả cuộn của .content (không phải cuộn của window)
+    function refitMaterialDropdown() {
+        if ($matDd.classList.contains('active')) positionMaterialDropdown(true);
+    }
+    window.addEventListener('resize', refitMaterialDropdown);
+    // Bàn phím ảo bật/tắt chỉ đổi visualViewport (iPhone không bắn 'resize' của window).
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', refitMaterialDropdown);
+
+    // Đánh dấu item đang chọn trong dropdown (điều hướng bằng phím mũi tên). Nút "Thêm" là mục cuối của vòng.
     function setMatActive(lis, idx) {
         lis.forEach(li => li.classList.remove('active'));
         if (lis[idx]) { lis[idx].classList.add('active'); lis[idx].scrollIntoView({ block: 'nearest' }); }
     }
 
-    const runMaterialSearch = debounce(function ($tr, kw) {
+    // Chọn 1 mục (hàng hóa hoặc nút "Thêm") của dropdown đang mở cho ô matDdInput.
+    function activateMaterialItem(el) {
+        if (!el) return;
+        if (el.classList.contains('mdd-add')) { openQuickAdd(); return; }
+        const $tr = matDdInput ? matDdInput.closest('tr') : null;
+        if ($tr) pickMaterial($tr, +el.getAttribute('data-id'), el.getAttribute('data-type'));
+    }
+
+    const runMaterialSearch = debounce(function ($input, kw) {
         postForm('search_items', { keyword: kw }).then(res => {
-            showMaterialDropdown($tr, res.data || []);
+            // Kết quả về muộn (đã rời ô / gõ tiếp) thì bỏ, kẻo dropdown bật lại đè lên chỗ khác.
+            if (document.activeElement !== $input || $input.value.trim() !== kw) return;
+            showMaterialDropdown($input, res.data || []);
         });
     }, 220);
 
+    /* ---------- Khung "Thêm nhanh nguyên vật liệu" ---------- */
+    const $qamForm = document.getElementById('qam-form');
+    const $qamSupplier = document.getElementById('qam-supplier');
+    let qamRow = null;      // dòng đang gõ lúc bấm "Thêm" — thêm xong thì điền vào đây
+    let qamBusy = false;
+
+    function showToast(msg) {
+        const el = document.createElement('div');
+        el.className = 'rmr-toast';
+        el.textContent = msg;
+        document.body.appendChild(el);
+        requestAnimationFrame(() => el.classList.add('show'));
+        setTimeout(() => {
+            el.classList.remove('show');
+            setTimeout(() => el.remove(), 250);
+        }, 3600);
+    }
+
+    function qamError(msg, field) {
+        const $err = $qamForm.querySelector('.qam-error');
+        $err.textContent = msg || '';
+        $err.hidden = !msg;
+        if (field) field.focus();
+    }
+
+    function openQuickAdd() {
+        if (!$qamMask) return;
+        const input = matDdInput;
+        qamRow = input ? input.closest('tr') : null;
+        const kw = input ? input.value.trim() : '';
+        hideMaterialDropdown();
+        $qamForm.reset();
+        qamError('');
+        $qamForm.elements.material_name.value = kw;
+        $qamSupplier.value = selectedSupplier ? selectedSupplier.supplier_name : '— chưa chọn —';
+        $qamMask.hidden = false;
+        (kw ? $qamForm.elements.unit : $qamForm.elements.material_name).focus();
+    }
+
+    function closeQuickAdd() {
+        if (qamBusy) return;
+        $qamMask.hidden = true;
+        const $name = qamRow && qamRow.isConnected ? qamRow.querySelector('.cell-name') : null;
+        if ($name) $name.focus();
+    }
+
+    if ($qamMask) {
+        $qamMask.addEventListener('click', e => { if (e.target.closest('[data-qam-close]')) closeQuickAdd(); });
+        // Nghe ở document: nút "Thêm" bị khoá lúc đang gửi nên con trỏ có thể rơi ra ngoài khung.
+        document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$qamMask.hidden) closeQuickAdd(); });
+        $qamForm.addEventListener('submit', e => {
+            e.preventDefault();
+            if (qamBusy) return;
+            const f = $qamForm.elements;
+            const name = f.material_name.value.trim();
+            if (!name) return qamError('Nhập tên nguyên vật liệu.', f.material_name);
+            const $ok = $qamForm.querySelector('.qam-ok');
+            qamBusy = true;
+            $ok.disabled = true;
+            qamError('');
+            postForm('quick_add_material', {
+                material_name:  name,
+                unit:           f.unit.value.trim(),
+                classification: f.classification.value,
+                supplier_id:    selectedSupplier ? selectedSupplier.id : 0,
+            }).then(res => {
+                if (!res || !res.success) { qamError((res && res.message) || 'Không thêm được nguyên vật liệu.', f.material_name); return; }
+                $qamMask.hidden = true;
+                let $tr = qamRow && qamRow.isConnected ? qamRow : null;
+                if (!$tr) { $tr = addRow(); recalcTotals(); }
+                // Gắn tên mới vào ô luôn: nạp lại đúng như khi chọn từ dropdown (tên, đơn vị, kho NVL, đơn giá).
+                return pickMaterial($tr, res.id, 'material').then(() => {
+                    const $qty = $tr.querySelector('.cell-quantity');
+                    if ($qty) { $qty.focus(); $qty.select(); }
+                    showToast('Đã thêm nguyên vật liệu "' + res.name + '" (' + res.code + '). Tồn đang là 0 — nhập số lượng, đơn giá rồi Ghi.');
+                }).catch(() => alert('Đã thêm nguyên vật liệu "' + res.name + '" nhưng chưa gắn được vào dòng. Hãy gõ lại tên để chọn.'));
+            }).catch(() => qamError('Lỗi kết nối, chưa rõ đã thêm hay chưa. Đóng rồi tìm lại tên trước khi thêm lần nữa.'))
+              .finally(() => { qamBusy = false; $ok.disabled = false; });
+        });
+    }
+
     function pickMaterial($tr, id, type) {
         type = type === 'product' ? 'product' : 'material';
-        postForm('get_item_info', { item_type: type, item_id: id }).then(res => {
+        return postForm('get_item_info', { item_type: type, item_id: id }).then(res => {
             if (!res.success) { alert(res.message || 'Lỗi'); return; }
             const d = res.data;
             const $name = $tr.querySelector('.cell-name');
@@ -477,7 +631,7 @@
             setWarehouseCell($tr, type);
             $tr.querySelector('.cell-unit').value = d.unit || '';
             $tr.querySelector('.cell-price').value = fmtPrice(d.purchase_price || 0);
-            hideMaterialDropdown($tr);
+            hideMaterialDropdown();
             recalcRow($tr);
             // Chọn bằng Tab: focus đã sang ô kế tiếp trước khi response về — việc set .value ở trên
             // xóa mất vùng bôi đen mặc định của trình duyệt. Bôi đen lại để user gõ đè được ngay.
@@ -1647,8 +1801,8 @@
                 e.target.dataset.productId  = '0';
                 setWarehouseCell($tr, '');
                 const kw = e.target.value.trim();
-                if (kw === '') { hideMaterialDropdown($tr); return; }
-                runMaterialSearch($tr, kw);
+                if (kw === '') { hideMaterialDropdown(); return; }
+                runMaterialSearch(e.target, kw);
             } else if (
                 e.target.classList.contains('cell-quantity') ||
                 e.target.classList.contains('cell-price')    ||
@@ -1681,12 +1835,15 @@
             }
             // Điều hướng dropdown gợi ý NVL (mũi tên / Enter / Tab) trên .cell-name.
             if (!e.target.classList.contains('cell-name')) return;
-            const $dd = $tr.querySelector('.material-dropdown');
-            if (!$dd || !$dd.classList.contains('active')) return;
-            const lis = $dd.querySelectorAll('li:not(.empty)');
+            if (!$matDd.classList.contains('active') || matDdInput !== e.target) return;
+            if (e.key === 'Escape') { hideMaterialDropdown(); return; }
+            // Nút "Thêm" là mục cuối của vòng mũi tên.
+            const lis = $matDd.querySelectorAll('li:not(.empty), .mdd-add');
             if (!lis.length) return;
             let idx = -1;
             lis.forEach((li, i) => { if (li.classList.contains('active')) idx = i; });
+            // Chưa di chuyển mũi tên thì Enter/Tab chọn hàng ĐẦU TIÊN, không bao giờ tự bấm "Thêm".
+            const target = idx >= 0 ? lis[idx] : $matDd.querySelector('li:not(.empty)');
             if (e.key === 'ArrowDown') {
                 e.preventDefault();
                 setMatActive(lis, (idx + 1) % lis.length);
@@ -1694,25 +1851,23 @@
                 e.preventDefault();
                 setMatActive(lis, (idx - 1 + lis.length) % lis.length);
             } else if (e.key === 'Enter') {
-                const pick = idx >= 0 ? idx : 0;
-                if (lis[pick]) { e.preventDefault(); pickMaterial($tr, +lis[pick].getAttribute('data-id'), lis[pick].getAttribute('data-type')); }
+                if (target) { e.preventDefault(); activateMaterialItem(target); }
             } else if (e.key === 'Tab') {
                 // Tab: chọn item đang active NHƯNG không preventDefault — để trình duyệt tự chuyển
                 // focus sang ô kế tiếp (bôi đen sẵn nội dung ô đó, xem re-select trong pickMaterial).
-                const pick = idx >= 0 ? idx : 0;
-                if (lis[pick]) pickMaterial($tr, +lis[pick].getAttribute('data-id'), lis[pick].getAttribute('data-type'));
-            } else if (e.key === 'Escape') {
-                hideMaterialDropdown($tr);
+                // Riêng nút "Thêm": mở khung nên phải chặn việc chuyển ô.
+                if (target) {
+                    if (target.classList.contains('mdd-add')) e.preventDefault();
+                    activateMaterialItem(target);
+                }
             }
         });
-        $tbody.addEventListener('mousedown', e => {
-            // chọn hàng hóa (NVL/thành phẩm) trong dropdown
-            const li = e.target.closest('.material-dropdown li');
-            if (li && !li.classList.contains('empty')) {
-                e.preventDefault();
-                const $tr = li.closest('tr');
-                pickMaterial($tr, +li.getAttribute('data-id'), li.getAttribute('data-type'));
-            }
+        // Chọn hàng hóa / bấm "Thêm" trong dropdown. mousedown (không phải click) + preventDefault để ô tên giữ focus,
+        // nếu không blur sẽ đóng dropdown trước khi kịp chọn. Chạm vào chỗ khác của khung (thanh cuộn, tiêu đề) cũng giữ focus.
+        $matDd.addEventListener('mousedown', e => {
+            e.preventDefault();
+            const el = e.target.closest('.mdd-add, li:not(.empty)');
+            if (el) activateMaterialItem(el);
         });
         $tbody.addEventListener('blur', e => {
             const $tr = e.target.closest('tr');
@@ -1741,7 +1896,11 @@
             }
             // Hide material dropdown khi rời .cell-name (delay để mousedown chọn được)
             if (e.target.classList.contains('cell-name')) {
-                setTimeout(() => hideMaterialDropdown($tr), 150);
+                const $in = e.target;
+                setTimeout(() => {
+                    // Chỉ đóng nếu dropdown vẫn của ô này và con trỏ đã rời ô (gõ lại / quay lại ô thì giữ).
+                    if (matDdInput === $in && document.activeElement !== $in) hideMaterialDropdown();
+                }, 150);
             }
         }, true);
         // Đơn giá / CP khác: bỏ định dạng "đ" + dấu phẩy khi vào ô để gõ số cho dễ.

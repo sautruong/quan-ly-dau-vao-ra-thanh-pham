@@ -128,26 +128,76 @@ function ir_search_items($keyword)
     if ($kw === '') return [];
     $k = escape_string($kw);
 
-    $mats = db_fetch_array("SELECT id, material_name AS name, unit
-                            FROM material_information
-                            WHERE material_name LIKE '%$k%'
-                            ORDER BY material_name ASC
+    // Dropdown "Tên hàng hóa" là bảng Mã | Tên hàng | Tồn: lấy kèm mã (material_code / product_code — NVL cũ
+    // theo luật VAT_NL<id>, thành phẩm VAT_TP_<id>; hàng mới thêm gần đây có thể để trống) và tồn kho hiện tại
+    // (NVL: material_inventory, thành phẩm: finished_goods_inventory; chưa có dòng tồn = 0).
+    $mats = db_fetch_array("SELECT mi.id, mi.material_name AS name, mi.unit, mi.material_code AS code,
+                                   COALESCE((SELECT SUM(inv.quantity) FROM material_inventory inv WHERE inv.material_id = mi.id), 0) AS stock
+                            FROM material_information mi
+                            WHERE mi.material_name LIKE '%$k%'
+                            ORDER BY mi.material_name ASC
                             LIMIT 15") ?: [];
-    $prods = db_fetch_array("SELECT id, product_name AS name, unit
-                             FROM products
-                             WHERE product_name LIKE '%$k%'
-                             ORDER BY product_name ASC
+    $prods = db_fetch_array("SELECT p.id, p.product_name AS name, p.unit, p.product_code AS code,
+                                    COALESCE((SELECT SUM(f.quantity) FROM finished_goods_inventory f WHERE f.product_id = p.id), 0) AS stock
+                             FROM products p
+                             WHERE p.product_name LIKE '%$k%'
+                             ORDER BY p.product_name ASC
                              LIMIT 15") ?: [];
 
     $out = [];
     foreach ($mats as $m) {
-        $out[] = ['id' => (int) $m['id'], 'name' => $m['name'], 'unit' => $m['unit'] ?? '', 'type' => 'material'];
+        $out[] = ['id' => (int) $m['id'], 'name' => $m['name'], 'unit' => $m['unit'] ?? '', 'type' => 'material',
+                  'code' => (string) ($m['code'] ?? ''), 'stock' => (float) $m['stock']];
     }
     foreach ($prods as $p) {
-        $out[] = ['id' => (int) $p['id'], 'name' => $p['name'], 'unit' => $p['unit'] ?? '', 'type' => 'product'];
+        $out[] = ['id' => (int) $p['id'], 'name' => $p['name'], 'unit' => $p['unit'] ?? '', 'type' => 'product',
+                  'code' => (string) ($p['code'] ?? ''), 'stock' => (float) $p['stock']];
     }
     usort($out, function ($a, $b) { return strcasecmp($a['name'], $b['name']); });
     return array_slice($out, 0, 15);
+}
+
+/**
+ * Ai được "Thêm nhanh nguyên vật liệu" từ dropdown Tên hàng hóa ở Nhập mua hàng hóa: admin, hoặc người được GÁN
+ * view này và không ở chế độ chỉ xem. Chặt hơn việc ghi phiếu vì đây là thêm vào danh mục NVL dùng chung.
+ */
+function ir_can_quick_add_material()
+{
+    if (permission_is_admin()) return true;
+    $user = permission_current_user();
+    $view = permission_find_view('inventory_receiving', 'inventory_receiving', 'row_material_receiving');
+    if (!$user || !$view) return false;
+    return permission_user_has_view((int) $user['id'], (int) $view['id'])
+        && permission_user_can_edit('inventory_receiving', 'inventory_receiving', 'row_material_receiving');
+}
+
+/** NVL khác CÙNG TÊN (tên chính hoặc tên thường gọi, so khớp không phân biệt hoa/thường). Trả [['id','material_name','material_code'], ...]. */
+function ir_find_same_name_materials($name)
+{
+    $n = trim((string) $name);
+    if ($n === '') return [];
+    $e = escape_string($n);
+    return db_fetch_array(
+        "SELECT id, material_name, material_code
+         FROM material_information
+         WHERE TRIM(material_name) = '$e'
+            OR (common_material_name IS NOT NULL AND common_material_name <> '' AND TRIM(common_material_name) = '$e')
+         ORDER BY id ASC"
+    ) ?: [];
+}
+
+/** Đơn vị hay dùng nhất của NVL (gợi ý cho ô Đơn vị trong khung "Thêm nhanh"). */
+function ir_common_material_units($limit = 12)
+{
+    $rows = db_fetch_array(
+        "SELECT TRIM(unit) AS unit, COUNT(*) AS n
+         FROM material_information
+         WHERE unit IS NOT NULL AND TRIM(unit) <> ''
+         GROUP BY TRIM(unit)
+         ORDER BY n DESC, unit ASC
+         LIMIT " . (int) $limit
+    ) ?: [];
+    return array_column($rows, 'unit');
 }
 
 /**

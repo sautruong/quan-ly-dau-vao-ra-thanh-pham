@@ -467,6 +467,8 @@
     min-width: 0;
 }
 
+/* Dropdown trong ô kiểu CŨ — view "Nhập NVL (khác)" (other_row_material_receiving) vẫn dùng chung CSS này.
+   View "Nhập mua hàng hóa" đã chuyển sang khung .mdd bên dưới. */
 .cell-name-wrap .material-dropdown {
     position: absolute;
     top: calc(100% + 2px);
@@ -519,6 +521,219 @@
     background: transparent;
     color: var(--color-gray-500);
 }
+
+/* Dropdown gợi ý hàng hóa: MỘT khung dùng chung gắn vào <body> (row_material_receiving.js), đặt theo ô đang gõ.
+   Không nằm trong ô vì .wp-list-material có cuộn ngang → dropdown trong ô bị cắt / làm khung bảng sinh thanh cuộn.
+   Bảng 3 cột Mã | Tên hàng | Tồn + chân nút "Thêm" (mở khung Thêm nhanh nguyên vật liệu). */
+.mdd {
+    position: fixed;
+    z-index: 2000;
+    display: none;
+    box-sizing: border-box;
+    overflow: hidden;
+    background-color: var(--color-white);
+    border: 1.5px solid var(--color-gray-200);
+    border-radius: 8px;
+    box-shadow: var(--shadow-md);
+    text-align: left;
+    font-size: 13px;
+    color: var(--color-gray-700);
+}
+.mdd.active { display: block; }
+
+.mdd .mdd-head,
+.mdd .mdd-list li:not(.empty) {
+    display: grid;
+    grid-template-columns: 124px minmax(0, 1fr) 96px;
+    align-items: center;
+    gap: 12px;
+}
+.mdd .mdd-head {
+    padding: 8px 14px;
+    background: var(--color-gray-50);
+    border-bottom: 1px solid var(--color-gray-200);
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: .3px;
+    text-transform: uppercase;
+    color: var(--color-gray-700);
+}
+.mdd .mdd-head span:last-child,
+.mdd .mdd-stock { text-align: right; }
+
+.mdd .mdd-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: 260px;
+    overflow-y: auto;
+}
+.mdd .mdd-list li {
+    padding: 8px 14px;
+    cursor: pointer;
+    transition: var(--transition);
+}
+.mdd .mdd-list li + li { border-top: 1px solid var(--color-gray-200); }
+.mdd .mdd-list li:not(.empty):hover,
+.mdd .mdd-list li.active {
+    background-color: var(--color-green-soft);
+    color: var(--color-green);
+}
+.mdd .mdd-list li.empty {
+    color: var(--color-gray-500);
+    font-style: italic;
+    cursor: default;
+    text-align: center;
+}
+
+/* Cột Mã: chip màu theo loại (xanh dương = NVL, cam = thành phẩm) */
+.mdd .mdd-code {
+    justify-self: start;
+    max-width: 100%;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: .2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.mdd .mdd-code-material { background-color: var(--rmr-blue-soft); color: var(--rmr-blue-dark); }
+.mdd .mdd-code-product  { background-color: var(--rmr-amber-soft); color: #b45309; }
+.mdd .mdd-code.is-blank { background: transparent; color: var(--color-gray-500); font-weight: 400; }
+
+.mdd .mdd-name { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.mdd .mdd-stock { font-weight: 700; white-space: nowrap; }
+.mdd .mdd-stock small { font-weight: 400; color: var(--color-gray-500); }
+.mdd .mdd-stock.is-out { color: #b91c1c; }
+
+.mdd .mdd-foot {
+    padding: 8px 10px;
+    border-top: 1px solid var(--color-gray-200);
+    background: var(--color-gray-50);
+}
+.mdd .mdd-add {
+    width: 100%;
+    padding: 9px 12px;
+    border: 1.5px dashed #9bbfa6;
+    border-radius: 8px;
+    background: var(--color-white);
+    color: #096926;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.mdd .mdd-add:hover,
+.mdd .mdd-add.active { border-color: #096926; background: var(--color-green-soft); }
+
+@media (max-width: 700px) {
+    .mdd .mdd-head,
+    .mdd .mdd-list li:not(.empty) { grid-template-columns: 92px minmax(0, 1fr) 72px; gap: 8px; }
+    .mdd .mdd-head { padding: 8px 10px; }
+    .mdd .mdd-list li { padding: 8px 10px; }
+}
+
+/* Khung "Thêm nhanh nguyên vật liệu" */
+.qam-mask {
+    position: fixed;
+    inset: 0;
+    z-index: 2500;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 6vh 16px 16px;
+    overflow-y: auto;
+    background: rgba(15, 23, 42, .45);
+}
+.qam-mask[hidden] { display: none; }
+.qam-box {
+    width: min(460px, 100%);
+    background: var(--color-white);
+    border-radius: 12px;
+    box-shadow: 0 20px 50px rgba(16, 24, 40, .25);
+}
+.qam-head,
+.qam-foot { display: flex; align-items: center; gap: 10px; padding: 12px 18px; }
+.qam-head { justify-content: space-between; border-bottom: 1px solid var(--color-gray-200); }
+.qam-head h3 { margin: 0; font-size: 16px; font-weight: 700; color: #096926; }
+.qam-x { border: 0; background: none; font-size: 24px; line-height: 1; color: var(--color-gray-500); cursor: pointer; }
+.qam-body { display: flex; flex-direction: column; gap: 12px; padding: 14px 18px; }
+.qam-row { display: flex; gap: 12px; }
+.qam-row .qam-field { flex: 1; min-width: 0; }
+.qam-field { display: flex; flex-direction: column; gap: 4px; margin: 0; }
+.qam-field span { font-size: 12.5px; font-weight: 600; color: var(--color-gray-700); }
+.qam-field b { color: #b91c1c; }
+.qam-field input,
+.qam-field select {
+    box-sizing: border-box;
+    width: 100%;
+    height: 40px;
+    padding: 8px 10px;
+    border: 1.5px solid var(--color-gray-200);
+    border-radius: 8px;
+    background: var(--color-white);
+    font: inherit;
+    font-size: 14px;
+    color: var(--color-gray-700);
+    outline: none;
+}
+.qam-field input:focus,
+.qam-field select:focus { border-color: var(--color-green); box-shadow: 0 0 0 3px rgba(22, 163, 74, .15); }
+.qam-field input[readonly] { background: var(--color-gray-50); color: var(--color-gray-500); }
+.qam-note {
+    margin: 0;
+    padding: 8px 10px;
+    border: 1px solid #fde68a;
+    border-radius: 8px;
+    background: #fffbea;
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: #78350f;
+}
+.qam-error { margin: 0; font-size: 13px; font-weight: 600; color: #b91c1c; }
+.qam-foot { justify-content: flex-end; border-top: 1px solid var(--color-gray-200); }
+.qam-foot button {
+    padding: 9px 20px;
+    border-radius: 8px;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.qam-cancel { border: 1px solid #d1d5db; background: var(--color-white); color: var(--color-gray-700); }
+.qam-ok { border: 1px solid #096926; background: #096926; color: #fff; }
+.qam-ok:disabled { opacity: .6; cursor: wait; }
+@media (max-width: 768px) {
+    .qam-mask { padding: 12px 10px; }
+    .qam-field input,
+    .qam-field select { font-size: 16px; }   /* <16px thì iPhone tự phóng to khi chạm */
+}
+
+/* Thông báo nhẹ tự ẩn (vd. vừa thêm nhanh NVL) */
+.rmr-toast {
+    position: fixed;
+    left: 50%;
+    bottom: 28px;
+    transform: translate(-50%, 12px);
+    max-width: min(480px, calc(100vw - 24px));
+    padding: 12px 18px;
+    border: 1px solid #bbf7d0;
+    border-left: 4px solid #16a34a;
+    border-radius: 8px;
+    background: #f0fdf4;
+    color: #14532d;
+    font-size: 13.5px;
+    font-weight: 600;
+    line-height: 1.5;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, .12);
+    opacity: 0;
+    transition: opacity .25s ease, transform .25s ease;
+    z-index: 3000;
+    pointer-events: none;
+}
+.rmr-toast.show { opacity: 1; transform: translate(-50%, 0); }
 
 /* ============================================
    4c. COL ACTION (X xóa dòng)

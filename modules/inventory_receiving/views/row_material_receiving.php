@@ -181,6 +181,54 @@
                 </div>
             </div>
 
+            <?php if (!empty($can_quick_add)): ?>
+            <!-- Modal "Thêm nhanh nguyên vật liệu" — mở từ nút "Thêm" ở chân dropdown Tên hàng hóa -->
+            <div class="qam-mask" id="qam-mask" hidden>
+                <form class="qam-box" id="qam-form" role="dialog" aria-modal="true" aria-labelledby="qam-title" autocomplete="off" novalidate>
+                    <div class="qam-head">
+                        <h3 id="qam-title">Thêm nhanh nguyên vật liệu</h3>
+                        <button type="button" class="qam-x" data-qam-close aria-label="Đóng">&times;</button>
+                    </div>
+                    <div class="qam-body">
+                        <label class="qam-field">
+                            <span>Tên nguyên vật liệu <b>*</b></span>
+                            <input type="text" name="material_name" maxlength="255">
+                        </label>
+                        <div class="qam-row">
+                            <label class="qam-field">
+                                <span>Đơn vị</span>
+                                <input type="text" name="unit" maxlength="50" list="qam-units">
+                                <datalist id="qam-units">
+                                    <?php foreach (($common_units ?? []) as $u): ?>
+                                    <option value="<?php echo htmlspecialchars((string) $u, ENT_QUOTES, 'UTF-8'); ?>"></option>
+                                    <?php endforeach; ?>
+                                </datalist>
+                            </label>
+                            <label class="qam-field">
+                                <span>Phân loại</span>
+                                <select name="classification">
+                                    <option value="">-- Chọn --</option>
+                                    <?php foreach (($classifications ?? []) as $c): ?>
+                                    <option value="<?php echo htmlspecialchars((string) $c, ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars((string) $c, ENT_QUOTES, 'UTF-8'); ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </label>
+                        </div>
+                        <label class="qam-field">
+                            <span>Nhà cung cấp</span>
+                            <input type="text" id="qam-supplier" readonly tabindex="-1">
+                        </label>
+                        <p class="qam-note">NVL mới có tồn 0 và chưa có giá. Nhập số lượng, đơn giá ở dòng phiếu rồi bấm Ghi như bình thường. Nhà cung cấp lấy theo phiếu đang nhập.</p>
+                        <p class="qam-error" role="alert" hidden></p>
+                    </div>
+                    <div class="qam-foot">
+                        <button type="button" class="qam-cancel" data-qam-close>Hủy</button>
+                        <button type="submit" class="qam-ok">Thêm</button>
+                    </div>
+                </form>
+            </div>
+            <?php endif; ?>
+
             <!-- Cụm history + template nằm TRONG .content để cuộn dọc chung với form. -->
             <div class="history-wrap">
                 <div class="line"></div>
@@ -240,7 +288,6 @@
                             <div class="cell-name-wrap">
                                 <button type="button" class="btn-remove-row" title="Xóa dòng">&times;</button>
                                 <input type="text" class="cell-input cell-name" autocomplete="off" placeholder="Nhập tên hàng hóa">
-                                <ul class="material-dropdown"></ul>
                             </div>
                         </td>
                         <td class="cell-fixed cell-warehouse">—</td>

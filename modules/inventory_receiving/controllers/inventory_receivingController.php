@@ -132,10 +132,23 @@ function row_material_receivingAction()
     // hoàn toàn client-side trên INITIAL.history (không cần endpoint phân trang server).
     $history_total = ir_count_batches();
     $history       = ir_get_history_page(1, max(1, $history_total));
+
+    // Khung "Thêm nhanh nguyên vật liệu" (nút Thêm ở chân dropdown Tên hàng hóa): chỉ dựng cho người được phép.
+    $can_quick_add   = ir_can_quick_add_material();
+    $classifications = [];
+    $common_units    = [];
+    if ($can_quick_add) {
+        require_once __DIR__ . '/../../admin_factory/models/adminModel.php';
+        $classifications = admin_material_classification_options();
+        $common_units    = ir_common_material_units();
+    }
     load_view('row_material_receiving', [
-        'history'        => $history,
-        'history_total'  => $history_total,
-        'print_settings' => ir_get_print_settings(),
+        'history'         => $history,
+        'history_total'   => $history_total,
+        'print_settings'  => ir_get_print_settings(),
+        'can_quick_add'   => $can_quick_add,
+        'classifications' => $classifications,
+        'common_units'    => $common_units,
     ]);
 }
 
@@ -253,6 +266,51 @@ function get_item_infoAction()
         exit;
     }
     echo json_encode(['success' => true, 'data' => $info], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+/**
+ * AJAX: "Thêm nhanh nguyên vật liệu" từ nút Thêm ở chân dropdown Tên hàng hóa (Nhập mua hàng hóa).
+ * Tạo bằng đúng admin_create_material() của "Quản lý NVL" để dữ liệu giống hệt, rồi đặt mã theo luật sẵn có
+ * của danh mục (material_code = VAT_NL<id>). Không nhập tồn / giá: tồn tăng khi Ghi phiếu, giá nhập ở dòng phiếu.
+ * Input POST: material_name, unit, classification, supplier_id (NCC đang chọn trên phiếu, có thể 0).
+ */
+function quick_add_materialAction()
+{
+    header('Content-Type: application/json; charset=utf-8');
+    $fail = function ($msg) {
+        echo json_encode(['success' => false, 'message' => $msg], JSON_UNESCAPED_UNICODE);
+        exit;
+    };
+    if (!ir_can_quick_add_material()) $fail('Bạn chưa được quyền thêm nguyên vật liệu.');
+
+    $name = trim((string) preg_replace('/\s+/u', ' ', (string) ($_POST['material_name'] ?? '')));
+    if ($name === '') $fail('Nhập tên nguyên vật liệu.');
+    if (mb_strlen($name, 'UTF-8') > 255) $fail('Tên nguyên vật liệu quá dài.');
+
+    $same = ir_find_same_name_materials($name);
+    if ($same) {
+        $code = trim((string) ($same[0]['material_code'] ?? ''));
+        $fail('Đã có nguyên vật liệu tên "' . $name . '"' . ($code !== '' ? ' (' . $code . ')' : '') . '. Đóng khung này rồi chọn trong danh sách.');
+    }
+
+    $sid = (int) ($_POST['supplier_id'] ?? 0);
+    if ($sid > 0 && !db_fetch_row("SELECT id FROM suppliers WHERE id = $sid LIMIT 1")) $sid = 0;
+
+    require_once __DIR__ . '/../../admin_factory/models/adminModel.php';
+    $res = admin_create_material([
+        'material_name'  => $name,
+        'unit'           => mb_substr(trim((string) ($_POST['unit'] ?? '')), 0, 50, 'UTF-8'),
+        'classification' => (string) ($_POST['classification'] ?? ''),
+        'supplier_id'    => $sid,
+    ]);
+    if (empty($res['ok'])) $fail($res['message'] ?? 'Không tạo được nguyên vật liệu.');
+
+    $id   = (int) $res['id'];
+    $code = 'VAT_NL' . $id;
+    db_update('material_information', ['material_code' => $code], "id = $id");
+
+    echo json_encode(['success' => true, 'id' => $id, 'name' => $name, 'code' => $code], JSON_UNESCAPED_UNICODE);
     exit;
 }
 
