@@ -736,7 +736,7 @@ $exportQtyOverrideMonths[] = ['ym' => $d_exports['series_qty']['current_ym'], 'l
                 <p class="dd2-form-hint">Hệ số sản phẩm chủ lực</p>
                 <p>b = Số sp chủ lực / tổng số sp chủ lực = <span id="dd2-reg-key-below"><?php echo (int) $reg['key_below']; ?></span>/<span id="dd2-reg-key-total"><?php echo (int) $reg['key_total']; ?></span> = <b id="dd2-reg-b"><?php echo number_format((float) $reg['b'], 2); ?></b> (<span id="dd2-reg-b-pct"><?php echo number_format($reg['b'] * 100, 0); ?></span>%) (2)</p>
                 <ul class="dd2-explain-list">
-                    <li>Với a &lt; 9 và b &gt; 0.5 ⇒ <b>Cung yếu</b></li>
+                    <li>Với a &lt; 9 hoặc b &lt; 0.5 ⇒ <b>Cung yếu</b></li>
                     <li>a &gt; 9 và b &gt; 0.5 ⇒ <b>Vượt cầu</b></li>
                     <li>Còn lại ⇒ <b>Ổn định</b></li>
                 </ul>

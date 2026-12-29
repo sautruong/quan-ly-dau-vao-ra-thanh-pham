@@ -2023,7 +2023,7 @@ function rp_dd_export_qty_last_days($days)
  *      hoặc '30'/'60'/'90' = cửa sổ N ngày gần nhất, chọn ở modal "Chỉ số điều tiết").
  *      $period = null -> lấy kỳ đang lưu trong app_settings (mặc định cho cả trang).
  *  b = (số SP chủ lực dưới tồn tối thiểu) / (tổng số SP chủ lực đã cấu hình) — tồn hiện tại, không theo kỳ
- *  cung yếu: a<9 && b>0.5 | vượt cầu: a>9 && b>0.5 | còn lại: ổn định.
+ *  cung yếu: a<9 || b<0.5 | vượt cầu: a>9 && b>0.5 | còn lại: ổn định.
  */
 function rp_dd_regulation($period = null)
 {
@@ -2052,7 +2052,8 @@ function rp_dd_regulation($period = null)
     foreach ($keyProducts as $kp) if ($kp['is_below']) $below++;
     $b = $total > 0 ? $below / $total : 0.0;
 
-    if ($a < 9 && $b > 0.5)      $state = 'cung_yeu';
+    // 21/12/2026 (user chốt): Cung yếu = a<9 HOẶC b<0.5 (chỉ cần 1 trong 2); trước đây là a<9 VÀ b>0.5.
+    if ($a < 9 || $b < 0.5)      $state = 'cung_yeu';
     elseif ($a > 9 && $b > 0.5)  $state = 'vuot_cau';
     else                         $state = 'on_dinh';
 
