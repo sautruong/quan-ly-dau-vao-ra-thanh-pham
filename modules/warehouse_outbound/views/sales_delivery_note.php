@@ -186,6 +186,57 @@
                     <div class="print-sheet" id="print-sheet"></div>
                 </div>
             </div>
+            <?php if (!empty($can_quick_add)): ?>
+            <!-- Modal "Thêm nhanh 1 sản phẩm" — mở từ nút "Thêm" ở chân dropdown Tên hàng hóa -->
+            <div class="qap-mask" id="qap-mask" hidden>
+                <form class="qap-box" id="qap-form" role="dialog" aria-modal="true" aria-labelledby="qap-title" autocomplete="off" novalidate>
+                    <div class="qap-head">
+                        <h3 id="qap-title">Thêm nhanh 1 sản phẩm</h3>
+                        <button type="button" class="qap-x" data-qap-close aria-label="Đóng">&times;</button>
+                    </div>
+                    <div class="qap-body">
+                        <label class="qap-field">
+                            <span>Tên sản phẩm <b>*</b></span>
+                            <input type="text" name="product_name" maxlength="255">
+                        </label>
+                        <label class="qap-field">
+                            <span>Danh mục <b>*</b></span>
+                            <select name="category_id">
+                                <option value="">-- Chọn --</option>
+                                <?php foreach ($categories as $c): ?>
+                                <option value="<?php echo (int) $c['id']; ?>"><?php echo htmlspecialchars((string) $c['category_name'], ENT_QUOTES, 'UTF-8'); ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </label>
+                        <div class="qap-row">
+                            <label class="qap-field">
+                                <span>Đơn vị</span>
+                                <input type="text" name="unit" value="gói" list="qap-units">
+                                <datalist id="qap-units">
+                                    <option value="gói"></option><option value="túi"></option><option value="chai"></option>
+                                    <option value="can"></option><option value="hộp"></option>
+                                </datalist>
+                            </label>
+                            <label class="qap-field">
+                                <span>Khối lượng (kg)</span>
+                                <input type="text" name="weight_kg" inputmode="decimal">
+                            </label>
+                        </div>
+                        <label class="qap-field">
+                            <span>Đơn giá (giá xuất xưởng)</span>
+                            <input type="text" name="selling_price" inputmode="numeric">
+                        </label>
+                        <p class="qap-note">Sản phẩm mới có tồn 0. Hãy nhập kho trước khi bấm Ghi, nếu không cả phiếu sẽ bị báo thiếu tồn.</p>
+                        <p class="qap-error" role="alert" hidden></p>
+                    </div>
+                    <div class="qap-foot">
+                        <button type="button" class="qap-cancel" data-qap-close>Hủy</button>
+                        <button type="submit" class="qap-ok">Thêm</button>
+                    </div>
+                </form>
+            </div>
+            <?php endif; ?>
+
             <div class="line"></div>
             <div class="history-bar">
                 <div class="history">

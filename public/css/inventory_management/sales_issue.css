@@ -679,6 +679,140 @@
     color: #92400e;
 }
 
+/* Dropdown dạng bảng "Tên hàng | Tồn hiện tại" + chân nút "Thêm" (sales_issue.js).
+   Scope bằng .psd-table: "Xuất kho khác" vẫn dùng dropdown danh sách ở trên. */
+.product-suggest-dropdown.psd-table {
+    box-sizing: border-box;
+    padding: 0;
+    max-height: none;
+    overflow: hidden;
+}
+.psd-table .psd-head,
+.psd-table .psd-list li:not(.empty) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 104px;
+    align-items: center;
+    gap: 12px;
+}
+.psd-table .psd-head {
+    padding: 8px 14px;
+    background: var(--color-gray-50);
+    border-bottom: 1px solid var(--color-gray-200);
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: .3px;
+    text-transform: uppercase;
+    color: var(--color-gray-700);
+}
+.psd-table .psd-head span:last-child,
+.psd-table .psd-stock { text-align: right; }
+.psd-table .psd-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: 260px;
+    overflow-y: auto;
+}
+.psd-table .psd-list li + li { border-top: 1px solid var(--color-gray-200); }
+.psd-table .psd-name { min-width: 0; overflow-wrap: anywhere; }
+.psd-table .psd-stock { font-weight: 700; white-space: nowrap; }
+.psd-table .psd-stock small { font-weight: 400; color: var(--color-gray-500); }
+.psd-table .psd-stock.is-out { color: #b91c1c; }
+.psd-table .psd-foot {
+    padding: 8px 10px;
+    border-top: 1px solid var(--color-gray-200);
+    background: var(--color-gray-50);
+}
+.psd-table .psd-add {
+    width: 100%;
+    padding: 9px 12px;
+    border: 1.5px dashed #9bbfa6;
+    border-radius: 8px;
+    background: var(--color-white);
+    color: #096926;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.psd-table .psd-add:hover,
+.psd-table .psd-add.active { border-color: #096926; background: var(--color-green-soft); }
+
+/* Modal "Thêm nhanh 1 sản phẩm" */
+.qap-mask {
+    position: fixed;
+    inset: 0;
+    z-index: 2500;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 6vh 16px 16px;
+    overflow-y: auto;
+    background: rgba(15, 23, 42, .45);
+}
+.qap-mask[hidden] { display: none; }
+.qap-box {
+    width: min(460px, 100%);
+    background: var(--color-white);
+    border-radius: 12px;
+    box-shadow: 0 20px 50px rgba(16, 24, 40, .25);
+}
+.qap-head,
+.qap-foot { display: flex; align-items: center; gap: 10px; padding: 12px 18px; }
+.qap-head { justify-content: space-between; border-bottom: 1px solid var(--color-gray-200); }
+.qap-head h3 { margin: 0; font-size: 16px; font-weight: 700; color: #096926; }
+.qap-x { border: 0; background: none; font-size: 24px; line-height: 1; color: var(--color-gray-500); cursor: pointer; }
+.qap-body { display: flex; flex-direction: column; gap: 12px; padding: 14px 18px; }
+.qap-row { display: flex; gap: 12px; }
+.qap-row .qap-field { flex: 1; min-width: 0; }
+.qap-field { display: flex; flex-direction: column; gap: 4px; }
+.qap-field span { font-size: 12.5px; font-weight: 600; color: var(--color-gray-700); }
+.qap-field b { color: #b91c1c; }
+.qap-field input,
+.qap-field select {
+    box-sizing: border-box;
+    width: 100%;
+    height: 40px;
+    padding: 8px 10px;
+    border: 1.5px solid var(--color-gray-200);
+    border-radius: 8px;
+    background: var(--color-white);
+    font: inherit;
+    font-size: 14px;
+    color: var(--color-gray-700);
+    outline: none;
+}
+.qap-field input:focus,
+.qap-field select:focus { border-color: var(--color-green); box-shadow: 0 0 0 3px rgba(22, 163, 74, .15); }
+.qap-note {
+    margin: 0;
+    padding: 8px 10px;
+    border: 1px solid #fde68a;
+    border-radius: 8px;
+    background: #fffbea;
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: #78350f;
+}
+.qap-error { margin: 0; font-size: 13px; font-weight: 600; color: #b91c1c; }
+.qap-foot { justify-content: flex-end; border-top: 1px solid var(--color-gray-200); }
+.qap-foot button {
+    padding: 9px 20px;
+    border-radius: 8px;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.qap-cancel { border: 1px solid #d1d5db; background: var(--color-white); color: var(--color-gray-700); }
+.qap-ok { border: 1px solid #096926; background: #096926; color: #fff; }
+.qap-ok:disabled { opacity: .6; cursor: wait; }
+@media (max-width: 768px) {
+    .qap-mask { padding: 12px 10px; }
+    .qap-field input,
+    .qap-field select { font-size: 16px; }   /* <16px thì iPhone tự phóng to khi chạm */
+}
+
 /* ============================================
    4. Responsive
    ============================================ */

@@ -2779,34 +2779,56 @@ function im_save_latest_purchase_price($product_id, $price, $created_at = null, 
 
 /**
  * Tìm trong products theo keyword; nếu không có kết quả thì fallback sang
- * material_information. Trả về mảng đồng nhất shape {id, name, type}.
- * type = 'product' | 'material'.
+ * material_information. Trả về mảng đồng nhất shape {id, name, type, unit, stock}.
+ * type = 'product' | 'material'. stock = tồn hiện tại, đọc đúng dòng tồn mà lúc Ghi sẽ kiểm.
  */
 function im_search_products_or_materials($keyword)
 {
     $keyword = trim($keyword);
     if ($keyword === '') return [];
     $kw  = escape_string($keyword);
-    $sql = "SELECT id, product_name AS name
-            FROM products
-            WHERE product_name LIKE '%$kw%'
-            ORDER BY product_name ASC
+    $shape = function ($type) {
+        return function ($r) use ($type) {
+            return [
+                'id'    => (int) $r['id'],
+                'name'  => $r['name'],
+                'type'  => $type,
+                'unit'  => (string) ($r['unit'] ?? ''),
+                'stock' => (float) ($r['stock'] ?? 0),
+            ];
+        };
+    };
+    $sql = "SELECT p.id, p.product_name AS name, p.unit,
+                   (SELECT f.quantity FROM finished_goods_inventory f WHERE f.product_id = p.id LIMIT 1) AS stock
+            FROM products p
+            WHERE p.product_name LIKE '%$kw%'
+            ORDER BY p.product_name ASC
             LIMIT 15";
     $rows = db_fetch_array($sql) ?: [];
     if (!empty($rows)) {
-        return array_map(function ($r) {
-            return ['id' => (int) $r['id'], 'name' => $r['name'], 'type' => 'product'];
-        }, $rows);
+        return array_map($shape('product'), $rows);
     }
-    $sql2 = "SELECT id, material_name AS name
-             FROM material_information
-             WHERE material_name LIKE '%$kw%'
-             ORDER BY material_name ASC
+    $sql2 = "SELECT mi.id, mi.material_name AS name, mi.unit,
+                    (SELECT m.quantity FROM material_inventory m WHERE m.material_id = mi.id LIMIT 1) AS stock
+             FROM material_information mi
+             WHERE mi.material_name LIKE '%$kw%'
+             ORDER BY mi.material_name ASC
              LIMIT 15";
-    $rows2 = db_fetch_array($sql2) ?: [];
-    return array_map(function ($r) {
-        return ['id' => (int) $r['id'], 'name' => $r['name'], 'type' => 'material'];
-    }, $rows2);
+    return array_map($shape('material'), db_fetch_array($sql2) ?: []);
+}
+
+/**
+ * Ai được "Thêm nhanh 1 sản phẩm" ở Xuất kho bán hàng: admin, hoặc người được GÁN view này và không ở chế độ
+ * chỉ xem. Chặt hơn các action ghi phiếu vì đây là thêm vào danh mục sản phẩm dùng chung.
+ */
+function im_can_quick_add_product()
+{
+    if (permission_is_admin()) return true;
+    $user = permission_current_user();
+    $view = permission_find_view('warehouse_outbound', 'warehouse_outbound', 'sales_delivery_note');
+    if (!$user || !$view) return false;
+    return permission_user_has_view((int) $user['id'], (int) $view['id'])
+        && permission_user_can_edit('warehouse_outbound', 'warehouse_outbound', 'sales_delivery_note');
 }
 
 /** Lấy weight_kg mới nhất của 1 product từ product_weights. 0 nếu không có. */

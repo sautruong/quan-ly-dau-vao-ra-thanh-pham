@@ -24,7 +24,12 @@ function sales_delivery_noteAction()
     // "Qui tắc giá" ai vào được màn này cũng dùng; riêng link "Xem Định mức" cần quyền xem view đó.
     require_once __DIR__ . '/../../production_norm/models/production_normModel.php';
 
+    // "Thêm nhanh 1 sản phẩm" ở dropdown Tên hàng hóa: chỉ dựng modal cho người được thêm.
+    $can_quick_add = im_can_quick_add_product();
+
     load_view('sales_delivery_note', [
+        'can_quick_add'  => $can_quick_add,
+        'categories'     => $can_quick_add ? (db_fetch_array("SELECT id, category_name FROM product_categories ORDER BY id") ?: []) : [],
         'can_view_norm'  => pn_user_can_view(),
         'plan_date'      => $plan_date,
         'history'        => $history,

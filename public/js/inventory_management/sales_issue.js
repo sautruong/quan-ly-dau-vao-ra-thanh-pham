@@ -184,11 +184,12 @@
     const histFilter = { keyword: '', dateFrom: '', dateTo: '' };
 
     // 1 dropdown sản phẩm dùng chung, gắn vào body, định vị tuyệt đối dưới input đang gõ
-    const $prodDropdown = document.createElement('ul');
-    $prodDropdown.className = 'customer-dropdown product-suggest-dropdown';
+    // Bảng 2 cột "Tên hàng | Tồn hiện tại" + chân có nút "Thêm" (chỉ khi view dựng modal thêm nhanh).
+    const $qapMask = document.getElementById('qap-mask');
+    const $prodDropdown = document.createElement('div');
+    $prodDropdown.className = 'product-suggest-dropdown psd-table';
     $prodDropdown.style.position = 'absolute';
     $prodDropdown.style.zIndex = '20';
-    $prodDropdown.style.maxWidth = '320px';
     document.body.appendChild($prodDropdown);
 
     // ---------- Helpers ----------
@@ -591,32 +592,66 @@
         activeProductInput = inputEl;
         if (kw === '') { hideProductDropdown(); return; }
         postForm('search_product_or_material', { keyword: kw }).then(res => {
+            // Kết quả về muộn (đã rời ô / gõ tiếp) thì bỏ, kẻo dropdown bật lại đè lên chỗ khác.
+            if (document.activeElement !== inputEl || inputEl.value.trim() !== kw) return;
             renderProductDropdown(res.data || [], inputEl);
         });
     }, 220);
 
-    function positionProductDropdown(inputEl) {
+    let prodAbove = false;   // đang mở LÊN TRÊN ô (dưới ô hết chỗ, thường do bàn phím ảo)
+
+    /* refit = tính lại chiều cao + mở lên/xuống: chỉ khi mở hoặc khổ màn hình đổi. Cuộn trang thì chỉ
+       bám theo ô, không đổi chiều cao (kẻo nút "Thêm" chạy khỏi ngón tay). */
+    function positionProductDropdown(inputEl, refit) {
         const r = inputEl.getBoundingClientRect();
-        $prodDropdown.style.top  = (window.scrollY + r.bottom + 4) + 'px';
-        $prodDropdown.style.left = (window.scrollX + r.left) + 'px';
-        $prodDropdown.style.minWidth = r.width + 'px';
+        // Rộng bằng ô nhập nhưng tối thiểu 420px cho đủ 2 cột, và không tràn mép màn hình.
+        const vw = document.documentElement.clientWidth;
+        const width = Math.min(Math.max(420, r.width), vw - 16);
+        const left = Math.max(8, Math.min(r.left, vw - width - 8));
+        $prodDropdown.style.left  = (window.scrollX + left) + 'px';
+        $prodDropdown.style.width = width + 'px';
+        if (refit) fitProductList(r);
+        const top = prodAbove ? r.top - 4 - $prodDropdown.offsetHeight : r.bottom + 4;
+        $prodDropdown.style.top = (window.scrollY + top) + 'px';
+    }
+
+    function fitProductList(inputRect) {
+        const $list = $prodDropdown.querySelector('.psd-list');
+        if (!$list) return;
+        const vv = window.visualViewport;
+        const vvTop = vv ? vv.offsetTop : 0;
+        const bottom = vvTop + (vv ? vv.height : window.innerHeight);
+        const header = document.querySelector('.app-header');     // thanh đầu dính che mất phần trên
+        const top = Math.max(vvTop, header ? header.getBoundingClientRect().bottom : 0);
+        const chrome = $prodDropdown.offsetHeight - $list.offsetHeight;   // tiêu đề + chân
+        const below = bottom - inputRect.bottom - 12 - chrome;
+        const above = inputRect.top - top - 12 - chrome;
+        prodAbove = below < 140 && above > below;
+        $list.style.maxHeight = Math.max(96, Math.min(260, prodAbove ? above : below)) + 'px';
     }
 
     function renderProductDropdown(items, inputEl) {
         prodDropdownItems = items;
         prodActiveIdx = -1;
-        if (!items.length) {
-            $prodDropdown.innerHTML = '<li class="empty">Không tìm thấy hàng hóa</li>';
-        } else {
-            $prodDropdown.innerHTML = items.map((it, i) => {
+        const rows = !items.length
+            ? '<li class="empty">Không tìm thấy hàng hóa</li>'
+            : items.map((it, i) => {
                 const badge = it.type === 'material'
                     ? ' <span class="item-type-badge material">NVL</span>'
                     : ' <span class="item-type-badge product">TP</span>';
-                return `<li data-id="${it.id}" data-type="${escapeHtml(it.type || 'product')}" data-idx="${i}">${escapeHtml(it.name)}${badge}</li>`;
+                const stock = Number(it.stock) || 0;
+                return `<li data-id="${it.id}" data-type="${escapeHtml(it.type || 'product')}" data-name="${escapeHtml(it.name)}" data-idx="${i}">`
+                    + `<span class="psd-name">${escapeHtml(it.name)}${badge}</span>`
+                    + `<span class="psd-stock${stock <= 0 ? ' is-out' : ''}">${fmtNumber(stock)}`
+                    + `${it.unit ? ' <small>' + escapeHtml(it.unit) + '</small>' : ''}</span></li>`;
             }).join('');
-        }
-        positionProductDropdown(inputEl);
+        const foot = $qapMask
+            ? '<div class="psd-foot"><button type="button" class="psd-add"><i class="fa-solid fa-plus"></i> Thêm</button></div>'
+            : '';
+        $prodDropdown.innerHTML = '<div class="psd-head"><span>Tên hàng</span><span>Tồn hiện tại</span></div>'
+            + '<ul class="psd-list">' + rows + '</ul>' + foot;
         $prodDropdown.classList.add('active');
+        positionProductDropdown(inputEl, true);
     }
 
     function hideProductDropdown() {
@@ -630,12 +665,11 @@
         const id   = parseInt(el.getAttribute('data-id'), 10);
         const type = el.getAttribute('data-type') || 'product';
         if (!id || !activeProductInput) return;
-        const tr = activeProductInput.closest('tr');
-        // Lấy text gốc (không gồm badge)
-        const liClone = el.cloneNode(true);
-        const badge = liClone.querySelector('.item-type-badge');
-        if (badge) badge.remove();
-        const text = (liClone.textContent || '').trim();
+        applyItemToRow(activeProductInput.closest('tr'), id, type, el.getAttribute('data-name') || '');
+    }
+
+    /** Gắn 1 hàng hóa vào dòng tr: từ dropdown, hoặc vừa "Thêm nhanh" xong. */
+    function applyItemToRow(tr, id, type, text) {
         // Kiểm tra trùng cùng (id, type) trong các dòng khác
         const rows = $tbody.querySelectorAll('tr');
         for (const r of rows) {
@@ -651,7 +685,9 @@
         clearRowRule(tr);
         tr.setAttribute('data-product-id', id);
         tr.setAttribute('data-item-type', type);
-        activeProductInput.value = text;
+        tr.classList.remove('row-shortage');
+        tr.removeAttribute('title');
+        tr.querySelector('.name_product').value = text;
         hideProductDropdown();
 
         // Cập nhật warehouse cell theo type ngay (UX nhanh hơn)
@@ -688,10 +724,10 @@
     $tbody.addEventListener('focusin', (e) => {
         if (e.target.classList.contains('name_product')) {
             activeProductInput = e.target;
-            const kw = (e.target.value || '').trim();
-            if (kw && prodDropdownItems.length) {
-                positionProductDropdown(e.target);
-                $prodDropdown.classList.add('active');
+            // Quay lại ô đang gõ dở (chưa chọn hàng) thì tìm lại — tồn cũng là số mới nhất.
+            const tr = e.target.closest('tr');
+            if ((e.target.value || '').trim() && tr && !tr.getAttribute('data-product-id')) {
+                runProductSearch(e.target);
             }
         }
     });
@@ -699,7 +735,8 @@
     $tbody.addEventListener('keydown', (e) => {
         if (!e.target.classList.contains('name_product')) return;
         if (!$prodDropdown.classList.contains('active')) return;
-        const items = $prodDropdown.querySelectorAll('li:not(.empty)');
+        // Nút "Thêm" là mục cuối của vòng mũi tên.
+        const items = $prodDropdown.querySelectorAll('li:not(.empty), .psd-add');
         if (!items.length) return;
         if (e.key === 'ArrowDown') {
             e.preventDefault();
@@ -708,11 +745,13 @@
             e.preventDefault();
             prodActiveIdx = (prodActiveIdx - 1 + items.length) % items.length;
         } else if (e.key === 'Enter' || e.key === 'Tab') {
-            // Enter hoặc Tab đều chọn item đang active (hoặc item đầu nếu chưa di chuyển).
-            const idx = prodActiveIdx >= 0 ? prodActiveIdx : 0;
-            if (items[idx]) {
+            // Enter hoặc Tab đều chọn item đang active (hoặc hàng đầu nếu chưa di chuyển).
+            // Chưa di chuyển thì không bao giờ tự bấm "Thêm".
+            const el = prodActiveIdx >= 0 ? items[prodActiveIdx] : $prodDropdown.querySelector('li:not(.empty)');
+            if (el) {
                 e.preventDefault();
-                selectProductItem(items[idx]);
+                if (el.classList.contains('psd-add')) openQuickAdd();
+                else selectProductItem(el);
             }
             return;
         } else if (e.key === 'Escape') {
@@ -727,21 +766,92 @@
     });
 
     $prodDropdown.addEventListener('click', (e) => {
+        if (e.target.closest('.psd-add')) { openQuickAdd(); return; }
         const li = e.target.closest('li');
         if (!li || li.classList.contains('empty')) return;
         selectProductItem(li);
     });
+
+    /* ---------- Modal "Thêm nhanh 1 sản phẩm" ---------- */
+    const $qapForm = document.getElementById('qap-form');
+    let qapRow = null;    // dòng đang gõ lúc bấm "Thêm" — thêm xong thì điền vào đây
+    let qapBusy = false;
+
+    function qapError(msg, field) {
+        const $err = $qapForm.querySelector('.qap-error');
+        $err.textContent = msg || '';
+        $err.hidden = !msg;
+        if (field) field.focus();
+    }
+
+    function openQuickAdd() {
+        if (!$qapMask) return;
+        const input = activeProductInput;
+        qapRow = input ? input.closest('tr') : null;
+        const kw = input ? input.value.trim() : '';
+        hideProductDropdown();
+        $qapForm.reset();
+        qapError('');
+        $qapForm.elements.product_name.value = kw;
+        $qapMask.hidden = false;
+        (kw ? $qapForm.elements.category_id : $qapForm.elements.product_name).focus();
+    }
+
+    function closeQuickAdd() {
+        if (qapBusy) return;
+        $qapMask.hidden = true;
+        const $name = qapRow && qapRow.isConnected ? qapRow.querySelector('.name_product') : null;
+        if ($name) $name.focus();
+    }
+
+    if ($qapMask) {
+        $qapMask.addEventListener('click', (e) => { if (e.target.closest('[data-qap-close]')) closeQuickAdd(); });
+        // Nghe ở document: nút "Thêm" bị khoá lúc đang gửi nên con trỏ có thể rơi ra ngoài modal.
+        document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$qapMask.hidden) closeQuickAdd(); });
+        $qapForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            if (qapBusy) return;
+            const f = $qapForm.elements;
+            const name = f.product_name.value.trim();
+            const weight = f.weight_kg.value.trim().replace(',', '.');
+            if (!name) return qapError('Nhập tên sản phẩm.', f.product_name);
+            if (!f.category_id.value) return qapError('Chọn danh mục.', f.category_id);
+            if (weight !== '' && !(Number(weight) >= 0)) return qapError('Khối lượng phải là số, ví dụ 0,5.', f.weight_kg);
+            const $ok = $qapForm.querySelector('.qap-ok');
+            qapBusy = true;
+            $ok.disabled = true;
+            qapError('');
+            postForm('quick_add_product', {
+                product_name:  name,
+                category_id:   f.category_id.value,
+                unit:          f.unit.value.trim(),
+                weight_kg:     weight,
+                selling_price: f.selling_price.value.replace(/\D/g, ''),   // "150.000" -> 150000
+            }).then(res => {
+                if (!res || !res.success) { qapError((res && res.message) || 'Không thêm được sản phẩm.', f.product_name); return; }
+                $qapMask.hidden = true;
+                let tr = qapRow && qapRow.isConnected ? qapRow : null;
+                if (!tr) { ensureEmptyRow(); tr = $tbody.lastElementChild; }
+                applyItemToRow(tr, res.id, 'product', res.name);
+                showAutoToast('Đã thêm sản phẩm "' + res.name + '". Tồn đang là 0, nhớ nhập kho trước khi Ghi.');
+            }).catch(() => qapError('Lỗi kết nối, chưa rõ đã thêm hay chưa. Đóng rồi tìm lại tên trước khi thêm lần nữa.'))
+              .finally(() => { qapBusy = false; $ok.disabled = false; });
+        });
+    }
 
     window.addEventListener('scroll', () => {
         if ($prodDropdown.classList.contains('active') && activeProductInput) {
             positionProductDropdown(activeProductInput);
         }
     }, true);
-    window.addEventListener('resize', () => {
+    function refitProductDropdown() {
         if ($prodDropdown.classList.contains('active') && activeProductInput) {
-            positionProductDropdown(activeProductInput);
+            positionProductDropdown(activeProductInput, true);
         }
-    });
+    }
+    window.addEventListener('resize', refitProductDropdown);
+    // Bàn phím ảo bật/tắt chỉ đổi visualViewport (iPhone không bắn 'resize' của window).
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', refitProductDropdown);
 
     /* ---------- "Qui tắc giá": Đơn giá = Giá vốn × (100 + %) / 100, làm tròn 1.000 đ ----------
        Vào trang vẫn lấy đơn giá theo danh sách như cũ; chỉ khi bấm "Áp dụng" mới tính lại, và chỉ cho phiếu

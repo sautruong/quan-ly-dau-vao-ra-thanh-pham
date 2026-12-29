@@ -1554,6 +1554,49 @@ function search_product_or_materialAction()
 }
 
 /**
+ * AJAX: "Thêm nhanh 1 sản phẩm" từ dropdown Tên hàng hóa ở Xuất kho bán hàng.
+ * Tạo bằng đúng admin_create_product() của "Quản lý sản phẩm" để dữ liệu giống hệt. Không nhập tồn:
+ * tồn chỉ tăng qua chứng từ nhập kho.
+ */
+function quick_add_productAction()
+{
+    header('Content-Type: application/json; charset=utf-8');
+    $fail = function ($msg) {
+        echo json_encode(['success' => false, 'message' => $msg], JSON_UNESCAPED_UNICODE);
+        exit;
+    };
+    if (!im_can_quick_add_product()) $fail('Bạn chưa được quyền thêm sản phẩm.');
+
+    $name = trim((string) preg_replace('/\s+/u', ' ', (string) ($_POST['product_name'] ?? '')));
+    $cat  = (int) ($_POST['category_id'] ?? 0);
+    if ($name === '') $fail('Nhập tên sản phẩm.');
+    if (mb_strlen($name, 'UTF-8') > 255) $fail('Tên sản phẩm quá dài.');
+    if ($cat <= 0 || !db_fetch_row("SELECT id FROM product_categories WHERE id = $cat")) $fail('Chọn danh mục.');
+
+    require_once __DIR__ . '/../../admin_factory/models/adminModel.php';
+    if (admin_find_same_name_products($name)) {
+        $fail('Đã có sản phẩm tên "' . $name . '". Đóng khung này rồi chọn trong danh sách.');
+    }
+
+    $num = function ($key) {
+        $v = str_replace(',', '.', trim((string) ($_POST[$key] ?? '')));
+        return is_numeric($v) && (float) $v >= 0 ? (float) $v : '';
+    };
+    $res = admin_create_product([
+        'product_name'  => $name,
+        'category_id'   => $cat,
+        'unit'          => mb_substr(trim((string) ($_POST['unit'] ?? '')), 0, 50, 'UTF-8'),
+        'type'          => 'Sản xuất',
+        'weight_kg'     => $num('weight_kg'),
+        'selling_price' => $num('selling_price'),
+    ]);
+    if (empty($res['ok'])) $fail($res['message'] ?? 'Không tạo được sản phẩm.');
+
+    echo json_encode(['success' => true, 'id' => (int) $res['id'], 'name' => $name], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+/**
  * Lấy chi tiết 1 hàng hóa (product hoặc material) gồm weight_default + unit_price.
  * Input: id (int), type ('product'|'material').
  */
