@@ -88,6 +88,9 @@ if (!function_exists('lifecycle_table_exists')) {
         /* ----- Thông báo (chuông) ----- */
         lifecycle_safe_delete('notifications', "user_id = {$uid}");
 
+        /* ----- Mã "ghi nhớ đăng nhập" (helper/remember_login.php) ----- */
+        lifecycle_safe_delete('auth_remember_tokens', "user_id = {$uid}");
+
         /* ----- Bổ nhiệm admin phó (nếu có) ----- */
         lifecycle_safe_delete('admin_deputies', "user_id = {$uid}");
         lifecycle_safe_delete('admin_deputy_groups', "user_id = {$uid}");

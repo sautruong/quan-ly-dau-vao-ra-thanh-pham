@@ -81,30 +81,11 @@ function check_validation_login($username, $password)
             $_SESSION['user_login'] = $username;
             $_SESSION['fullname'] = $user['fullname'];
             //$_SESSION['fullname_login'] = check_login($username, $password, $list_users);
-            // xem xét để lưu vào cookie 
+            // Ghi nhớ đăng nhập: KHÔNG còn đặt cookie is_login/user_login (ai tự đặt 2 cookie đó là vào được,
+            // không cần mật khẩu). Chỉ phát 1 mã ngẫu nhiên, máy chủ giữ bản băm — xem helper/remember_login.php.
+            remember_forget_current();   // thu mã ghi nhớ cũ của trình duyệt này (có thể là của người khác)
             if (isset($_POST['remember-me'])) {
-                $expire = time() + 2592000;
-                setcookie('is_login', '1', [
-                    'expires' => $expire,
-                    'path' => '/',
-                    'secure' => isset($_SERVER['HTTPS']),
-                    'httponly' => true,
-                    'samesite' => 'Lax'
-                ]);
-                setcookie('user_login', $username, [
-                    'expires' => $expire,
-                    'path' => '/',
-                    'secure' => isset($_SERVER['HTTPS']),
-                    'httponly' => true,
-                    'samesite' => 'Lax'
-                ]);
-                setcookie('fullname', $user['fullname'], [
-                    'expires' => $expire,
-                    'path' => '/',
-                    'secure' => isset($_SERVER['HTTPS']),
-                    'httponly' => true,
-                    'samesite' => 'Lax'
-                ]);
+                remember_issue((int) $user['id']);
             }
             return True;
         }
@@ -392,6 +373,9 @@ function reset_password_process($identifier, $code, $password, $password_confirm
         'code_expired_at' => null,
     ], "id = {$uid}");
 
+    // Đổi mật khẩu → mọi thiết bị đang "ghi nhớ đăng nhập" phải đăng nhập lại bằng mật khẩu mới.
+    remember_forget_user($uid);
+
     return ['stt' => true];
 }
 
@@ -412,22 +396,8 @@ function logout_process()
     // Hủy session
     session_destroy();
 
-    // Xóa cookie session
-    $expire = time() - 2592000;
-    setcookie('is_login', '', [
-        'expires' => $expire,
-        'path' => '/',
-        'secure' => isset($_SERVER['HTTPS']),
-        'httponly' => true,
-        'samesite' => 'Lax'
-    ]);
-    setcookie('user_login', '', [
-        'expires' => $expire,
-        'path' => '/',
-        'secure' => isset($_SERVER['HTTPS']),
-        'httponly' => true,
-        'samesite' => 'Lax'
-    ]);
+    // Thu mã ghi nhớ đăng nhập của trình duyệt này + xoá cookie (kể cả cookie cũ).
+    remember_forget_current();
     if (!empty($result)) {
         return $result;
     }

@@ -15,17 +15,21 @@
  *  trong danh mục nên không bị chặn — chúng là thao tác con của 1 view.
  * ===================================================================== */
 
+require_once __DIR__ . '/remember_login.php';
+
 /** Bảo đảm session đã khởi động (router/guard có thể chạy trước controller). */
 function permission_boot_session()
 {
     if (session_status() === PHP_SESSION_NONE) {
         session_start();
     }
-    // Đồng bộ cookie -> session (giống check_auth()).
-    if (isset($_COOKIE['is_login']) && empty($_SESSION['is_login'])) {
-        $_SESSION['is_login']   = $_COOKIE['is_login'];
-        $_SESSION['user_login'] = $_COOKIE['user_login'] ?? '';
+    // Ghi nhớ đăng nhập: cookie CHỈ là mã ngẫu nhiên, đối chiếu bảng auth_remember_tokens
+    // (helper/remember_login.php). Cookie cũ is_login/user_login KHÔNG còn được tin — trước đây
+    // ai tự đặt 2 cookie đó là thành người đó, không cần mật khẩu.
+    if (empty($_SESSION['is_login']) && isset($_COOKIE[remember_cookie_name()])) {
+        remember_login_from_cookie();
     }
+    remember_clear_legacy_cookies();
 }
 
 /** Lấy bản ghi user đang đăng nhập (theo username trong session). Cache tĩnh. */

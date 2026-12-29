@@ -551,7 +551,7 @@ function resetPasswordAction()
 /** User đang đăng nhập (theo session). null nếu chưa đăng nhập. */
 function auth_current_session_user()
 {
-    $login = $_SESSION['user_login'] ?? ($_COOKIE['user_login'] ?? '');
+    $login = $_SESSION['user_login'] ?? '';
     $login = trim((string) $login);
     if ($login === '') return null;
     return find_user_by_identifier($login);
