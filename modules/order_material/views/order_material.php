@@ -42,6 +42,8 @@ $om_today = 'Ngày ' . date('j') . ' tháng ' . date('m') . ' năm ' . date('Y')
                             <input type="text" id="om-supplier-input" class="om-search-input" autocomplete="off"
                                 placeholder="Tìm nhà cung cấp..." spellcheck="false">
                             <button type="button" class="om-search-clear" id="om-search-clear" title="Xóa tìm kiếm"><i class="fa-solid fa-xmark"></i></button>
+                            <button type="button" class="om-search-toggle" id="om-search-toggle" title="Xem tất cả nhà cung cấp"
+                                aria-label="Xem tất cả nhà cung cấp" aria-controls="om-supplier-dropdown" aria-expanded="false"><i class="fa-solid fa-chevron-down"></i></button>
                             <ul class="om-search-dropdown" id="om-supplier-dropdown"></ul>
                         </div>
                         <button type="button" class="om-tool-btn" id="om-btn-min-setting" disabled

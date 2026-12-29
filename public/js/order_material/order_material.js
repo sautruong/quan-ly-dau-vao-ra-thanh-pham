@@ -21,7 +21,7 @@
 
     /* ---------- DOM ---------- */
     var $ = function (id) { return document.getElementById(id); };
-    var supInput = $('om-supplier-input'), supDrop = $('om-supplier-dropdown'), supClear = $('om-search-clear');
+    var supInput = $('om-supplier-input'), supDrop = $('om-supplier-dropdown'), supClear = $('om-search-clear'), supToggle = $('om-search-toggle');
     var btnMin = $('om-btn-min-setting'), btnSupInfo = $('om-btn-supplier-info');
     var matTbody = $('om-mat-tbody'), matRowTpl = $('om-mat-row-tpl');
     var faqBody = $('om-faq-body');
@@ -58,7 +58,6 @@
             body: JSON.stringify(obj)
         }).then(function (r) { return r.json(); });
     }
-    function debounce(fn, ms) { var t; return function () { var a = arguments, c = this; clearTimeout(t); t = setTimeout(function () { fn.apply(c, a); }, ms); }; }
     function esc(s) {
         return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
             return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
@@ -111,7 +110,13 @@
     /* =====================================================================
      *  KHỐI 1 — Tìm nhà cung cấp (dropdown + phím mũi tên / Tab / Enter)
      * ===================================================================== */
+    var supAllOpen = false;     // dropdown đang hiện TOÀN BỘ NCC (mở bằng nút mũi tên)
+    var supReq = 0;             // số thứ tự lượt tải -> bỏ qua kết quả về trễ
+    var supTimer = null;
+    var supSkipFocus = false;   // focus bằng code -> không tự tìm theo chữ đang có trong ô
+
     function renderSupDrop() {
+        supToggle.setAttribute('aria-expanded', supAllOpen ? 'true' : 'false');
         if (!supList.length) {
             supDrop.innerHTML = '<li class="om-sd-empty">Không tìm thấy nhà cung cấp.</li>';
             supDrop.classList.add('open');
@@ -126,20 +131,74 @@
         });
         supDrop.innerHTML = html;
         supDrop.classList.add('open');
+        // Danh sách dài: cuộn (chỉ trong dropdown) để dòng đang chọn luôn nhìn thấy.
+        var act = supDrop.querySelector('li.active');
+        if (act) {
+            var top = act.offsetTop, bottom = top + act.offsetHeight;
+            if (top < supDrop.scrollTop) supDrop.scrollTop = top;
+            else if (bottom > supDrop.scrollTop + supDrop.clientHeight) supDrop.scrollTop = bottom - supDrop.clientHeight;
+        }
     }
-    function closeSupDrop() { supDrop.classList.remove('open'); supActive = -1; }
+    function closeSupDrop() {
+        clearTimeout(supTimer);
+        supReq++;
+        supAllOpen = false;
+        supToggle.setAttribute('aria-expanded', 'false');
+        supDrop.classList.remove('open');
+        supActive = -1;
+    }
 
-    var doSupSearch = debounce(function () {
-        var kw = supInput.value.trim();
-        post('search_suppliers', { keyword: kw }).then(function (res) {
+    function doSupSearch() {
+        clearTimeout(supTimer);
+        var req = ++supReq;
+        supTimer = setTimeout(function () {
+            post('search_suppliers', { keyword: supInput.value.trim() }).then(function (res) {
+                if (req !== supReq) return;
+                supAllOpen = false;
+                supList = (res && res.data) || [];
+                supActive = supList.length ? 0 : -1;
+                renderSupDrop();
+            });
+        }, 180);
+    }
+
+    // Nút mũi tên: xổ TOÀN BỘ NCC, không phụ thuộc chữ đang có trong ô; bấm lại thì đóng.
+    function openAllSuppliers() {
+        clearTimeout(supTimer);
+        var req = ++supReq;
+        supAllOpen = true;
+        supToggle.setAttribute('aria-expanded', 'true');
+        supList = [];
+        supActive = -1;
+        supDrop.innerHTML = '<li class="om-sd-empty">Đang tải...</li>';
+        supDrop.scrollTop = 0;
+        supDrop.classList.add('open');
+        post('search_suppliers', { keyword: '' }).then(function (res) {
+            if (req !== supReq) return;
             supList = (res && res.data) || [];
-            supActive = supList.length ? 0 : -1;
+            supList.forEach(function (s, i) {
+                if (supplier && Number(s.id) === Number(supplier.id)) supActive = i;
+            });
             renderSupDrop();
+        }).catch(function () {
+            if (req !== supReq) return;
+            supDrop.innerHTML = '<li class="om-sd-empty">Không tải được danh sách, vui lòng thử lại.</li>';
         });
-    }, 180);
+    }
+    supToggle.addEventListener('mousedown', function (e) { e.preventDefault(); });
+    supToggle.addEventListener('click', function () {
+        if (supAllOpen) { closeSupDrop(); return; }
+        openAllSuppliers();
+        // Máy tính: đưa con trỏ vào ô để dùng ngay phím ↑ ↓ Enter / gõ lọc. Cảm ứng: không bung bàn phím.
+        if (!window.matchMedia('(pointer: coarse)').matches) {
+            supSkipFocus = true;
+            supInput.focus();
+            supSkipFocus = false;
+        }
+    });
 
     supInput.addEventListener('input', doSupSearch);
-    supInput.addEventListener('focus', function () { if (supInput.value.trim() !== '') doSupSearch(); });
+    supInput.addEventListener('focus', function () { if (!supSkipFocus && supInput.value.trim() !== '') doSupSearch(); });
 
     // Đang tìm sang NCC khác (gõ khác tên NCC đang chọn) -> làm trống danh sách NVL/FAQ của NCC cũ.
     supInput.addEventListener('input', function () {
@@ -187,7 +246,7 @@
         } else if (e.key === 'Enter' || e.key === 'Tab') {
             if (supActive >= 0 && supList[supActive]) {
                 e.preventDefault();
-                selectSupplier(supList[supActive]);
+                pickSupplier(supList[supActive]);
             }
         } else if (e.key === 'Escape') {
             closeSupDrop();
@@ -199,12 +258,23 @@
         if (!li) return;
         e.preventDefault();
         var i = parseInt(li.getAttribute('data-i'), 10);
-        if (supList[i]) selectSupplier(supList[i]);
+        if (supList[i]) pickSupplier(supList[i]);
     });
 
     document.addEventListener('click', function (e) {
         if (!e.target.closest('.om-search-wrap')) closeSupDrop();
     });
+
+    // Chọn từ dropdown. Chọn thẳng NCC KHÁC (không gõ chữ) -> làm trống phiếu của NCC cũ, giống như khi gõ tìm.
+    function pickSupplier(s) {
+        if (supplier && Number(supplier.id) === Number(s.id)) {
+            supInput.value = supplier.supplier_name;
+            closeSupDrop();
+            return;
+        }
+        if (supplier) resetSupplierSelection();
+        selectSupplier(s);
+    }
 
     function selectSupplier(s) {
         supplier = s;

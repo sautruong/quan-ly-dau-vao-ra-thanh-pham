@@ -190,7 +190,7 @@
 
 .om-search-input {
     width: 100%;
-    padding: 9px 12px 9px 34px;
+    padding: 9px 66px 9px 34px;
     border: 1px solid #d6dae0;
     border-radius: 8px;
     font: inherit;
@@ -204,9 +204,49 @@
     box-shadow: 0 0 0 3px rgba(46, 158, 87, .12);
 }
 
+/* Nút mũi tên nối liền cạnh phải ô tìm -> xổ toàn bộ NCC. */
+.om-search-toggle {
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    bottom: 1px;
+    width: 38px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: none;
+    border-left: 1px solid #d6dae0;
+    border-radius: 0 7px 7px 0;
+    background: #f6f8fa;
+    color: #313466;
+    font-size: 13px;
+    cursor: pointer;
+    transition: background .15s, color .15s;
+}
+
+.om-search-toggle:hover,
+.om-search-toggle[aria-expanded="true"] {
+    background: #eaf6ee;
+    color: #2e9e57;
+}
+
+.om-search-toggle:focus-visible {
+    outline: 2px solid #2e9e57;
+    outline-offset: -2px;
+}
+
+.om-search-toggle i {
+    transition: transform .15s;
+}
+
+.om-search-toggle[aria-expanded="true"] i {
+    transform: rotate(180deg);
+}
+
 .om-search-clear {
     position: absolute;
-    right: 8px;
+    right: 44px;
     top: 50%;
     transform: translateY(-50%);
     border: none;

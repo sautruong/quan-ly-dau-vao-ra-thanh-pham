@@ -183,11 +183,13 @@ function om_search_suppliers($keyword)
     $kw = trim((string) $keyword);
     $k  = escape_string($kw);
     $where = $kw === '' ? '' : "WHERE supplier_name LIKE '%$k%'";
+    // Không có từ khóa = nút mũi tên "xổ danh sách" -> trả về ĐẦY ĐỦ NCC; có từ khóa thì chỉ gợi ý 15 dòng.
+    $limit = $kw === '' ? '' : 'LIMIT 15';
     $sql = "SELECT id, supplier_name, phone_number, email, website, address
             FROM suppliers
             $where
             ORDER BY supplier_name ASC
-            LIMIT 15";
+            $limit";
     $rows = db_fetch_array($sql) ?: [];
     foreach ($rows as &$r) $r['id'] = (int) $r['id'];
     unset($r);
