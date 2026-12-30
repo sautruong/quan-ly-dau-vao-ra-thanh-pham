@@ -24,6 +24,8 @@
     var PAGE_DELIM = '<!--OFPAGE-->';
 
     var TOOLBAR_HTML =
+        // Nói thay gõ: chỉ hiện trên điện thoại, bấm do public/js/shared/noi_thay_go.js xử lý
+        '<button type="button" class="of-tb-btn of-tb-mic" title="Nói thay gõ" aria-label="Nói thay gõ"></button>' +
         '<button type="button" class="of-tb-btn" data-cmd="undo" title="Hoàn tác"><i class="fa-solid fa-rotate-left"></i></button>' +
         '<button type="button" class="of-tb-btn" data-cmd="redo" title="Làm lại"><i class="fa-solid fa-rotate-right"></i></button>' +
         '<span class="of-tb-sep"></span>' +

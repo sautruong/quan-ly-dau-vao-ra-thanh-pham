@@ -244,3 +244,6 @@ if ($__sb_admin || $__sb_is_deputy) {
 // Widget chat (góc phải dưới) — dùng chung cho mọi trang có app shell.
 require_once LAYOUTPATH . DIRECTORY_SEPARATOR . 'chat-widget.php';
 ?>
+<?php /* Nói thay gõ: mic trong mọi ô gõ chữ, chỉ điện thoại (JS tự nhận máy, máy tính không đổi gì). */ ?>
+<link rel="stylesheet" href="<?php echo asset_ver('public/css/shared/noi_thay_go.css'); ?>">
+<script src="<?php echo asset_ver('public/js/shared/noi_thay_go.js'); ?>"></script>
