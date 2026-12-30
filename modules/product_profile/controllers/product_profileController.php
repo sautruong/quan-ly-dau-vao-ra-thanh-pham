@@ -1687,6 +1687,15 @@ function ajax_toggle_standard_setAction()
     exit;
 }
 
+/** AJAX: bật/tắt "Sản phẩm có công bố dinh dưỡng" — cùng cột has_nutrition_fact với màn Quản lý sản phẩm. */
+function ajax_toggle_has_nutrition_factAction()
+{
+    header('Content-Type: application/json');
+    $ok = pp_set_has_nutrition_fact((int) ($_POST['product_id'] ?? 0), ($_POST['value'] ?? '0') === '1');
+    echo json_encode($ok ? ['success' => true] : ['success' => false, 'message' => 'Không tìm thấy sản phẩm, vui lòng tải lại trang.']);
+    exit;
+}
+
 /** AJAX: bật/tắt cờ "đã xác nhận công bố dinh dưỡng" (workflow riêng, KHÁC has_nutrition_fact). */
 function ajax_toggle_nutrition_fact_confirmedAction()
 {

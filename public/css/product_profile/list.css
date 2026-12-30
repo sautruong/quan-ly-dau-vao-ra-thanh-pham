@@ -142,6 +142,18 @@
     margin-bottom: 0px;
 }
 
+.nutrition-has-check {
+    display: inline-flex;
+    align-items: center;
+    cursor: pointer;
+    margin-bottom: 0px;
+}
+
+/* "Đã công bố" chỉ có nghĩa khi sản phẩm có công bố dinh dưỡng */
+.container-product[data-has-nutrition="0"] .nutrition-confirm-check {
+    display: none;
+}
+
 /* STYLE BUTTON THÊM - XÓA */
 .container-button {
     display: flex;
@@ -981,6 +993,170 @@ tr.freq-item:hover .btn-edit-filename { opacity: 1; }
 .search-input:focus+.search-icon,
 .search-box:focus-within .search-icon {
     color: #4CAF50;
+}
+
+/* ================================
+   CHẾ ĐỘ XEM: DẠNG LƯỚI / DẠNG DANH SÁCH
+   Danh sách dùng lại đúng các thẻ của dạng lưới, chỉ bày lại thành hàng.
+================================ */
+.pp-view-switch {
+    display: inline-flex;
+    border: 1px solid #e0e0e0;
+    border-radius: 10px;
+    overflow: hidden;
+    background: #fff;
+}
+
+.pp-view-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 7px 12px;
+    border: none;
+    background: transparent;
+    color: #6b7280;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: 0.2s;
+}
+
+.pp-view-btn + .pp-view-btn { border-left: 1px solid #e0e0e0; }
+.pp-view-btn:hover { color: #15803d; }
+.pp-view-btn[aria-pressed="true"] { background: #dcfce7; color: #15803d; }
+
+.btn-export-list {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 16px;
+    border-radius: 10px;
+    border: 1.5px solid #15803d;
+    background: #f0fdf4;
+    color: #15803d;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: 0.25s;
+    white-space: nowrap;
+}
+
+.btn-export-list:hover {
+    background: #15803d;
+    color: #fff;
+    box-shadow: 0 4px 12px rgba(21, 128, 61, 0.25);
+}
+
+.pp-list-head { display: none; }
+
+.container-category.is-list { counter-reset: pp-stt; }
+
+.container-category.is-list #wrapper-product {
+    display: block;
+    padding-right: 0;
+    margin-bottom: 22px;
+    border: 1px solid #e5e7eb;
+    border-radius: 10px;
+    overflow: hidden;
+}
+
+/* Thẻ đang bị lọc ẩn (display:none) không được đếm, nên STT luôn liền mạch */
+.container-category.is-list .container-product {
+    counter-increment: pp-stt;
+    display: grid;
+    grid-template-columns: 32px 48px minmax(150px, 1.5fr) 70px 82px 82px minmax(190px, 1.3fr) 108px;
+    align-items: center;
+    column-gap: 10px;
+    padding: 6px 12px;
+    border: none;
+    border-bottom: 1px solid #eef0f2;
+    border-radius: 0;
+    box-shadow: none;
+}
+
+.container-category.is-list .container-product:last-child { border-bottom: none; }
+
+.container-category.is-list .container-product:hover {
+    transform: none;
+    background: #f9fafb;
+}
+
+.container-category.is-list .container-product::before {
+    content: counter(pp-stt);
+    grid-column: 1;
+    grid-row: 1;
+    text-align: center;
+    font-size: 13px;
+    color: #6b7280;
+}
+
+/* Bỏ các lớp bọc để từng phần của thẻ thành một ô của hàng */
+.container-category.is-list .wp-title-product,
+.container-category.is-list .wp-title-button,
+.container-category.is-list .container-title-product,
+.container-category.is-list .nutrition-status-group,
+.container-category.is-list .content-product { display: contents; }
+
+.container-category.is-list .img_product { grid-column: 2; grid-row: 1; width: 48px; height: 56px; padding: 2px; }
+.container-category.is-list .img-product-overlay { gap: 3px; }
+.container-category.is-list .title-product { grid-column: 3; grid-row: 1; min-width: 0; }
+.container-category.is-list .title-product a { font-size: 14.5px; overflow-wrap: anywhere; }
+.container-category.is-list .standard-set-check { grid-column: 4; grid-row: 1; justify-self: center; }
+.container-category.is-list .nutrition-has-check { grid-column: 5; grid-row: 1; justify-self: center; }
+.container-category.is-list .nutrition-confirm-check { grid-column: 6; grid-row: 1; justify-self: center; }
+.container-category.is-list .wp-list-file { grid-column: 7; grid-row: 1; min-width: 0; }
+.container-category.is-list .title-file { overflow-wrap: anywhere; }
+.container-category.is-list .container-button { grid-column: 8; grid-row: 1; justify-content: center; flex-wrap: nowrap; gap: 6px; }
+.container-category.is-list .wp-icon-processing-file { gap: 0; }
+.container-category.is-list .wp-icon-processing-file a { width: 24px; height: 24px; }
+
+/* Đủ rộng thì có hàng tiêu đề cột, dính trên đầu khi cuộn */
+@media (min-width: 1321px) {
+    .container-category.is-list .pp-list-head {
+        display: grid;
+        grid-template-columns: 32px 48px minmax(150px, 1.5fr) 70px 82px 82px minmax(190px, 1.3fr) 108px;
+        align-items: center;
+        column-gap: 10px;
+        position: sticky;
+        top: 0;
+        z-index: 5;
+        padding: 8px 13px;
+        margin-bottom: 12px;
+        border-radius: 10px;
+        background: #f0fdf4;
+        color: #166534;
+        font-size: 12.5px;
+        font-weight: 700;
+        line-height: 1.3;
+        text-align: center;
+    }
+
+    .pp-list-head span:nth-child(3),
+    .pp-list-head span:nth-child(7) { text-align: left; }
+}
+
+/* Hẹp: mỗi sản phẩm hai dòng, dòng dưới là các dấu tích + nút */
+@media (max-width: 1320px) {
+    .container-category.is-list .container-product {
+        grid-template-columns: 26px 50px auto auto auto 1fr auto;
+        row-gap: 6px;
+        padding: 8px;
+    }
+    .container-category.is-list .container-product::before { grid-row: 1 / span 3; }
+    .container-category.is-list .img_product { grid-row: 1 / span 3; align-self: start; }
+    .container-category.is-list .title-product { grid-column: 3 / -1; grid-row: 1; }
+    .container-category.is-list .wp-list-file { grid-column: 3 / -1; grid-row: 2; }
+    .container-category.is-list .standard-set-check { grid-column: 3; grid-row: 3; }
+    .container-category.is-list .nutrition-has-check { grid-column: 4; grid-row: 3; }
+    .container-category.is-list .nutrition-confirm-check { grid-column: 5; grid-row: 3; }
+    .container-category.is-list .container-button { grid-column: 7; grid-row: 3; }
+}
+
+@media (max-width: 768px) {
+    .pp-view-switch { display: flex; }
+    .pp-view-btn { flex: 1; }
 }
 
 /* ================================

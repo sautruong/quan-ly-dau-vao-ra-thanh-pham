@@ -472,6 +472,18 @@ function pp_ensure_nutrition_fact_confirmed_column()
     }
 }
 
+/**
+ * Bật/tắt products.has_nutrition_fact ("Sản phẩm có công bố dinh dưỡng").
+ * Trả false khi không có sản phẩm; giá trị vốn đã đúng (màn khác vừa đổi) vẫn tính là thành công.
+ */
+function pp_set_has_nutrition_fact($product_id, $value)
+{
+    $product_id = (int) $product_id;
+    if ($product_id <= 0 || !db_fetch_row("SELECT id FROM products WHERE id = $product_id")) return false;
+    db_update('products', ['has_nutrition_fact' => $value ? 1 : 0], "id = $product_id");
+    return true;
+}
+
 /** AJAX: bật/tắt cờ "đã xác nhận công bố dinh dưỡng" cho 1 sản phẩm. */
 function pp_set_nutrition_fact_confirmed($product_id, $confirmed)
 {

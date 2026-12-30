@@ -32,6 +32,8 @@
     <script src="<?php echo asset_ver('public/js/admin_factory/data_export_excel.js'); ?>" defer></script>
     <!-- Lightbox xem ảnh dùng chung (InvoiceViewer) -->
     <script src="<?php echo asset_ver('public/js/shared/invoice_dropzone.js'); ?>" defer></script>
+    <!-- Dạng lưới / Dạng danh sách + Xuất Excel theo bộ lọc -->
+    <script src="<?php echo asset_ver('public/js/product_profile_list_view.js'); ?>" defer></script>
     <!-- Đổi ảnh sản phẩm: chọn tệp / dán Ctrl+V / kéo-thả trên .img_product -->
     <script src="<?php echo asset_ver('public/js/product_profile_image.js'); ?>" defer></script>
     <!-- Nén ZIP cho modal "Tần suất" (tải xuống tất cả file) -->
@@ -71,11 +73,25 @@
                         <option value="confirmed">SP đã công bố dinh dưỡng</option>
                         <option value="standard">Bộ hồ sơ chuẩn</option>
                     </select>
+                    <!-- Chế độ xem: cùng một bộ thẻ, chỉ đổi cách bày bằng CSS (.is-list) -->
+                    <div class="pp-view-switch" role="group" aria-label="Chế độ xem">
+                        <button type="button" class="pp-view-btn" data-view="grid" title="Xem dạng lưới" aria-pressed="true">
+                            <i class="fa-solid fa-table-cells-large"></i> Dạng lưới
+                        </button>
+                        <button type="button" class="pp-view-btn" data-view="list" title="Xem dạng danh sách" aria-pressed="false">
+                            <i class="fa-solid fa-list"></i> Dạng danh sách
+                        </button>
+                    </div>
                     <!-- Cụm nút thao tác: luôn dạt phải nhờ .wp-search-actions (margin-left:auto
                          nằm ở CHÍNH CỤM, không nằm ở 1 nút cụ thể — trước đây dựa vào
                          margin-left:auto của .btn-check-db nên khi app_shell.js dời nút đó lên
                          header thì cả cụm nhảy sang trái sau vài giây). -->
                     <div class="wp-search-actions">
+                        <!-- Xuất đúng các sản phẩm đang hiện theo ô tìm + bộ lọc -->
+                        <button type="button" class="btn-export-list" id="btn-export-list"
+                            data-export-excel data-export-target="#pp-export-table" title="Xuất danh sách sản phẩm đang lọc ra Excel">
+                            <i class="fa-solid fa-file-excel"></i> Xuất Excel
+                        </button>
                         <!-- Thành phần in nhãn, dựng từ công thức sản xuất (nhiều SP 1 lượt) -->
                         <button type="button" class="btn-ingredients" id="btn-label-ingredients" title="Xem thành phần in trên nhãn (theo công thức sản xuất)">
                             <i class="fa-solid fa-flask"></i> Xem thành phần
@@ -101,7 +117,23 @@
                 <?php endif; ?>
                 <!-- HIỂN THỊ DANH SÁCH SẢN PHẨM -->
                 <!-- Vòng lặp ngoài lấy danh mục -->
-                <div class="container-category">
+                <div class="container-category" id="pp-product-list">
+                    <script>
+                        // Gắn chế độ xem đã nhớ TRƯỚC khi vẽ thẻ, để không nháy từ lưới sang danh sách
+                        try {
+                            if (localStorage.getItem('pp_list_view') === 'list') document.getElementById('pp-product-list').classList.add('is-list');
+                        } catch (e) {}
+                    </script>
+                    <div class="pp-list-head">
+                        <span>STT</span>
+                        <span>Ảnh</span>
+                        <span>Tên sản phẩm</span>
+                        <span>Bộ hồ sơ chuẩn</span>
+                        <span>Có công bố dinh dưỡng</span>
+                        <span>Đã công bố dinh dưỡng</span>
+                        <span>File hồ sơ</span>
+                        <span>Thao tác</span>
+                    </div>
                     <?php foreach ($groups as $key => $category): ?>
                         <div class="wp-title-category">
                             <div class="title-categogy">
@@ -159,17 +191,20 @@
                                                             <span class="app-round-check-mark"><i class="fa-solid fa-check"></i></span>
                                                         </span>
                                                     </label>
-                                                    <?php if ($product_item['has_nutrition_fact'] == 1): ?>
-                                                        <label class="nutrition-confirm-check" title="Đã công bố dinh dưỡng">
-                                                            <span class="app-round-check app-round-check-orange">
-                                                                <input type="checkbox" class="chk-nutrition-confirmed" data-product-id="<?= $productId ?>" <?= !empty($product_item['nutrition_fact_confirmed']) ? 'checked' : '' ?>>
-                                                                <span class="app-round-check-mark"><i class="fa-solid fa-check"></i></span>
-                                                            </span>
-                                                        </label>
-                                                        <div class="nutrition-facts" title="Sản phẩm có công bố dinh dưỡng">
-                                                            <i class="fa-solid fa-circle-check"></i>
-                                                        </div>
-                                                    <?php endif; ?>
+                                                    <!-- Chỉ hiện khi SP có công bố dinh dưỡng (CSS theo data-has-nutrition) -->
+                                                    <label class="nutrition-confirm-check" title="Đã công bố dinh dưỡng">
+                                                        <span class="app-round-check app-round-check-orange">
+                                                            <input type="checkbox" class="chk-nutrition-confirmed" data-product-id="<?= $productId ?>" <?= !empty($product_item['nutrition_fact_confirmed']) ? 'checked' : '' ?>>
+                                                            <span class="app-round-check-mark"><i class="fa-solid fa-check"></i></span>
+                                                        </span>
+                                                    </label>
+                                                    <!-- products.has_nutrition_fact: cùng một ô với cột "Dinh dưỡng" ở màn Quản lý sản phẩm -->
+                                                    <label class="nutrition-has-check" title="Sản phẩm có công bố dinh dưỡng">
+                                                        <span class="app-round-check">
+                                                            <input type="checkbox" class="chk-has-nutrition" data-product-id="<?= $productId ?>" <?= $product_item['has_nutrition_fact'] == 1 ? 'checked' : '' ?>>
+                                                            <span class="app-round-check-mark"><i class="fa-solid fa-check"></i></span>
+                                                        </span>
+                                                    </label>
                                                 </div>
                                             </div>
                                             <div class="container-button">
@@ -401,6 +436,25 @@
                 <div class="checkdb-pagination"></div>
             </div>
         </div>
+    </div>
+
+    <!-- Bảng ẩn cho nút "Xuất Excel": dựng lại theo bộ lọc mỗi lần bấm (product_profile_list_view.js) -->
+    <div hidden>
+        <table id="pp-export-table">
+            <thead>
+                <tr>
+                    <th>STT</th>
+                    <th>Danh mục</th>
+                    <th>Tên sản phẩm</th>
+                    <th>Bộ hồ sơ chuẩn</th>
+                    <th>Có công bố dinh dưỡng</th>
+                    <th>Đã công bố dinh dưỡng</th>
+                    <th>Số file</th>
+                    <th>File hồ sơ</th>
+                </tr>
+            </thead>
+            <tbody></tbody>
+        </table>
     </div>
 
     <!-- ============================================================
@@ -652,6 +706,32 @@
                 });
             });
 
+            // Dấu tròn xanh lá "Sản phẩm có công bố dinh dưỡng" -> products.has_nutrition_fact
+            // (cùng cột với ô "Dinh dưỡng" ở màn Quản lý sản phẩm nên hai màn luôn khớp nhau)
+            document.querySelectorAll('.chk-has-nutrition').forEach(function (chk) {
+                chk.addEventListener('change', function () {
+                    var self = this;
+                    var val = this.checked ? '1' : '0';
+                    self.disabled = true;
+                    fetch('?mod=product_profile&controllers=product_profile&action=ajax_toggle_has_nutrition_fact', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                        body: 'product_id=' + encodeURIComponent(self.dataset.productId) + '&value=' + val
+                    }).then(function (r) { return r.json(); }).then(function (res) {
+                        if (!res || !res.success) {
+                            alert((res && res.message) || 'Lỗi cập nhật.');
+                            self.checked = !self.checked;
+                            return;
+                        }
+                        var card = self.closest('.container-product');
+                        if (card) card.setAttribute('data-has-nutrition', val);
+                    }).catch(function () {
+                        alert('Lỗi kết nối.');
+                        self.checked = !self.checked;
+                    }).finally(function () { self.disabled = false; });
+                });
+            });
+
             // Lọc tìm kiếm sản phẩm + lọc theo trạng thái công bố dinh dưỡng
             var input = document.getElementById('search-product');
             var nutritionFilter = document.getElementById('nutrition-filter-select');
@@ -670,7 +750,8 @@
                     if (mode === 'has') {
                         matchNutrition = card.getAttribute('data-has-nutrition') === '1';
                     } else if (mode === 'confirmed') {
-                        matchNutrition = card.getAttribute('data-nutrition-confirmed') === '1';
+                        matchNutrition = card.getAttribute('data-has-nutrition') === '1'
+                            && card.getAttribute('data-nutrition-confirmed') === '1';
                     } else if (mode === 'standard') {
                         matchNutrition = card.getAttribute('data-is-standard') === '1';
                     }
