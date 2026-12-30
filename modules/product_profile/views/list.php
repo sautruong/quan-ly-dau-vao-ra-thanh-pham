@@ -66,12 +66,17 @@
                         <i class="fa-solid fa-magnifying-glass search-icon"></i>
                         <input type="text" id="search-product" class="search-input" placeholder="Tìm kiếm sản phẩm...">
                     </div>
-                    <!-- Bộ lọc "Đã công bố dinh dưỡng" -->
-                    <select id="nutrition-filter-select" class="wp-nutrition-filter" title="Lọc theo trạng thái công bố dinh dưỡng">
+                    <!-- Bộ lọc nhóm sản phẩm -->
+                    <select id="nutrition-filter-select" class="wp-nutrition-filter" title="Lọc theo nhóm sản phẩm">
                         <option value="all">Tất cả</option>
                         <option value="has">SP có công bố dinh dưỡng</option>
-                        <option value="confirmed">SP đã công bố dinh dưỡng</option>
                         <option value="standard">Bộ hồ sơ chuẩn</option>
+                    </select>
+                    <!-- Bộ lọc trạng thái: chỉ tính trong các SP CÓ công bố dinh dưỡng (gồm đã + chưa công bố) -->
+                    <select id="nutrition-status-select" class="wp-nutrition-filter" title="Lọc theo trạng thái công bố, trong các sản phẩm có công bố dinh dưỡng">
+                        <option value="all">Mọi trạng thái công bố</option>
+                        <option value="confirmed">Đã công bố dinh dưỡng</option>
+                        <option value="pending">Chưa công bố dinh dưỡng</option>
                     </select>
                     <!-- Chế độ xem: cùng một bộ thẻ, chỉ đổi cách bày bằng CSS (.is-list) -->
                     <div class="pp-view-switch" role="group" aria-label="Chế độ xem">
@@ -735,6 +740,7 @@
             // Lọc tìm kiếm sản phẩm + lọc theo trạng thái công bố dinh dưỡng
             var input = document.getElementById('search-product');
             var nutritionFilter = document.getElementById('nutrition-filter-select');
+            var statusFilter = document.getElementById('nutrition-status-select');
             var products = document.querySelectorAll('.container-product');
             var categories = document.querySelectorAll('.container-category > .wp-title-category');
             var productWrappers = document.querySelectorAll('#wrapper-product');
@@ -742,20 +748,18 @@
             function applyFilters() {
                 var keyword = input.value.toLowerCase().trim();
                 var mode = nutritionFilter.value;
+                var status = statusFilter.value;
 
                 products.forEach(function (card) {
                     var name = card.getAttribute('data-product-name');
                     var matchKeyword = name.indexOf(keyword) !== -1;
-                    var matchNutrition = true;
-                    if (mode === 'has') {
-                        matchNutrition = card.getAttribute('data-has-nutrition') === '1';
-                    } else if (mode === 'confirmed') {
-                        matchNutrition = card.getAttribute('data-has-nutrition') === '1'
-                            && card.getAttribute('data-nutrition-confirmed') === '1';
-                    } else if (mode === 'standard') {
-                        matchNutrition = card.getAttribute('data-is-standard') === '1';
-                    }
-                    card.style.display = (matchKeyword && matchNutrition) ? '' : 'none';
+                    var has = card.getAttribute('data-has-nutrition') === '1';
+                    var confirmed = card.getAttribute('data-nutrition-confirmed') === '1';
+                    var matchMode = mode === 'all'
+                        || (mode === 'has' && has)
+                        || (mode === 'standard' && card.getAttribute('data-is-standard') === '1');
+                    var matchStatus = status === 'all' || (has && confirmed === (status === 'confirmed'));
+                    card.style.display = (matchKeyword && matchMode && matchStatus) ? '' : 'none';
                 });
 
                 // Ẩn danh mục nếu tất cả sản phẩm bên trong đều bị ẩn
@@ -771,6 +775,8 @@
 
             input.addEventListener('input', applyFilters);
             nutritionFilter.addEventListener('change', applyFilters);
+            statusFilter.addEventListener('change', applyFilters);
+            applyFilters(); // trình duyệt có thể giữ lại lựa chọn cũ khi tải lại trang
         });
     </script>
     <script src="<?php echo asset_ver('public/js/shared/app_shell.js'); ?>"></script>
