@@ -108,6 +108,7 @@ $ajax_base = '?mod=admin_factory&controllers=admin&action=';
         }
         .btn-cancel:hover { background: #e2e2e2; }
     </style>
+    <link rel="stylesheet" href="<?php echo asset_ver('public/css/admin_factory/admin_table_mobile.css'); ?>">
     <link rel="stylesheet" href="<?php echo asset_ver('public/css/shared/app_shell.css'); ?>">
 </head>
 

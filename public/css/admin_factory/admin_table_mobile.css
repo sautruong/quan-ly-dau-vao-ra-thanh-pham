@@ -1,0 +1,25 @@
+/* =====================================================================
+   BẢNG .admin-table TRÊN ĐIỆN THOẠI (≤768px) — máy tính không đổi gì.
+   Trước đây .content canh giữa (align-items: center) nên bảng rộng hơn màn hình tràn đều hai bên, mà trang khóa cuộn ngang:
+   cột đầu (tên) và cột cuối (Thao tác) đều không vuốt tới được.
+   Nay bảng tự cuộn hai chiều trong khung của nó. Nạp SAU <style> của view. "screen": không áp khi in.
+   ===================================================================== */
+@media screen and (max-width: 768px) {
+    .admin-table {
+        display: block;
+        align-self: stretch;
+        width: 100%;
+        overflow: auto;
+        -webkit-overflow-scrolling: touch;
+        /* Vừa phần còn lại dưới các cụm ghim (--af-sticky-offset do sticky_table.js đo); máy xoay ngang vẫn còn ít nhất 280px. */
+        max-height: max(280px, calc(100vh - var(--af-sticky-offset, 170px) - 24px));
+        max-height: max(280px, calc(100dvh - var(--af-sticky-offset, 170px) - 24px));
+    }
+    /* Tiêu đề nay ghim theo khung bảng nên bám mép trên khung (sticky_table.js đặt top theo trang), không cần dải trắng che khe. */
+    table.admin-table[data-sticky-thead] thead th { top: -1px !important; }   /* -1px: che khe viền gộp, chữ dòng dưới không ló lên */
+    table.admin-table[data-sticky-thead] thead th::before { display: none; }
+
+    /* Ô tìm một dòng, các nút xuống dòng dưới: trước đây "Xuất Excel" và "+ Thêm" nằm ngoài màn hình. */
+    .toolbar { flex-wrap: wrap; gap: 8px; }
+    .toolbar .search-input { flex: 1 1 100%; min-width: 0; box-sizing: border-box; }
+}

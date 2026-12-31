@@ -156,6 +156,7 @@ foreach ($customers as $c) {
         .btn-delete.is-hide { color: #92400e; border-color: #e8cf94; }
     </style>
     <link rel="stylesheet" href="<?php echo asset_ver('public/css/shared/branch_customer_drawer.css'); ?>">
+    <link rel="stylesheet" href="<?php echo asset_ver('public/css/admin_factory/admin_table_mobile.css'); ?>">
     <link rel="stylesheet" href="<?php echo asset_ver('public/css/shared/app_shell.css'); ?>">
 </head>
 

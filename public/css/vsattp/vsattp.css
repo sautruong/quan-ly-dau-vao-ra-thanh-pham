@@ -441,3 +441,32 @@
     .vt-cell-input { border: none; }
     @page { size: A4 landscape; margin: 12mm; }
 }
+
+/* ============================================================
+ *  Điện thoại (≤768px) — chỉ trên màn hình, không áp khi in
+ *  .content canh giữa nên biểu mẫu rộng hơn màn hình tràn đều hai bên, mà trang khóa cuộn ngang: cột STT / tên và cột cuối
+ *  không vuốt tới được. Nay biểu mẫu vừa bề ngang màn hình, riêng bảng vuốt ngang trong khung của nó.
+ * ============================================================ */
+@media screen and (max-width: 768px) {
+    .content { padding-left: 0; padding-right: 0; }   /* #wrapper đã có lề 16px */
+
+    .vt-controls,
+    .vt-table-actions,
+    .vt-sheet { align-self: stretch; min-width: 0; }
+
+    .vt-daterange { flex: 1 1 100%; min-width: 0; }
+    .vt-daterange .vt-field { flex: 1 1 0; min-width: 0; }
+    .vt-daterange .vt-field input { width: 100%; min-width: 0; box-sizing: border-box; }
+
+    .vt-sheet { padding: 18px 12px; }
+    .vt-table {
+        display: block;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+    .vt-table .vt-cell-name,
+    .vt-table .vt-cell-supplier { min-width: 150px; }
+
+    .vt-signatures { gap: 8px; }
+    .vt-sign-col { flex: 1 1 0; min-width: 0; }
+}
