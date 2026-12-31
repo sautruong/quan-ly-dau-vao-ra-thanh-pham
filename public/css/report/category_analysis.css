@@ -26,6 +26,13 @@ body.app-view-dark #wrapper > .cta-page { background: #181818 !important; color-
 .cta-page *, .cta-page *::before { box-sizing: border-box; }
 .cta-page ul, .cta-page ol { list-style: none; margin: 0; padding: 0; }
 
+/* Máy tính: global.css khóa html/body/#wrapper trong 1 màn hình nên vùng nội dung phải tự cuộn.
+   Từ 768px trở xuống app_shell.css đã cho cả trang cuộn, không đặt ở đây kẻo thành 2 thanh cuộn. */
+@media (min-width: 769px) {
+    #wrapper.has-sider > .cta-page { overflow-x: hidden; overflow-y: auto; }
+    .cta-page > * { flex: none; }
+}
+
 /* ---------------- Bộ lọc ---------------- */
 .cta-filters { display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: center; }
 .cta-seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 10px; background: var(--cta-plane); border: 1px solid var(--cta-line); }
