@@ -607,3 +607,20 @@
     @page { margin: 12mm 8mm; }
     .print-sheet { border: none; max-width: 194mm; }
 }
+
+/* ---------- Bảng lịch sử ở điện thoại ----------
+   Trang khóa cuộn ngang nên cột "Thao tác" (in / sửa / xóa) không vuốt tới được -> bảng tự vuốt ngang trong thẻ.
+   Khung lọc nhà cung cấp neo theo THẺ chứ không theo ô tiêu đề (.th-filterable, bảng đều không có position), nên không bị
+   khung cuộn của bảng cắt mất. Không dùng position: fixed vì giao diện tối đặt filter lên .content. */
+@media screen and (max-width: 768px) {
+    .content { padding-left: 0; padding-right: 0; }   /* #wrapper đã có lề 16px */
+    .sd-history-card { position: relative; }
+    #history-table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    #history-table th:nth-child(1) { min-width: 78px; }
+    #history-table th:nth-child(2) { min-width: 160px; }
+    #history-table .sd-amount-cell { white-space: nowrap; }
+    #history-table .th-filterable { position: static; }
+    #history-table .th-filter-pop { top: auto; left: 12px; right: 12px; align-self: flex-start; margin-top: 30px; }
+    #history-table .sd-filter-search.wp-search { width: 100%; max-width: none; margin: 0; }
+    #history-table .th-filter-pop input { width: 100%; padding: 0 30px 0 36px; box-sizing: border-box; }   /* chừa chỗ kính lúp và nút × */
+}

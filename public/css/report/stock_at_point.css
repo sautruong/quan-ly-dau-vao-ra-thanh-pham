@@ -134,3 +134,15 @@
     .sap-tools { margin-left: 0; width: 100%; }
     .sap-search { min-width: 0; flex: 1; }
 }
+
+/* Điện thoại: trang khóa cuộn ngang nên cột "Tồn" không vuốt tới được -> co bảng vừa bề ngang màn hình (không phải vuốt). */
+@media screen and (max-width: 768px) {
+    .sap-section { align-self: stretch; min-width: 0; }
+    .sap-search { flex: 1 1 100%; }   /* ô lọc một dòng riêng, các nút Xuất Excel xuống dòng dưới */
+    .sap-table { font-size: 13px; }
+    .sap-table th, .sap-table td { padding: 7px 5px; overflow-wrap: anywhere; }
+    .sap-table thead th:nth-child(1) { width: 32px !important; }
+    .sap-table thead th:nth-child(4) { width: 40px !important; }
+    .sap-table thead th:nth-child(5) { width: 64px !important; }
+    .sap-table th:nth-child(1), .sap-table th:nth-child(4), .sap-table td.num, .sap-table th.num { overflow-wrap: normal; }
+}
