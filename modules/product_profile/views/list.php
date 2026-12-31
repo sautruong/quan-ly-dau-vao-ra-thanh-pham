@@ -70,7 +70,7 @@
                     <select id="nutrition-filter-select" class="wp-nutrition-filter" title="Lọc theo nhóm sản phẩm">
                         <option value="all">Tất cả</option>
                         <option value="has">SP có công bố dinh dưỡng</option>
-                        <option value="none">SP chưa có công bố dinh dưỡng</option>
+                        <option value="none">SP không cần công bố dinh dưỡng</option>
                         <option value="standard">Bộ hồ sơ chuẩn</option>
                     </select>
                     <!-- Bộ lọc trạng thái: chỉ tính trong các SP CÓ công bố dinh dưỡng (gồm đã + chưa công bố) -->
@@ -749,7 +749,7 @@
             function applyFilters() {
                 var keyword = input.value.toLowerCase().trim();
                 var mode = nutritionFilter.value;
-                // SP chưa có công bố thì không có trạng thái Đã / Chưa công bố: khóa ô lọc sau, kẻo ra danh sách trống
+                // SP không cần công bố thì không có trạng thái Đã / Chưa công bố: khóa ô lọc sau, kẻo ra danh sách trống
                 if (mode === 'none') statusFilter.value = 'all';
                 statusFilter.disabled = mode === 'none';
                 var status = statusFilter.value;
