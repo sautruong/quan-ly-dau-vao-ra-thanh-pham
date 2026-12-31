@@ -4109,3 +4109,98 @@ function rp_dd_dashboard_bootstrap()
         'attendance_today'=> rp_dd_attendance_today(),
     ];
 }
+
+/* =====================================================================
+ *  PHÂN TÍCH DANH MỤC SẢN PHẨM (category_analysis) — chỉ đọc.
+ *  Prefix hàm: rp_cat_*.
+ * =====================================================================*/
+
+/**
+ * Các dòng xuất kho bán hàng, gộp theo (ngày, khách, sản phẩm).
+ *
+ * Nguồn ưu tiên giống khối "Xuất kho" của daily_dashboard: stock_exports (type_export='sales_issue')
+ * giữ đủ từng dòng phiếu; sales_inventory_issue_data chỉ dùng cho (khách, ngày) KHÔNG có trong
+ * stock_exports (dữ liệu 2025). Không cộng thẳng sales_inventory_issue_data vì bảng đó 1 dòng /
+ * (hàng, khách, ngày), phiếu trùng sản phẩm bị ghi đè nên thiếu tiền — xem
+ * rp_dd_exports_real_value_for_month().
+ *
+ * product_id = 0: dòng bán nguyên liệu / bao bì, không thuộc danh mục sản phẩm nào.
+ * @return array [[số ngày từ 1970-01-01, customer_id, product_id, số lượng, giá trị], ...]
+ */
+function rp_cat_sales_rows()
+{
+    $rows = db_fetch_array(
+        "SELECT TO_DAYS(t.d) - 719528 AS dn, t.cid, t.pid, SUM(t.q) AS q, SUM(t.a) AS a
+         FROM (
+             SELECT DATE(e.created_at) AS d, COALESCE(e.customer_id, 0) AS cid, COALESCE(e.product_id, 0) AS pid,
+                    e.quantity AS q, e.total_amount AS a
+             FROM stock_exports e
+             WHERE e.type_export = 'sales_issue'
+             UNION ALL
+             SELECT DATE(s.created_at), COALESCE(s.customer_id, 0), COALESCE(s.product_id, 0), s.quantity, s.amount
+             FROM sales_inventory_issue_data s
+             LEFT JOIN (
+                 SELECT DISTINCT DATE(created_at) AS d, COALESCE(customer_id, 0) AS cid
+                 FROM stock_exports WHERE type_export = 'sales_issue'
+             ) x ON x.d = DATE(s.created_at) AND x.cid = COALESCE(s.customer_id, 0)
+             WHERE x.d IS NULL
+         ) t
+         WHERE t.d IS NOT NULL
+         GROUP BY t.d, t.cid, t.pid
+         ORDER BY t.d, t.cid, t.pid"
+    ) ?: [];
+    $out = [];
+    foreach ($rows as $r) {
+        $out[] = [(int) $r['dn'], (int) $r['cid'], (int) $r['pid'], round((float) $r['q'], 2), round((float) $r['a'])];
+    }
+    return $out;
+}
+
+/** Khách có màu nhận diện thứ cấp khác đen -> trả '#rrggbb'; đen / trống / sai định dạng -> '' (nhóm "Khác"). */
+function rp_cat_customer_color($hex)
+{
+    $hex = strtolower(trim((string) $hex));
+    if (!preg_match('/^#[0-9a-f]{6}$/', $hex) || $hex === '#000000') return '';
+    return $hex;
+}
+
+/** Toàn bộ dữ liệu của trang; lọc theo kỳ / nhóm làm ở trình duyệt nên đổi kỳ không phải tải lại. */
+function rp_cat_bootstrap()
+{
+    $rows = rp_cat_sales_rows();
+    $used = [];
+    foreach ($rows as $r) $used[$r[2]] = true;
+
+    $cats = [];
+    foreach (db_fetch_array("SELECT id, category_name FROM product_categories ORDER BY id") ?: [] as $c) {
+        $name = mb_strtolower(trim((string) $c['category_name']), 'UTF-8');
+        $cats[] = [
+            'id'   => (int) $c['id'],
+            'name' => mb_strtoupper(mb_substr($name, 0, 1, 'UTF-8'), 'UTF-8') . mb_substr($name, 1, null, 'UTF-8'),
+        ];
+    }
+
+    $products = [];
+    foreach (db_fetch_array(
+        "SELECT id, category_id, unit, COALESCE(NULLIF(common_product_name, ''), product_name) AS name FROM products"
+    ) ?: [] as $p) {
+        if (!isset($used[(int) $p['id']])) continue;
+        $products[(int) $p['id']] = [(string) $p['name'], (int) $p['category_id'], (string) $p['unit']];
+    }
+
+    $customers = [];
+    foreach (db_fetch_array("SELECT id, name, short_name, secondary_color FROM customers ORDER BY id") ?: [] as $c) {
+        $customers[(int) $c['id']] = [
+            trim((string) $c['short_name']) !== '' ? (string) $c['short_name'] : (string) $c['name'],
+            rp_cat_customer_color($c['secondary_color']),
+        ];
+    }
+
+    return [
+        'today'      => date('Y-m-d'),
+        'categories' => $cats,
+        'products'   => (object) $products,
+        'customers'  => (object) $customers,
+        'rows'       => $rows,
+    ];
+}

@@ -1,0 +1,128 @@
+/* =====================================================================
+   Phân tích danh mục sản phẩm (category_analysis). Nạp SAU app_shell.css.
+   Màu nhóm sản phẩm (--cta-c1..8) xếp theo thứ tự đã kiểm cho người mù màu, đừng đổi thứ tự.
+   ===================================================================== */
+
+.cta-page {
+    --cta-surface: #ffffff; --cta-plane: #f9fafb; --cta-line: #e5e7eb; --cta-axis: #c2c2c2;
+    --cta-ink: #191919; --cta-ink2: #5f6673; --cta-up: #006c10; --cta-down: #b42324;
+    --cta-heat: 37, 125, 224; --cta-other: #8b929e;
+    --cta-c1: #257de0; --cta-c2: #f47230; --cta-c3: #00b894; --cta-c4: #f2a600;
+    --cta-c5: #ee7fac; --cta-c6: #008a17; --cta-c7: #6a4ce2; --cta-c8: #ec4647;
+    display: flex; flex-direction: column; gap: 16px; padding: 18px 20px 32px;
+    color: var(--cta-ink); box-sizing: border-box; min-width: 0;
+}
+body.app-view-dark .cta-page {
+    --cta-surface: #1f1f1f; --cta-plane: #2a2a2a; --cta-line: #363636; --cta-axis: #4d4d4d;
+    --cta-ink: #efefef; --cta-ink2: #a8a8a8; --cta-up: #53c556; --cta-down: #f08080;
+    --cta-heat: 51, 140, 237; --cta-other: #8b929e;
+    --cta-c1: #338ced; --cta-c2: #e76624; --cta-c3: #00a888; --cta-c4: #d28e05;
+    --cta-c5: #e24d8b; --cta-c6: #0aac23; --cta-c7: #9887ef; --cta-c8: #eb6263;
+}
+/* app_shell.css làm giao diện tối bằng cách đảo màu cả vùng nội dung; trang này có bộ màu tối riêng ở trên
+   (màu nhận diện khách phải giữ đúng) nên tắt bộ lọc đó. */
+body.app-view-dark #wrapper > .cta-page, body.app-view-dark #wrapper > .cta-page canvas { filter: none !important; }
+body.app-view-dark #wrapper > .cta-page { background: #181818 !important; color-scheme: dark; }
+.cta-page *, .cta-page *::before { box-sizing: border-box; }
+.cta-page ul, .cta-page ol { list-style: none; margin: 0; padding: 0; }
+
+/* ---------------- Bộ lọc ---------------- */
+.cta-filters { display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: center; }
+.cta-seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 10px; background: var(--cta-plane); border: 1px solid var(--cta-line); }
+.cta-seg button {
+    border: 0; background: transparent; color: var(--cta-ink2); font: inherit; font-size: 13.5px; font-weight: 600;
+    padding: 7px 14px; border-radius: 7px; cursor: pointer; white-space: nowrap;
+}
+.cta-seg button.is-on { background: var(--app-green-dark, #15803d); color: #fff; }
+.cta-seg-sm button { font-size: 12.5px; padding: 5px 10px; }
+.cta-period { display: inline-flex; align-items: stretch; border: 1px solid var(--cta-line); border-radius: 10px; background: var(--cta-surface); overflow: hidden; }
+.cta-period button { border: 0; background: transparent; color: var(--cta-ink); width: 38px; min-height: 36px; cursor: pointer; }
+.cta-period button:disabled { opacity: .3; cursor: default; }
+.cta-period select {
+    border: 0; border-left: 1px solid var(--cta-line); border-right: 1px solid var(--cta-line); background: var(--cta-surface);
+    color: var(--cta-ink); font: inherit; font-size: 13.5px; font-weight: 600; padding: 0 8px; min-width: 0; flex: 1;
+}
+.cta-chips { display: flex; flex-wrap: wrap; gap: 6px; flex-basis: 100%; }
+.cta-chips button {
+    display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--cta-line); background: var(--cta-surface);
+    color: var(--cta-ink); font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 999px; cursor: pointer;
+}
+.cta-chips button.is-on { border-color: var(--cta-ink); font-weight: 700; box-shadow: inset 0 0 0 1px var(--cta-ink); }
+.cta-page button:focus-visible, .cta-page select:focus-visible { outline: 2px solid var(--cta-c1); outline-offset: 1px; }
+.cta-dot { width: 10px; height: 10px; border-radius: 3px; flex: none; display: inline-block; }
+
+/* ---------------- Ô số ---------------- */
+.cta-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.cta-tile, .cta-card { background: var(--cta-surface); border: 1px solid var(--cta-line); border-radius: 12px; min-width: 0; }
+.cta-tile { padding: 14px 16px; }
+.cta-tile > span { display: block; font-size: 12.5px; color: var(--cta-ink2); }
+.cta-tile b { display: block; font-size: 25px; font-weight: 700; line-height: 1.25; margin: 3px 0; overflow-wrap: anywhere; }
+.cta-tile small { display: block; font-size: 12.5px; color: var(--cta-ink2); }
+.cta-up { color: var(--cta-up); font-weight: 600; }
+.cta-down { color: var(--cta-down); font-weight: 600; }
+
+/* ---------------- Khối ---------------- */
+.cta-card { padding: 16px; }
+.cta-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 8px 12px; margin-bottom: 12px; }
+.cta-head h2 { margin: 0; font-size: 16px; font-weight: 700; color: var(--cta-ink); }
+.cta-head p { margin: 2px 0 0; font-size: 12.5px; color: var(--cta-ink2); }
+.cta-grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.cta-grid2.is-wide-left { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+.cta-line-box { position: relative; height: 330px; }
+.cta-legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px 16px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--cta-line); }
+.cta-legend div { font-size: 12.5px; color: var(--cta-ink2); line-height: 1.5; }
+.cta-legend strong { display: flex; align-items: center; gap: 7px; color: var(--cta-ink); font-size: 13px; }
+.cta-legend em { font-style: normal; color: var(--cta-ink); font-weight: 600; }
+.cta-legend i { width: 16px; height: 3px; border-radius: 2px; flex: none; }
+
+/* ---------------- Bánh xe ---------------- */
+.cta-donut { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 18px; align-items: center; }
+.cta-donut-box { position: relative; height: 210px; }
+.cta-dl li { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto 48px; gap: 8px; align-items: center; padding: 6px 0; font-size: 13px; }
+.cta-dl li + li { border-top: 1px solid var(--cta-line); }
+.cta-dl li.is-dim { opacity: .45; }
+.cta-dl b, .cta-dl em { font-style: normal; text-align: right; font-variant-numeric: tabular-nums; }
+.cta-dl em { color: var(--cta-ink2); }
+
+/* ---------------- Điểm cần chú ý ---------------- */
+.cta-notes li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 8px; padding: 9px 0; font-size: 14px; line-height: 1.5; }
+.cta-notes li + li { border-top: 1px solid var(--cta-line); }
+.cta-notes i { color: var(--cta-ink2); margin-top: 4px; text-align: center; }
+
+/* ---------------- Bảng ---------------- */
+.cta-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.cta-table { width: 100%; border-collapse: collapse; font-size: 13px; color: var(--cta-ink); }
+.cta-table th, .cta-table td { padding: 9px 8px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--cta-line); font-variant-numeric: tabular-nums; }
+.cta-table th { font-weight: 600; color: var(--cta-ink2); font-size: 12.5px; }
+.cta-table th:first-child, .cta-table td:first-child { text-align: left; position: sticky; left: 0; background: var(--cta-surface); color: var(--cta-ink); }
+.cta-table .cta-dot { margin-right: 7px; }
+.cta-table tr.is-total td { font-weight: 700; border-bottom: 0; }
+.cta-table tr.is-dim { opacity: .45; }
+.cta-matrix td, .cta-matrix th { padding: 9px 7px; }
+
+/* ---------------- Top sản phẩm ---------------- */
+.cta-top li { padding: 7px 0; font-size: 13px; }
+.cta-top p { display: flex; justify-content: space-between; gap: 12px; margin: 0 0 5px; }
+.cta-top p span { overflow-wrap: anywhere; }
+.cta-top p b { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cta-bar { height: 8px; }
+.cta-bar i { display: block; height: 100%; border-radius: 0 4px 4px 0; min-width: 2px; }
+.cta-empty { color: var(--cta-ink2); font-size: 13px; padding: 12px 0; }
+.cta-foot { margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--cta-ink2); }
+
+@media (max-width: 1100px) {
+    .cta-grid2, .cta-grid2.is-wide-left { grid-template-columns: minmax(0, 1fr); }
+    .cta-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+    .cta-page { padding: 12px 10px 28px; gap: 12px; }
+    .cta-card { padding: 13px 12px; }
+    .cta-filters > .cta-seg, .cta-period { display: flex; width: 100%; }
+    .cta-filters > .cta-seg button { flex: 1; padding: 9px 4px; font-size: 13px; }
+    .cta-period button { width: 44px; min-height: 42px; }
+    .cta-tile { padding: 11px 12px; }
+    .cta-tile b { font-size: 19px; }
+    .cta-line-box { height: 250px; }
+    .cta-legend { grid-template-columns: minmax(0, 1fr); }
+    .cta-donut { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+}
