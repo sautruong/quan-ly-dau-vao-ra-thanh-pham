@@ -1,0 +1,49 @@
+/* =====================================================================
+   NÓI THAY GÕ — chỉ điện thoại. Mọi luật đều cần html.nmic-bat, lớp này do
+   public/js/shared/noi_thay_go.js gắn khi nhận ra điện thoại; máy tính không đổi gì.
+   !important vì nhiều màn ghi "background: #fff" / "padding" cho ô ở mức ưu tiên cao.
+   ===================================================================== */
+html.nmic-bat {
+    --nmic-anh: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%236b7785' d='M12 15a3.5 3.5 0 0 0 3.5-3.5v-5a3.5 3.5 0 0 0-7 0v5A3.5 3.5 0 0 0 12 15z'/%3E%3Cpath fill='none' stroke='%236b7785' stroke-width='2' stroke-linecap='round' d='M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3.5M8.5 21.5h7'/%3E%3C/svg%3E");
+    --nmic-anh-nghe: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='12' fill='%23dc2626'%3E%3Canimate attributeName='fill-opacity' values='1;.55;1' dur='1.2s' repeatCount='indefinite'/%3E%3C/circle%3E%3Cg transform='translate(5 4.6) scale(.58)'%3E%3Cpath fill='%23fff' d='M12 15a3.5 3.5 0 0 0 3.5-3.5v-5a3.5 3.5 0 0 0-7 0v5A3.5 3.5 0 0 0 12 15z'/%3E%3Cpath fill='none' stroke='%23fff' stroke-width='2.4' stroke-linecap='round' d='M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3.5M8.5 21.5h7'/%3E%3C/g%3E%3C/svg%3E");
+}
+html.nmic-bat .nmic-o {
+    padding-right: var(--nmic-cho) !important;
+    background-image: var(--nmic-anh) !important;
+    background-repeat: no-repeat !important;
+    background-position: var(--nmic-vt) !important;
+    background-size: 20px 20px !important;
+    background-origin: padding-box !important;
+}
+html.nmic-bat .nmic-o.nmic-nghe { background-image: var(--nmic-anh-nghe) !important; }
+.nmic-do { transition: none !important; }
+/* Ô để nguyên kiểu của trình duyệt: có ảnh nền thì Chrome vẽ viền lõm, trả lại viền phẳng */
+html.nmic-bat .nmic-o.nmic-trang { border-style: solid !important; border-color: #c4c9d0 !important; border-radius: 3px; }
+/* Chữ mờ gợi ý của ô soạn thảo không được rớt xuống dòng hai vì chỗ chừa cho mic */
+html.nmic-bat .nmic-o.nmic-motdong:empty::before {
+    display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+.nmic-tron, .nmic-bao, .of-tb-mic { display: none; }
+html.nmic-bat .nmic-tron:not([hidden]) {
+    display: block; position: fixed; z-index: 2147483000; width: 38px; height: 38px; padding: 0; margin: 0;
+    border: 1px solid #d5dae0; border-radius: 50%; box-shadow: 0 2px 8px rgba(0, 0, 0, .22);
+    background: #fff var(--nmic-anh) center / 22px 22px no-repeat; touch-action: manipulation;
+}
+html.nmic-bat .nmic-tron.is-nghe { background-image: var(--nmic-anh-nghe); background-size: 30px 30px; }
+html.nmic-bat .nmic-bao:not([hidden]) {
+    display: block; position: fixed; z-index: 2147483000; left: 50%; bottom: 84px; transform: translateX(-50%);
+    width: max-content; max-width: calc(100vw - 32px); box-sizing: border-box; padding: 10px 14px;
+    border-radius: 10px; background: #1f2937; color: #fff; font-size: 14px; line-height: 1.4; pointer-events: none;
+}
+/* Nút mic trên thanh công cụ Docs */
+html.nmic-bat .of-tb-mic {
+    display: inline-flex; width: 38px; height: 34px;
+    background: var(--nmic-anh) center / 21px 21px no-repeat;
+}
+html.nmic-bat .of-tb-mic.is-nghe { background-image: var(--nmic-anh-nghe); background-size: 26px 26px; }
+
+@media print {
+    html.nmic-bat .nmic-o { background-image: none !important; }
+    html.nmic-bat .nmic-tron, html.nmic-bat .nmic-bao { display: none !important; }
+}

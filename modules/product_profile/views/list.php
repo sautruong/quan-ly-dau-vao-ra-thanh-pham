@@ -70,6 +70,7 @@
                     <select id="nutrition-filter-select" class="wp-nutrition-filter" title="Lọc theo nhóm sản phẩm">
                         <option value="all">Tất cả</option>
                         <option value="has">SP có công bố dinh dưỡng</option>
+                        <option value="none">SP không cần công bố dinh dưỡng</option>
                         <option value="standard">Bộ hồ sơ chuẩn</option>
                     </select>
                     <!-- Bộ lọc trạng thái: chỉ tính trong các SP CÓ công bố dinh dưỡng (gồm đã + chưa công bố) -->
@@ -748,6 +749,9 @@
             function applyFilters() {
                 var keyword = input.value.toLowerCase().trim();
                 var mode = nutritionFilter.value;
+                // SP không cần công bố thì không có trạng thái Đã / Chưa công bố: khóa ô lọc sau, kẻo ra danh sách trống
+                if (mode === 'none') statusFilter.value = 'all';
+                statusFilter.disabled = mode === 'none';
                 var status = statusFilter.value;
 
                 products.forEach(function (card) {
@@ -757,6 +761,7 @@
                     var confirmed = card.getAttribute('data-nutrition-confirmed') === '1';
                     var matchMode = mode === 'all'
                         || (mode === 'has' && has)
+                        || (mode === 'none' && !has)
                         || (mode === 'standard' && card.getAttribute('data-is-standard') === '1');
                     var matchStatus = status === 'all' || (has && confirmed === (status === 'confirmed'));
                     card.style.display = (matchKeyword && matchMode && matchStatus) ? '' : 'none';
@@ -776,7 +781,8 @@
             input.addEventListener('input', applyFilters);
             nutritionFilter.addEventListener('change', applyFilters);
             statusFilter.addEventListener('change', applyFilters);
-            applyFilters(); // trình duyệt có thể giữ lại lựa chọn cũ khi tải lại trang
+            applyFilters();
+            window.addEventListener('pageshow', applyFilters); // bấm Trở lại: trình duyệt điền lại lựa chọn cũ SAU khi trang tải xong
         });
     </script>
     <script src="<?php echo asset_ver('public/js/shared/app_shell.js'); ?>"></script>

@@ -1035,3 +1035,12 @@ function auto_report_receiveAction()
     echo json_encode(['ok' => false, 'message' => $res['error'] ?? 'Lỗi gửi.'], JSON_UNESCAPED_UNICODE);
     exit;
 }
+
+/* ============================================================
+ *  PHÂN TÍCH DANH MỤC SẢN PHẨM (category_analysis)
+ * ============================================================ */
+
+function category_analysisAction()
+{
+    load_view('category_analysis', ['payload' => rp_cat_bootstrap()]);
+}

@@ -224,6 +224,13 @@ function permission_ensure_static_views()
          VALUES ('production_norm', 'production_norm', 'production_norm', 'Định mức', 'SẢN XUẤT', 44, 1)"
     );
 
+    /* Báo cáo — "Phân tích danh mục sản phẩm" (31/12/2026): số lượng, giá trị, khách mua theo từng danh mục.
+       sort 63 = ngay sau "BC sản xuất trong ngày". Admin thấy ngay; user thường phải được gán view này. */
+    db_query(
+        "INSERT IGNORE INTO tbl_views (module, controller, action, label, group_label, sort, is_active)
+         VALUES ('report', 'report', 'category_analysis', 'Phân tích danh mục sản phẩm', 'BÁO CÁO', 63, 1)"
+    );
+
     /* Đổi nhãn mục đầu cho khớp bộ 3 (chỉ khi vẫn là nhãn seed gốc — tránh đè tên admin đã
        tự sửa). Dùng UPDATE vì INSERT IGNORE ở trên không sửa được dòng đã có. */
     db_query(

@@ -45,6 +45,7 @@ if (!function_exists('home_launcher_view_icon')) {
             // Báo cáo / tồn kho
             'report.factory_events'                            => 'calendar-check',
             'report.daily_dashboard'                           => 'chart-line',
+            'report.category_analysis'                         => 'chart-pie',
             'report.auto_report_admin'                         => 'paper-plane',
             'report.finished_goods_inventory'                  => 'boxes-packing',
             'report.material_inventory'                        => 'boxes-stacked',

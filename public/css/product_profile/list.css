@@ -1159,6 +1159,14 @@ tr.freq-item:hover .btn-edit-filename { opacity: 1; }
     .pp-view-btn { flex: 1; }
 }
 
+/* Điện thoại 320px: 3 dấu tích + 3 nút rộng hơn khung, khung lại overflow:hidden nên nút xóa bị cắt */
+@media (max-width: 343px) {
+    .container-category.is-list .container-product { grid-template-columns: 20px 40px auto auto auto 1fr auto; column-gap: 8px; }
+    .container-category.is-list .container-product::before { font-size: 11px; }
+    .container-category.is-list .img_product { width: 40px; height: 48px; }
+    .container-category.is-list .container-button { gap: 4px; }
+}
+
 /* ================================
    RESPONSIVE
 ================================ */

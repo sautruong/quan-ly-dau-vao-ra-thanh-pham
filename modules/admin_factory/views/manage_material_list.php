@@ -217,6 +217,7 @@ $classifications = function_exists('admin_material_classification_options')
         .modal-supplier-wrap { position: relative; }
         .modal-supplier-wrap .supplier-dropdown { top: 100%; }
     </style>
+    <link rel="stylesheet" href="<?php echo asset_ver('public/css/admin_factory/admin_table_mobile.css'); ?>">
     <link rel="stylesheet" href="<?php echo asset_ver('public/css/shared/app_shell.css'); ?>">
 </head>
 
