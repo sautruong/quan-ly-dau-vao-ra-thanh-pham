@@ -19,8 +19,14 @@
             .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
 
+    /** Đọc giá người dùng gõ: "150.000" và "150,000" là 150000, "258,5" và "258.5" là 258,5. */
     function parseNum(s) {
-        return parseFloat(String(s == null ? '' : s).replace(/,/g, '')) || 0;
+        let t = (/^-?[\d.,]+/.exec(String(s == null ? '' : s).replace(/\s/g, '')) || [''])[0];
+        const comma = t.lastIndexOf(','), dot = t.lastIndexOf('.');
+        if (comma >= 0 && dot >= 0) t = comma > dot ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
+        else if (/^[1-9]\d{0,2}([.,]\d{3})+$/.test(t)) t = t.replace(/[.,]/g, '');
+        else t = t.replace(',', '.');
+        return parseFloat(t) || 0;
     }
 
     function fmtMoney(v) {
@@ -281,9 +287,10 @@
             }
             $histTbody.innerHTML = items.map(it => {
                 const up = Number(it.change_rate) > 0;
+                const noOld = !(it.old_price > 0);   // số liệu cũ, không ghi giá trước đó
                 return '<tr>' +
                     '<td>' + escapeHtml(fmtDate(it.created_at)) + '</td>' +
-                    '<td class="num center">' + fmtMoney(it.old_price) + '</td>' +
+                    '<td class="num center"' + (noOld ? ' title="Số liệu cũ, không ghi giá trước đó">—' : '>' + fmtMoney(it.old_price)) + '</td>' +
                     '<td class="num center">' + fmtMoney(it.new_price) + '</td>' +
                     '<td class="num center ' + (up ? 'up' : 'down') + '">' + fmtRate(it.change_rate) + '</td>' +
                 '</tr>';

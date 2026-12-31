@@ -535,6 +535,13 @@ tr.ps-empty-row .ps-stt-badge { background: #e2e2e2; color: #b3b3b3; }
 #om-order-capture { width: 940px; padding: 14px; background: #fff; }
 #om-order-capture:empty { display: none; }
 #om-order-capture .om-modal-title { margin-bottom: 10px; }
+/* Ảnh gửi từ bản điện thoại: tờ hẹp, tên hàng dài thì xuống dòng. */
+#om-order-capture.is-narrow { width: 540px; }
+#om-order-capture.is-narrow .om-items .text-left { white-space: normal; }
+#om-order-capture.is-narrow .om-items th, #om-order-capture.is-narrow .om-items td { padding: 8px 7px; }
+#om-order-capture.is-narrow .om-items td:not(.text-left):not(.om-shortage-date) { white-space: nowrap; }
+#om-order-capture.is-narrow .om-items .om-shortage-date { width: 116px; }
+#om-order-capture.is-narrow .om-items td { border-radius: 0; }
 
 @media (max-width: 768px) {
     /* Thanh đầu hẹp: "Xem hàng thiếu" chỉ còn icon (nhãn là text-node trần -> font-size:0). */
@@ -678,8 +685,9 @@ tr.ps-empty-row .ps-stt-badge { background: #e2e2e2; color: #b3b3b3; }
     color: var(--om-green-dark); font-size: 12px; font-weight: 700;
 }
 
-/* Nhắc "trước bốc hàng" theo chi nhánh (Điểm nhắc) — chỉ hiện khi đã bốc + đã xác nhận. */
+/* Nhắc "trước bốc hàng" theo chi nhánh (Điểm nhắc) — hiện tới khi đơn đã bốc. */
 .om-branch-reminder { display: flex; flex-direction: column; gap: 4px; margin: -2px 0 4px; }
+.om-card.is-picked .om-branch-reminder { display: none; }
 .om-branch-reminder-item {
     background: #fff7ed; border: 1px solid #fed7aa; border-radius: 8px;
     padding: 6px 10px; font-size: 12.5px; font-weight: 600; color: #c2410c;

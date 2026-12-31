@@ -69,6 +69,11 @@
             </div>
 
             <?php render_journal_entry_block('cash_transactions', 'je-card', true, 'none', 'auto', true); ?>
+            <script>
+                /* Giá trị bút toán chạy theo Số tiền của phiếu: chọn tên nghiệp vụ có mẫu thì không lấy số tiền cũ của mẫu. */
+                window.JE_CONFIG = window.JE_CONFIG || {};
+                window.JE_CONFIG.amountFromItems = true;
+            </script>
 
             <div class="ct-form" id="ct-form">
                 <div class="ct-form-row">
@@ -195,7 +200,8 @@
             canEdit: <?php echo !isset($can_edit) || $can_edit ? 'true' : 'false'; ?>
         };
         window.CT_DATA = {
-            history: <?php echo json_encode($history ?? [], JSON_UNESCAPED_UNICODE); ?>
+            history: <?php echo json_encode($history ?? [], JSON_UNESCAPED_UNICODE); ?>,
+            userId: <?php echo (int) (permission_current_user()['id'] ?? 0); ?>
         };
     </script>
     <script src="<?php echo asset_ver('public/js/accounting/journal_entry.js'); ?>"></script>
@@ -208,6 +214,12 @@
     <script src="<?php echo asset_ver('public/js/shared/check_database.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/shared/datetime_picker.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/shared/app_shell.js'); ?>"></script>
+    <?php /* Bản điện thoại: khung dùng chung + màn này. Trên máy tính không hiện gì. */ ?>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_app.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_draft.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_receipt.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/accounting/journal_entry_mobile.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/cash_transactions/cash_transactions_mobile.js'); ?>"></script>
 </body>
 
 </html>

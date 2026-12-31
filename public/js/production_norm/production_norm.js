@@ -3,6 +3,7 @@
  * Danh sách sản phẩm → bấm 1 dòng mở drawer XEM (định mức + giá vốn); nút Sửa chuyển sang chế độ sửa.
  * Giá vốn do server tính (pn_cost_summary) — ở đây chỉ hiển thị, không tự cộng lại.
  * Mở thẳng 1 sản phẩm bằng tham số ?pid= (dùng từ cảnh báo "Qui tắc giá" bên Xuất kho bán hàng).
+ * Bản điện thoại (production_norm_mobile.js) lấy dữ liệu, lệnh máy chủ và phiếu in ở window.PN_CORE, cuối tệp này.
  */
 (function () {
     'use strict';
@@ -636,10 +637,7 @@
             current = res.data;
             draft = null;
             dirty = false;
-            if (res.row) {
-                products = products.map(function (p) { return p.id === res.row.id ? res.row : p; });
-                renderList();
-            }
+            takeRow(res.row);
             renderView();
             toast('Đã lưu định mức.', 'ok');
         }).catch(function () {
@@ -647,6 +645,13 @@
             btn.disabled = false;
             toast('Chưa lưu được: lỗi kết nối.', 'err');
         });
+    }
+
+    /** Một sản phẩm vừa lưu xong: thay dòng của nó trong danh sách. */
+    function takeRow(row) {
+        if (!row) return;
+        products = products.map(function (p) { return p.id === row.id ? row : p; });
+        renderList();
     }
 
     /* ============================================================
@@ -757,6 +762,50 @@
             renderView();
         }
     });
+
+    /* ============================================================
+     *  Cho bản điện thoại: cùng danh sách, cùng lệnh máy chủ, cùng phiếu in với bản máy tính.
+     * ============================================================ */
+    /** Máy chủ không nhận thì ném lỗi kèm câu máy chủ trả về, err.res = cả câu trả lời. Mất mạng: TypeError của fetch. */
+    function call(action, data) {
+        return post(action, data).then(function (res) {
+            if (res && res.success) return res;
+            var err = new Error((res && res.message) || 'Máy chủ chưa làm được việc này. Thử lại.');
+            err.res = res;
+            throw err;
+        });
+    }
+    window.PN_CORE = {
+        canEdit: !!CFG.canEdit,
+        company: CFG.company || {},
+        /** Trang "Công thức sản xuất", nối thêm mã món. Rỗng: người này không vào được màn đó. */
+        formulaUrl: CFG.formulaUrl || '',
+        products: function () { return products; },
+        call: call,
+        /** Lấy lại cả danh sách từ máy chủ. */
+        reload: function () { return call('list_products').then(function (res) { products = res.data; renderList(); }); },
+        takeRow: takeRow,
+        /** Danh mục nguyên vật liệu kèm giá, hình. Tải một lần, dùng chung với ô "Thêm thành phần". */
+        materials: function () { return materials ? Promise.resolve(materials) : call('list_materials').then(function (res) { materials = res.data; return materials; }); },
+        stateOf: stateOf,
+        costNotes: costNotes,
+        grouped: grouped,
+        duplicatedIds: duplicatedIds,
+        shortName: shortName,
+        fullName: fullName,
+        productImage: productImage,
+        encodePath: encodePath,
+        /** Phiếu A4 của một sản phẩm. data = câu trả lời của get_norm. */
+        sheetHtml: function (data, withCost) {
+            var keep = current, html;
+            current = data;
+            html = buildSheet(withCost);
+            current = keep;
+            return html;
+        },
+        /** Mở một sản phẩm ở bản máy tính (lúc kéo cửa sổ rộng ra). */
+        open: function (pid) { openProduct(pid, false); }
+    };
 
     fillCategories();
     renderList();

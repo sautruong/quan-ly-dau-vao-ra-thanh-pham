@@ -31,8 +31,11 @@
     // Nhắc "trước bốc hàng" (Điểm nhắc) theo khách hàng — chỉ tồn tại ở sales_delivery_note.php,
     // các view khác dùng chung file JS này sẽ có $branchReminder = null -> mọi hàm dưới tự bỏ qua.
     const $branchReminder = document.getElementById('wp-branch-reminder');
+    let reminders = [];                // lời nhắc đang hiện; đổi thì document phát 'sdn:reminders' (bản điện thoại nghe)
     function renderBranchReminders(list) {
         if (!$branchReminder) return;
+        reminders = list || [];
+        document.dispatchEvent(new CustomEvent('sdn:reminders'));
         if (!list || !list.length) { $branchReminder.style.display = 'none'; $branchReminder.innerHTML = ''; return; }
         $branchReminder.innerHTML = list.map((r, i) => `
             <div class="wp-branch-reminder-item" data-id="${r.id}">
@@ -54,13 +57,21 @@
             const btn = e.target.closest('.wp-branch-reminder-del');
             if (!btn) return;
             const id = parseInt(btn.getAttribute('data-id'), 10);
-            if (!id) return;
-            const item = btn.closest('.wp-branch-reminder-item');
-            postForm('delete_branch_pickup_reminder', { id }).then(res => {
-                if (!res || !res.success) { alert((res && res.message) || 'Không xóa được lời nhắc.'); return; }
-                if (item) item.remove();
-                if (!$branchReminder.querySelector('.wp-branch-reminder-item')) $branchReminder.style.display = 'none';
-            });
+            const r = reminders.find(x => Number(x.id) === id);
+            if (!r) return;
+            if (!r.customer_id && !confirm('"' + r.note + '"\n\nLời nhắc này dùng cho MỌI khách. Bỏ đi thì phiếu của khách khác cũng hết nhắc.\n\nBỏ lời nhắc này?')) return;
+            removeReminder(id).then(kq => { if (!kq.ok) alert(kq.message); });
+        });
+    }
+    /** Bỏ 1 lời nhắc đã làm xong. Trả Promise<{ ok, message }>. */
+    function removeReminder(id) {
+        return postForm('delete_branch_pickup_reminder', { id }).then(res => {
+            if (!res || !res.success) return fail((res && res.message) || 'Không xóa được lời nhắc.');
+            const item = $branchReminder.querySelector('.wp-branch-reminder-item[data-id="' + id + '"]');
+            if (item) item.remove();
+            if (!$branchReminder.querySelector('.wp-branch-reminder-item')) $branchReminder.style.display = 'none';
+            reminders = reminders.filter(r => Number(r.id) !== Number(id));
+            return { ok: true };
         });
     }
 
@@ -70,7 +81,7 @@
     // Tổng khối lượng có thể là INPUT (sửa tay trước khi lưu) hoặc text.
     const $totalWeightInput = $totalWeight ? $totalWeight.querySelector('input') : null;
     let weightManual = false;          // user đã chỉnh tay tổng khối lượng?
-    let weightLastRows = -1;           // số dòng lần tính trước (đổi -> tính lại tươi)
+    let weightLastRows = -1;           // số mặt hàng lần tính trước (đổi -> tính lại tươi)
     if ($totalWeightInput) {
         $totalWeightInput.addEventListener('input', function () { weightManual = true; });
     }
@@ -101,16 +112,10 @@
     const COGS_DEBIT = '632';
     let lastTotalV   = 0;
     let cogsTimer    = null;
+    let cogsTurn     = 0;      // tăng khi điện thoại tính giá vốn ngay (settleCogs): câu trả lời của lượt trước về trễ thì bỏ
 
     function collectCogsItems() {
-        const items = [];
-        $tbody.querySelectorAll('tr').forEach(tr => {
-            const id   = parseInt(tr.getAttribute('data-product-id'), 10) || 0;
-            const type = tr.getAttribute('data-item-type') || 'product';
-            const qty  = parseFloat(tr.querySelector('.quantity').value) || 0;
-            if (id > 0 && qty > 0) items.push({ id: id, type: type || 'product', qty: qty });
-        });
-        return items;
+        return validRows().map(v => ({ id: v.id, type: v.type, qty: v.qty }));
     }
 
     // Trả về list ô .je-amount thuộc khối có Nợ = 632 (cả khối đầu #je-amount).
@@ -125,7 +130,7 @@
         if (!out.length && $jeAmount && $jeDebit && ($jeDebit.value || '').trim() === COGS_DEBIT) {
             out.push($jeAmount);
         }
-        return out;
+        return out.filter(a => !isHeld(a));
     }
 
     function fillCogs() {
@@ -135,22 +140,52 @@
         if (!items.length) { targets.forEach(a => { a.value = fmtMoney(0); }); return; }
         if (cogsTimer) clearTimeout(cogsTimer);
         cogsTimer = setTimeout(() => {
+            const turn = cogsTurn;
             postForm('compute_sales_cogs', { items: JSON.stringify(items) }).then(res => {
-                if (!res || !res.success) return;
-                const v = fmtMoney(Number(res.cogs) || 0);
-                cogsAmountInputs().forEach(a => { a.value = v; });
+                if (!res || !res.success || turn !== cogsTurn) return;
+                setCogs(res.cogs);
             });
         }, 250);
+    }
+    function setCogs(cogs) {
+        const v = fmtMoney(Number(cogs) || 0);
+        cogsAmountInputs().forEach(a => { a.value = v; });
+        document.dispatchEvent(new CustomEvent('sdn:cogs'));
     }
 
     // Khối doanh thu (Nợ ≠ 632) = giá trị hàng hóa; khối Nợ = 632 = giá vốn (AJAX).
     function syncJeAmounts(totalV) {
+        if (recordedLines !== null && recordedLines !== linesKey()) releaseJe('phieu');
         if ($jeAmount) {
             const firstDebit = $jeDebit ? ($jeDebit.value || '').trim() : '';
-            if (firstDebit !== COGS_DEBIT) $jeAmount.value = fmtMoney(totalV);
+            if (firstDebit !== COGS_DEBIT && !isHeld($jeAmount)) $jeAmount.value = fmtMoney(totalV);
         }
         fillCogs();
     }
+
+    /* Giá trị bút toán được giữ, không tính đè. Cụm đang giữ mang data-hold: 'phieu' = đọc lại từ phiếu đã ghi, đổi hàng hóa
+       thì thôi giữ · 'tay' = người dùng tự gõ (chỉ bản điện thoại; máy tính cứ đổi hàng là tính lại như cũ). */
+    let recordedLines = null;      // hàng hóa của phiếu đã ghi, viết thành chuỗi; null = không có cụm 'phieu' nào
+    let onPhone = () => false;     // bản điện thoại thay hàm này
+    function isHeld(input) {
+        const b = input.closest('.je-entry');
+        return !!(b && b.dataset.hold);
+    }
+    function releaseJe(kind) {
+        document.querySelectorAll('.je-entry[data-hold' + (kind ? '="' + kind + '"' : '') + ']').forEach(b => { delete b.dataset.hold; });
+        recordedLines = null;
+    }
+    function linesKey() {
+        return JSON.stringify(validRows().map(v => [v.type, v.id, v.qty, v.price]));
+    }
+    document.addEventListener('input', (e) => {
+        if (!onPhone() || !e.target || !e.target.classList || !e.target.classList.contains('je-amount')) return;
+        const b = e.target.closest('.je-entry');
+        if (!b) return;
+        if (parseNumberFromText(e.target.value) > 0) { b.dataset.hold = 'tay'; return; }
+        delete b.dataset.hold;                 // xóa trắng: cho chạy lại theo phiếu
+        syncJeAmounts(lastTotalV);
+    });
 
     // Khi user gõ tài khoản Nợ (vd 632) → tính lại ô giá trị tương ứng.
     document.addEventListener('input', (e) => {
@@ -193,6 +228,8 @@
     document.body.appendChild($prodDropdown);
 
     // ---------- Helpers ----------
+    function fail(message) { return { ok: false, message: message }; }
+
     function postForm(action, payload) {
         const body = new URLSearchParams();
         Object.keys(payload || {}).forEach(k => body.append(k, payload[k]));
@@ -252,8 +289,8 @@
     }
 
     // ---------- Datetime picker (#record-datetime) ----------
-    function nowLocalValue() {
-        const d = new Date();
+    function nowLocalValue() { return localValue(new Date()); }
+    function localValue(d) {
         return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate())
              + 'T' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
     }
@@ -312,11 +349,7 @@
         if (!id) return;
         postForm('get_customer_full', { customer_id: id }).then(res => {
             if (!res.success) { alert(res.message || 'Lỗi'); return; }
-            selectedCustomer = res.data;
-            $cust.value = selectedCustomer.name;
-            $address.value = selectedCustomer.address || '';
-            $receiver.value = buildReceiverDisplay(selectedCustomer);
-            loadBranchReminders(selectedCustomer.id);
+            setCustomer(res.data);
             hideCustomerDropdown();
             ensureEmptyRow();
             // Auto chuyển focus sang ô "Tìm hàng hóa" của dòng trống cuối để nhập tiếp ngay
@@ -325,6 +358,15 @@
             const $name = rows.length ? rows[rows.length - 1].querySelector('.name_product') : null;
             if ($name) $name.focus();
         });
+    }
+
+    /** Gắn khách hàng vào phiếu (null = bỏ chọn), kèm lời nhắc trước bốc hàng của khách đó. */
+    function setCustomer(c) {
+        selectedCustomer = c;
+        $cust.value = c ? c.name : '';
+        $address.value = c ? (c.address || '') : '';
+        $receiver.value = c ? buildReceiverDisplay(c) : '';
+        loadBranchReminders(c ? c.id : null);
     }
 
     $cust.addEventListener('input', () => {
@@ -397,9 +439,35 @@
     });
 
     // ---------- Row management ----------
+    let rowKey = 0;
+    /** Số lượng do máy điền vào ô: tối đa 2 số lẻ (đúng độ chính xác được lưu), để đọc lại không lẫn với dấu hàng nghìn. */
+    function qtyText(q) { return String(Math.round((Number(q) || 0) * 100) / 100); }
+
+    /** Số liệu của 1 dòng. Gõ "12,5" hay "12.5" đều là 12,5; "1.000" là một nghìn. */
+    function readRow(tr) {
+        const v = {
+            key:       tr.dataset.key,
+            id:        parseInt(tr.getAttribute('data-product-id'), 10) || 0,
+            type:      tr.getAttribute('data-item-type') === 'material' ? 'material' : 'product',
+            name:      (tr.querySelector('.name_product').value || '').trim(),
+            unit:      (tr.querySelector('.unit-input').value || '').trim(),
+            warehouse: tr.querySelector('.cell-warehouse').textContent,
+            qty:       parseNumberFromText(tr.querySelector('.quantity').value),
+            // Khối lượng lưu 3 số lẻ: "1.125" là 1,125 kg chứ không phải một nghìn một trăm hai mươi lăm.
+            weight:    parseFloat(String(tr.querySelector('.weight-input').value).replace(',', '.')) || 0,
+            price:     parseNumberFromText(tr.querySelector('.price-input').value),
+        };
+        v.amount = v.qty * v.price;
+        v.totalWeight = v.qty * v.weight;
+        return v;
+    }
+    /** Các dòng ghi được: đã chọn hàng và có số lượng. */
+    function validRows() { return Array.from($tbody.querySelectorAll('tr'), readRow).filter(v => v.id > 0 && v.qty > 0); }
+
     function makeRow(opts) {
         opts = opts || {};
         const tr = document.createElement('tr');
+        tr.dataset.key = String(++rowKey);
         tr.setAttribute('data-product-id', opts.product_id || '');
         tr.setAttribute('data-item-type', opts.item_type || ''); // 'product' | 'material' | ''
         const warehouse = opts.item_type === 'material' ? MATERIAL_WAREHOUSE : DEFAULT_WAREHOUSE;
@@ -410,7 +478,7 @@
         tr.innerHTML = `
             <td class="cell-stt"></td>
             <td><input type="text" class="name_product" autocomplete="off" placeholder="Tìm hàng hóa..." value="${escapeHtml(opts.product_name || '')}"></td>
-            <td><input type="text" class="quantity" inputmode="numeric" value="${opts.quantity != null ? escapeHtml(String(opts.quantity)) : ''}"></td>
+            <td><input type="text" class="quantity" inputmode="numeric" value="${opts.quantity != null ? qtyText(opts.quantity) : ''}"></td>
             <td class="cell-unit"><input type="text" class="unit-input" value="${escapeHtml(unit)}"></td>
             <td class="cell-warehouse">${escapeHtml(warehouse)}</td>
             <td class="cell-weight"><input type="text" class="weight-input" inputmode="decimal" value="${escapeHtml(String(weight))}"></td>
@@ -439,18 +507,12 @@
     }
 
     function recalcRow(tr) {
-        const qty = parseFloat(tr.querySelector('.quantity').value) || 0;
-        const $w  = tr.querySelector('.weight-input');
-        const w   = $w ? (parseFloat($w.value) || 0) : 0;
-        const $p  = tr.querySelector('.price-input');
-        const p   = $p ? parseNumberFromText($p.value) : parseFloat(tr.getAttribute('data-unit-price')) || 0;
-        if ($p) tr.setAttribute('data-unit-price', String(p));
-        const totalW = qty * w;
-        const amount = qty * p;
-        tr.querySelector('.cell-total-weight').textContent = fmtNumber(totalW);
-        tr.querySelector('.cell-amount').textContent = fmtMoney(amount);
-        tr.setAttribute('data-amount', amount);
-        tr.setAttribute('data-total-weight', totalW);
+        const v = readRow(tr);
+        tr.setAttribute('data-unit-price', String(v.price));
+        tr.querySelector('.cell-total-weight').textContent = fmtNumber(v.totalWeight);
+        tr.querySelector('.cell-amount').textContent = fmtMoney(v.amount);
+        tr.setAttribute('data-amount', v.amount);
+        tr.setAttribute('data-total-weight', v.totalWeight);
     }
 
     function recalcTotals() {
@@ -463,8 +525,9 @@
             totalW += parseFloat(tr.getAttribute('data-total-weight')) || 0;
             totalV += parseFloat(tr.getAttribute('data-amount')) || 0;
         });
-        // Số dòng đổi (thêm/bớt hàng) -> tính lại tươi, bỏ cờ chỉnh tay.
-        if (rows.length !== weightLastRows) { weightManual = false; weightLastRows = rows.length; }
+        // Số mặt hàng đổi (thêm/bớt hàng) -> tính lại tươi, bỏ cờ chỉnh tay. Dòng trống tự ẩn, tự hiện nên không tính.
+        const filled = Array.from(rows).filter(tr => !isRowEmpty(tr)).length;
+        if (filled !== weightLastRows) { weightManual = false; weightLastRows = filled; }
         if ($totalWeightInput) {
             if (!weightManual) $totalWeightInput.value = String(Math.round(totalW));
         } else if ($totalWeight) {
@@ -682,43 +745,42 @@
                 return;
             }
         }
+        hideProductDropdown();
+        loadItem(tr, id, type, text);
+
+        // Auto chuyển focus sang ô .quantity của cùng dòng
+        const $qty = tr.querySelector('.quantity');
+        if ($qty) { $qty.focus(); $qty.select(); }
+    }
+
+    /** Gắn hàng hóa vào dòng tr rồi lấy khối lượng, đơn giá, đơn vị trong danh mục. Trả Promise<{ ok, message }>. */
+    function loadItem(tr, id, type, text) {
         clearRowRule(tr);
         tr.setAttribute('data-product-id', id);
         tr.setAttribute('data-item-type', type);
         tr.classList.remove('row-shortage');
         tr.removeAttribute('title');
         tr.querySelector('.name_product').value = text;
-        hideProductDropdown();
 
         // Cập nhật warehouse cell theo type ngay (UX nhanh hơn)
         const $wh = tr.querySelector('.cell-warehouse');
-        if ($wh) $wh.textContent = (type === 'material') ? MATERIAL_WAREHOUSE : DEFAULT_WAREHOUSE;
+        $wh.textContent = (type === 'material') ? MATERIAL_WAREHOUSE : DEFAULT_WAREHOUSE;
 
         // Gọi server lấy weight_kg + selling_price + unit mặc định
-        postForm('get_item_defaults', { id: id, type: type }).then(res => {
-            if (!res || !res.success) return;
+        return postForm('get_item_defaults', { id: id, type: type }).then(res => {
+            if (!res || !res.success) return fail((res && res.message) || 'Không lấy được giá và khối lượng.');
             const d = res.data || {};
-            const w = Number(d.weight_kg) || 0;
             const p = Number(d.unit_price) || 0;
-            const $weightInp = tr.querySelector('.weight-input');
-            if ($weightInp) $weightInp.value = w;
+            tr.querySelector('.weight-input').value = Number(d.weight_kg) || 0;
             tr.setAttribute('data-unit-price', String(p));
-            const $priceInput = tr.querySelector('.price-input');
-            if ($priceInput) $priceInput.value = String(p || '');
-            if ($wh && d.warehouse) $wh.textContent = d.warehouse;
-            const $unitInp = tr.querySelector('.unit-input');
-            if ($unitInp) {
-                $unitInp.value = (d.unit != null && d.unit !== '') ? d.unit : DEFAULT_UNIT;
-            }
+            tr.querySelector('.price-input').value = String(p || '');
+            if (d.warehouse) $wh.textContent = d.warehouse;
+            tr.querySelector('.unit-input').value = (d.unit != null && d.unit !== '') ? d.unit : DEFAULT_UNIT;
             recalcRow(tr);
             recalcTotals();
             // Đơn giá danh sách vừa nạp xong; đang có quy tắc giá thì tính đè theo quy tắc.
-            if (priceRule) applyRuleToRows([tr]);
+            return Promise.resolve(priceRule ? applyRuleToRows([tr]) : null).then(() => ({ ok: true }));
         });
-
-        // Auto chuyển focus sang ô .quantity của cùng dòng
-        const $qty = tr.querySelector('.quantity');
-        if ($qty) { $qty.focus(); $qty.select(); }
     }
 
     $tbody.addEventListener('focusin', (e) => {
@@ -821,12 +883,12 @@
             qapBusy = true;
             $ok.disabled = true;
             qapError('');
-            postForm('quick_add_product', {
-                product_name:  name,
-                category_id:   f.category_id.value,
-                unit:          f.unit.value.trim(),
-                weight_kg:     weight,
-                selling_price: f.selling_price.value.replace(/\D/g, ''),   // "150.000" -> 150000
+            quickAddProduct({
+                name:       name,
+                categoryId: f.category_id.value,
+                unit:       f.unit.value.trim(),
+                weight:     weight,
+                price:      f.selling_price.value.replace(/\D/g, ''),   // "150.000" -> 150000
             }).then(res => {
                 if (!res || !res.success) { qapError((res && res.message) || 'Không thêm được sản phẩm.', f.product_name); return; }
                 $qapMask.hidden = true;
@@ -836,6 +898,13 @@
                 showAutoToast('Đã thêm sản phẩm "' + res.name + '". Tồn đang là 0, nhớ nhập kho trước khi Ghi.');
             }).catch(() => qapError('Lỗi kết nối, chưa rõ đã thêm hay chưa. Đóng rồi tìm lại tên trước khi thêm lần nữa.'))
               .finally(() => { qapBusy = false; $ok.disabled = false; });
+        });
+    }
+
+    /** Thêm 1 sản phẩm vào danh mục. weight viết kiểu "0.5" hoặc để trống, price là số đồng. Trả nguyên câu trả lời của máy chủ. */
+    function quickAddProduct(v) {
+        return postForm('quick_add_product', {
+            product_name: v.name, category_id: v.categoryId, unit: v.unit, weight_kg: v.weight, selling_price: v.price,
         });
     }
 
@@ -940,17 +1009,30 @@
         recalcTotals();
     }
 
+    /** Giá vốn theo "Định mức" của các sản phẩm: { id: { status, total, … } }. */
+    function fetchCosts(ids) {
+        return fetch(COSTS_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ product_ids: JSON.stringify(ids) }).toString()
+        }).then(r => r.json()).then(res => {
+            if (!res || !res.success) throw new Error('costs');
+            return res.data;
+        });
+    }
+    /** Đơn giá theo quy tắc của sản phẩm có giá vốn c; 0 = chưa có hoặc chưa đủ giá vốn. */
+    function rulePrice(c, percent) {
+        return (c && c.status === 'full') ? Math.round(c.total * (100 + percent) / 100 / 1000) * 1000 : 0;
+    }
+
+    /** Tính lại đơn giá các dòng theo quy tắc đang áp dụng. Trả Promise<bool>: false = không lấy được giá vốn, quy tắc đã tắt. */
     function applyRuleToRows(rows) {
         const rule = priceRule;
         const targets = rows.map(tr => ({ tr: tr, id: rowProduct(tr) })).filter(t => t.id);
-        if (!rule || !targets.length) { recalcTotals(); return; }
+        if (!rule || !targets.length) { recalcTotals(); return Promise.resolve(true); }
         rulePending++;
-        fetch(COSTS_URL, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: new URLSearchParams({ product_ids: JSON.stringify(targets.map(t => t.id)) }).toString()
-        }).then(r => r.json()).then(res => {
-            if (!res || !res.success) throw new Error('costs');
+        let ok = true;
+        return fetchCosts(targets.map(t => t.id)).then(costs => {
             if (rule !== priceRule) return;          // đã đổi / bỏ quy tắc trong lúc chờ
             targets.forEach(t => {
                 const tr = t.tr;
@@ -958,8 +1040,8 @@
                 if (!tr.hasAttribute('data-price-before-rule')) {
                     tr.setAttribute('data-price-before-rule', tr.getAttribute('data-unit-price') || '0');
                 }
-                const c = res.data[t.id];
-                const price = (c && c.status === 'full') ? Math.round(c.total * (100 + rule.percent) / 100 / 1000) * 1000 : 0;
+                const c = costs[t.id];
+                const price = rulePrice(c, rule.percent);
                 const $p = tr.querySelector('.price-input');
                 if (price > 0) {
                     setRowPrice(tr, price);
@@ -973,12 +1055,22 @@
             });
         }).catch(() => {
             // Không lấy được giá vốn thì tắt hẳn quy tắc — không để nút báo "đang áp" mà giá chưa đổi.
+            ok = false;
             if (rule === priceRule) turnRuleOff();
             showAutoToast('Không lấy được giá vốn nên chưa áp quy tắc giá. Đơn giá giữ theo danh sách.');
         }).then(() => {
             rulePending--;
             recalcTotals();
+            return ok;
         });
+    }
+
+    /** Đặt quy tắc giá cho phiếu đang nhập và nhớ số % cho lần sau. Trả Promise<bool> như applyRuleToRows. */
+    function setPriceRule(percent) {
+        try { localStorage.setItem(RULE_KEY, String(percent)); } catch (e) {}
+        priceRule = { percent: percent };
+        updateRuleUI();
+        return applyRuleToRows(Array.from($tbody.querySelectorAll('tr')));
     }
 
     if ($ruleBtn) {
@@ -986,13 +1078,9 @@
         const submitRule = () => {
             const percent = parsePercent($ruleInput.value);
             if (percent === null) { $ruleInput.classList.add('is-error'); $ruleInput.focus(); return; }
-            try { localStorage.setItem(RULE_KEY, String(percent)); } catch (e) {}
-            priceRule = { percent: percent };
-            updateRuleUI();
             closeRulePop();
-            const rows = Array.from($tbody.querySelectorAll('tr'));
-            if (!rows.some(rowProduct)) showAutoToast('Đã đặt quy tắc giá. Chọn sản phẩm là đơn giá tự tính theo quy tắc.');
-            applyRuleToRows(rows);
+            if (!Array.from($tbody.querySelectorAll('tr')).some(rowProduct)) showAutoToast('Đã đặt quy tắc giá. Chọn sản phẩm là đơn giá tự tính theo quy tắc.');
+            setPriceRule(percent);
         };
         $ruleBtn.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -1018,63 +1106,76 @@
 
     // ---------- Collect & Record ----------
     // Trả về items hỗn hợp gồm cả product (TP) và material (NVL).
-    // Mỗi item gắn tr_ref + type để xử lý kết quả từ server.
+    // Mỗi item gắn tr_ref + type để xử lý kết quả từ server. export_id > 0: dòng có sẵn của phiếu đang sửa.
+    // Diễn giải từng dòng mang ngày của phiếu.
     function collectItems() {
-        const items = [];
-        const dateStr = (function () {
-            const d = new Date();
-            return pad2(d.getDate()) + '/' + pad2(d.getMonth() + 1) + '/' + d.getFullYear();
-        })();
         const sn = selectedCustomer && selectedCustomer.short_name
             ? selectedCustomer.short_name : (selectedCustomer ? selectedCustomer.name : '');
-        const interp = 'Bán hàng ' + (sn || 'KH') + ' ngày ' + dateStr;
-
+        const interp = 'Bán hàng ' + (sn || 'KH') + ' ngày ' + pickerToMysql().slice(0, 10).split('-').reverse().join('/');
+        const items = [];
         $tbody.querySelectorAll('tr').forEach(tr => {
-            const id   = parseInt(tr.getAttribute('data-product-id'), 10) || 0;
-            const type = tr.getAttribute('data-item-type') || 'product';
-            const qty  = parseFloat(tr.querySelector('.quantity').value) || 0;
-            if (id <= 0 || qty <= 0) return;
-            const $priceInput = tr.querySelector('.price-input');
-            const price = $priceInput ? parseNumberFromText($priceInput.value) : parseFloat(tr.getAttribute('data-unit-price')) || 0;
-            const totalAmount = qty * price;
+            const v = readRow(tr);
+            if (v.id <= 0 || v.qty <= 0) return;
             items.push({
-                tr_ref:        tr,
-                id:            id,
-                type:          type === 'material' ? 'material' : 'product',
-                quantity:      qty,
-                unit_price:    price,
-                total_amount:  totalAmount,
+                tr_ref:         tr,
+                export_id:      parseInt(tr.getAttribute('data-export-id'), 10) || 0,
+                id:             v.id,
+                type:           v.type,
+                quantity:       v.qty,
+                unit_price:     v.price,
+                total_amount:   v.amount,
                 interpretation: interp,
             });
         });
-        return { items };
+        return items;
     }
 
-    /** Bóc số từ chuỗi đã format ("197,000,000 đ" → 197000000). */
-    function parseNumberFromText(s) {
-        if (s == null) return 0;
-        const digits = String(s).replace(/[^0-9.-]/g, '');
-        return parseFloat(digits) || 0;
+    /** Gửi phiếu trong bảng lên máy chủ: ghi mới, hoặc lưu phiếu đang sửa. Trả nguyên câu trả lời của máy chủ. */
+    function sendIssue(items) {
+        const edit = !!editing.group_key;
+        const sum = key => items.reduce((s, it) => s + it[key], 0);
+        return postForm(edit ? 'edit_sales_issue_batch' : 'record_sales_issue', Object.assign(
+            edit ? { group_key: editing.group_key, customer_id: editing.customer_id, new_customer_id: selectedCustomer.id } : { customer_id: selectedCustomer.id },
+            {
+                items:          JSON.stringify(items.map(it => Object.assign(edit ? { export_id: it.export_id } : {}, {
+                    id:             it.id,
+                    type:           it.type,
+                    quantity:       it.quantity,
+                    unit_price:     it.unit_price,
+                    total_amount:   it.total_amount,
+                    interpretation: it.interpretation,
+                }))),
+                created_at:     pickerToMysql(),
+                total_quantity: sum('quantity'),
+                weight:         readTotalWeight(),
+                goods_value:    Math.round(sum('total_amount')),       // đồng; tới 29/12/2026 gửi nhầm "4.500.000 đ" thành 4.5
+                je_debit:       $jeDebit  ? ($jeDebit.value  || '').trim() : '',
+                je_credit:      $jeCredit ? ($jeCredit.value || '').trim() : '',
+                je_amount:      parseNumberFromText($jeAmount ? $jeAmount.value : '0'),
+                je_entries:     (window.JE && window.JE.collectEntries) ? JSON.stringify(window.JE.collectEntries()) : '[]',
+            }));
     }
+
+    /** Đọc số trong ô nhập hoặc chữ đã định dạng: "197.000.000 đ", "150.000", "12,5" (cùng cách đọc với ô Giá trị của bút toán). */
+    function parseNumberFromText(s) { return window.JE_parseAmt(s); }
 
     function flashActive(btn) {
         [$btnRec, $btnEdit].forEach(b => b && b.classList.remove('active'));
         if (btn) btn.classList.add('active');
     }
 
+    let saving = false;        // đang gửi phiếu: bấm thêm lần nữa thì bỏ qua
+    let unsure = null;         // phiếu đã gửi mà rớt mạng, chưa biết máy chủ ghi chưa: { key, customerId }
+
     $btnRec.addEventListener('click', () => {
-        if (typeof editing !== 'undefined' && editing && editing.group_key) {
-            // Đang sửa batch — đã ẩn nút, nhưng vẫn chặn an toàn.
-            return;
-        }
+        if (saving || editing.group_key) return;
         if (rulePending) { showAutoToast('Đang tính đơn giá theo quy tắc giá, bấm lại sau giây lát.'); return; }
         if (!selectedCustomer || !selectedCustomer.id) {
             alert('Hãy chọn khách hàng từ danh sách trước.');
             $cust.focus();
             return;
         }
-        const { items: collected } = collectItems();
-        if (!collected.length) {
+        if (!collectItems().length) {
             alert('Chưa có hàng hóa nào hợp lệ để ghi.');
             return;
         }
@@ -1088,36 +1189,32 @@
         // + nhãn "Lịch sử" chớp sáng khi ghi thành công (appFlyToHistory bên dưới).
         flashActive($btnRec);
 
-        const payloadItems = collected.map(it => ({
-            id:             it.id,
-            type:           it.type,
-            quantity:       it.quantity,
-            unit_price:     it.unit_price,
-            total_amount:   it.total_amount,
-            interpretation: it.interpretation,
-        }));
+        saving = true;
+        recordNew().catch(() => {
+            alert('Chưa nhận được trả lời của máy chủ nên chưa rõ phiếu đã ghi được chưa. Có mạng lại thì bấm Ghi lần nữa: máy tự kiểm tra, không ghi trùng.');
+        }).then(reloading => { saving = !!reloading; });
+    });
 
-        // Tổng từ UI để ghi sales_warehouse_export_invoices.
-        const totalQty    = collected.reduce((s, it) => s + (Number(it.quantity) || 0), 0);
-        const totalWeight = readTotalWeight();
-        const totalValue  = parseNumberFromText($totalValue  ? $totalValue.textContent  : '0');
-        const jeAmount    = parseNumberFromText($jeAmount    ? $jeAmount.value          : '0');
-
-        postForm('record_sales_issue', {
-            customer_id:    selectedCustomer.id,
-            items:          JSON.stringify(payloadItems),
-            created_at:     pickerToMysql(),
-            total_quantity: totalQty,
-            weight:         totalWeight,
-            goods_value:    totalValue,
-            je_debit:       $jeDebit  ? ($jeDebit.value  || '').trim() : '',
-            je_credit:      $jeCredit ? ($jeCredit.value || '').trim() : '',
-            je_amount:      jeAmount,
-            je_entries:     (window.JE && window.JE.collectEntries) ? JSON.stringify(window.JE.collectEntries()) : '[]',
-        }).then(res => {
+    /** Ghi phiếu mới. Lần bấm trước rớt mạng thì hỏi máy chủ phiếu đó đã vào sổ chưa rồi mới ghi. Trả true khi trang sắp tải lại. */
+    async function recordNew() {
+        if (unsure) {
+            const b = await fetchBatch(unsure.key, unsure.customerId);
+            const same = unsure.key === pickerToMysql() && unsure.customerId === Number(selectedCustomer.id);
+            unsure = null;
+            if (b && same) {
+                if (!b.invoice) { waitInHistory(b.group_key, 'Phiếu đã nằm chờ trong Lịch sử từ lần bấm trước vì thiếu tồn.'); return false; }
+                showAutoToast('Phiếu đã ghi được từ lần bấm trước, không ghi thêm.');
+                setTimeout(() => window.location.reload(), 1800);
+                return true;
+            }
+            if (b && !confirm('Phiếu của "' + b.customer.name + '" lúc ' + b.group_key + ', bấm Ghi khi mất mạng, đã vào sổ rồi.\n\nGhi thêm phiếu đang nhập thành một phiếu nữa?')) return false;
+        }
+        avoidSameSecond();
+        const collected = collectItems(), sent = { key: pickerToMysql(), customerId: Number(selectedCustomer.id) };
+        return sendIssue(collected).catch(err => { unsure = sent; throw err; }).then(res => {
             if (!res || !res.success) {
                 alert(res && res.message ? res.message : 'Có lỗi xảy ra.');
-                return;
+                return false;
             }
             // recorded/shortages dùng cặp (id, type) làm khoá
             const keyOf = (id, type) => (type === 'material' ? 'm:' : 'p:') + id;
@@ -1140,11 +1237,8 @@
             if (res.shortage_batch) {
                 // Cả batch không được ghi do có hàng hóa thiếu tồn.
                 // Lịch sử chỉ lưu stock_exports với marker; UI giữ nguyên các dòng để user sửa.
-                ensureEmptyRow();
-                const shortCount = (res.shortages || []).length;
-                showAutoToast('Chưa ghi dữ liệu do có ' + shortCount + ' hàng hóa đang thiếu tồn. '
-                    + 'Lịch sử đã lưu lại để bổ sung sau (xem dòng được làm nổi bật trong bảng Lịch sử).');
-                return;
+                waitInHistory(sent.key, 'Chưa ghi dữ liệu do có ' + (res.shortages || []).length + ' hàng hóa đang thiếu tồn. Phiếu nằm chờ trong Lịch sử.');
+                return false;
             }
 
             // Không thiếu tồn → đã ghi đầy đủ. Xoá các dòng UI vì batch đã thành công.
@@ -1159,8 +1253,28 @@
             if (window.appFlyToHistory) window.appFlyToHistory($btnRec);
             // TASK 1: ghi thành công (không thiếu tồn) → reload lấy ngày giờ ghi mới.
             setTimeout(() => window.location.reload(), 950);
+            return true;
         });
-    });
+    }
+
+    /** Phiếu thiếu tồn đã nằm chờ trong Lịch sử: form chuyển sang sửa chính phiếu đó, lần bấm sau lưu đè chứ không đẻ thêm phiếu. */
+    function waitInHistory(key, message) {
+        editing = { group_key: key, customer_id: Number(selectedCustomer.id) };
+        showEditing();
+        ensureEmptyRow();
+        showAutoToast(message + ' Đủ tồn hoặc giảm số lượng rồi thì bấm "Sửa" để ghi.');
+    }
+
+    /** Hai phiếu cùng một giây thì lịch sử gộp làm một: phiếu sau lùi thêm 1 giây. */
+    function avoidSameSecond() {
+        while ((INITIAL.history || []).some(b => b.group_key === pickerToMysql())) {
+            const d = new Date($dateTime ? $dateTime.value : '');
+            if (isNaN(d)) return;
+            d.setSeconds(d.getSeconds() + 1);
+            $dateTime.value = localValue(d);
+            if ($dateTime._dtpRefresh) $dateTime._dtpRefresh();
+        }
+    }
 
     // ---------- Print: PHIẾU XUẤT KHO KIÊM VẬN CHUYỂN NỘI BỘ ----------
     const $btnPrint    = document.getElementById('btn-print');
@@ -1289,47 +1403,34 @@
         return s + ' đồng';
     }
 
-    function collectAllPrintRows() {
-        const rows = [];
-        $tbody.querySelectorAll('tr').forEach(tr => {
-            const pid  = parseInt(tr.getAttribute('data-product-id'), 10) || 0;
-            const type = tr.getAttribute('data-item-type') || 'product';
-            const name = (tr.querySelector('.name_product').value || '').trim();
-            const qty  = parseFloat(tr.querySelector('.quantity').value) || 0;
-            const price = parseFloat(tr.getAttribute('data-unit-price')) || 0;
-            const $unitInp = tr.querySelector('.unit-input');
-            const unit  = $unitInp ? (($unitInp.value || '').trim() || DEFAULT_UNIT) : DEFAULT_UNIT;
-            if (pid <= 0 || qty <= 0) return;
-            rows.push({
-                code:  (type === 'material' ? 'NVL-' : 'TP-') + pid,
-                name:  name,
-                unit:  unit,
-                qty:   qty,
-                price: price,
-                total: qty * price,
-            });
-        });
-        return rows;
+    /** Tờ in của phiếu đang nhập: { customer: { name, address }, date: 'YYYY-MM-DD' = ngày của phiếu, rows }. */
+    function formSheet() {
+        return { customer: selectedCustomer, date: pickerToMysql().slice(0, 10), rows: validRows() };
+    }
+    /** Tờ in của phiếu đã ghi (câu trả lời của get_sales_issue_batch): in đúng ngày của phiếu. */
+    function batchSheet(b) {
+        return {
+            customer: b.customer, date: b.group_key.slice(0, 10),
+            rows: (b.items || []).map(it => ({ type: it.type, id: it.id, name: it.name, unit: it.unit, qty: it.quantity, price: it.unit_price, amount: it.total_amount })),
+        };
     }
 
-    function buildPrintHtml() {
-        const cust = selectedCustomer ? selectedCustomer.name : '';
-        const addr = selectedCustomer ? (selectedCustomer.address || '') : '';
-        const today = new Date();
-        const dd = pad2(today.getDate()), mm = pad2(today.getMonth() + 1), yyyy = today.getFullYear();
-        const rows = collectAllPrintRows();
+    function buildPrintHtml(sheet) {
+        const cust = sheet.customer ? sheet.customer.name : '';
+        const addr = sheet.customer ? (sheet.customer.address || '') : '';
+        const [yyyy, mm, dd] = sheet.date.split('-');
         let sumTotal = 0;
-        const trsHtml = rows.map((r, i) => {
-            sumTotal += r.total;
+        const trsHtml = sheet.rows.map((r, i) => {
+            sumTotal += r.amount;
             return `
                 <tr>
                     <td class="center">${i + 1}</td>
-                    <td class="center">${escapeHtml(r.code)}</td>
+                    <td class="center">${(r.type === 'material' ? 'NVL-' : 'TP-') + r.id}</td>
                     <td class="pname">${escapeHtml(r.name)}</td>
-                    <td class="center">${escapeHtml(r.unit)}</td>
+                    <td class="center">${escapeHtml(r.unit || DEFAULT_UNIT)}</td>
                     <td class="num">${fmtNumber(r.qty)}</td>
                     <td class="num">${fmtNumber(r.price)}</td>
-                    <td class="num">${fmtNumber(r.total)}</td>
+                    <td class="num">${fmtNumber(r.amount)}</td>
                 </tr>
             `;
         }).join('');
@@ -1385,8 +1486,8 @@
         `;
     }
 
-    function openPrintModal() {
-        $printSheet.innerHTML = buildPrintHtml();
+    function openPrintModal(sheet) {
+        $printSheet.innerHTML = buildPrintHtml(sheet);
         $printModal.style.display = 'flex';
     }
     function closePrintModal() {
@@ -1395,12 +1496,25 @@
 
     if ($btnPrint) {
         $btnPrint.addEventListener('click', () => {
-            openPrintModal();
+            openPrintModal(formSheet());
         });
     }
     if ($printClose)   $printClose.addEventListener('click', closePrintModal);
     if ($printOverlay) $printOverlay.addEventListener('click', closePrintModal);
     if ($printDo)      $printDo.addEventListener('click', () => { window.print(); });
+
+    /** Chụp tờ in thành ảnh PNG (gấp đôi điểm ảnh cho rõ nét). more: tùy chọn thêm của html2canvas. */
+    async function sheetToPng($sheet, more) {
+        const canvas = await window.html2canvas($sheet, Object.assign({
+            backgroundColor: '#ffffff',
+            scale: 2,
+            useCORS: true,
+            logging: false,
+        }, more));
+        return new Promise((resolve, reject) => {
+            canvas.toBlob(b => b ? resolve(b) : reject(new Error('toBlob trả về null')), 'image/png');
+        });
+    }
 
     // Share Zalo: chụp #print-sheet → copy PNG vào clipboard → mở Zalo PC qua zalo://
     // User chỉ cần Ctrl+V trong cửa sổ chat Zalo để dán ảnh phiếu xuất.
@@ -1422,23 +1536,13 @@
             $printShareZalo.textContent = 'Đang xử lý...';
             $printShareZalo.disabled = true;
             try {
-                // 1) Render print-sheet thành canvas (scale 2 cho rõ nét khi paste).
-                const canvas = await window.html2canvas($sheet, {
-                    backgroundColor: '#ffffff',
-                    scale: 2,
-                    useCORS: true,
-                    logging: false,
-                });
-
-                // 2) Canvas → Blob PNG → ClipboardItem.
-                const blob = await new Promise((resolve, reject) => {
-                    canvas.toBlob(b => b ? resolve(b) : reject(new Error('toBlob trả về null')), 'image/png');
-                });
+                // 1) Chụp print-sheet thành PNG rồi đưa vào clipboard.
+                const blob = await sheetToPng($sheet);
                 await navigator.clipboard.write([
                     new ClipboardItem({ 'image/png': blob })
                 ]);
 
-                // 3) Mở Zalo PC bằng URI scheme zalo:// — KHÔNG fallback sang web.
+                // 2) Mở Zalo PC bằng URI scheme zalo:// — KHÔNG fallback sang web.
                 // Sử dụng iframe ẩn để tránh điều hướng trang hiện tại.
                 const launcher = document.createElement('iframe');
                 launcher.style.display = 'none';
@@ -1505,7 +1609,7 @@
             if (kw) {
                 const inSummary = String(b.summary || '').toLowerCase().indexOf(kw) !== -1;
                 const inItems = Array.isArray(b.items) && b.items.some(it =>
-                    String(it.name || '').toLowerCase().indexOf(kw) !== -1);
+                    String(it.product_name || '').toLowerCase().indexOf(kw) !== -1);
                 if (!inSummary && !inItems) return false;
             }
             if (from || to) {
@@ -1605,11 +1709,11 @@
     // editing.group_key + editing.customer_id: nếu set → đang sửa batch tương ứng.
     let editing = { group_key: null, customer_id: 0 };
 
+    /** Đưa khách hàng, hàng hóa của phiếu đã ghi vào form (khối lượng, bút toán: xem openBatch). */
     function enterEditMode(batch) {
         resetPriceRule();   // phiếu cũ giữ nguyên giá đã ghi, muốn tính lại thì bấm Áp dụng
         editing.group_key   = batch.group_key;
         editing.customer_id = batch.customer && batch.customer.id ? batch.customer.id : 0;
-        if (window.JE && window.JE.loadTemplatesAsBlocks) window.JE.loadTemplatesAsBlocks();
 
         // Khi sửa: nạp "ngày giờ ghi" theo created_at của batch trong DB (group_key = 'Y-m-d H:i:s').
         if ($dateTime) {
@@ -1619,20 +1723,7 @@
         }
 
         // Đẩy thông tin khách hàng vào form
-        if (batch.customer) {
-            selectedCustomer = {
-                id:         batch.customer.id,
-                name:       batch.customer.name,
-                short_name: batch.customer.short_name,
-                address:    batch.customer.address,
-                receiver:   batch.customer.receiver,
-                phone:      batch.customer.phone,
-            };
-            $cust.value     = selectedCustomer.name;
-            $address.value  = selectedCustomer.address || '';
-            $receiver.value = buildReceiverDisplay(selectedCustomer);
-            loadBranchReminders(selectedCustomer.id);
-        }
+        if (batch.customer) setCustomer(Object.assign({}, batch.customer));
 
         // Render từng dòng item vào table
         $tbody.innerHTML = '';
@@ -1654,14 +1745,36 @@
         ensureEmptyRow();
         recalcTotals();
 
-        // Banner + nút Sửa nổi bật
+        showEditing();
+        document.querySelector('.content').scrollIntoView({ behavior: 'smooth' });
+    }
+
+    /** Banner "đang sửa phiếu …" + nút Sửa nổi bật thay cho nút Ghi. */
+    function showEditing() {
         $banner.style.display = 'flex';
-        $bannerLabel.textContent = batch.group_key;
+        $bannerLabel.textContent = editing.group_key;
         // Nút "Sửa" chỉ xuất hiện khi đang sửa batch từ lịch sử.
         $btnEdit.style.display = '';
         flashActive($btnEdit);
         $btnRec.style.display = 'none';
-        document.querySelector('.content').scrollIntoView({ behavior: 'smooth' });
+    }
+
+    /** Mở phiếu đã ghi ra sửa: hàng hóa, tổng khối lượng, bút toán đúng như đã ghi. Trả { ok, message, batch, journal }: journal xem restoreJournal. */
+    function openBatch(groupKey, customerId) {
+        return Promise.all([fetchBatch(groupKey, customerId), jeJob]).then(([b]) => {
+            if (!b) return fail('Phiếu này không còn.');
+            weightManual = false;
+            enterEditMode(b);
+            if (b.invoice && b.invoice.weight > 0 && money2(b.invoice.weight) !== readTotalWeight()) setTotalWeight(b.invoice.weight);
+            return restoreJournal(b).then(kq => ({ ok: true, batch: b, journal: kq }));
+        });
+    }
+
+    /** Về phiếu mới: form trống, các mẫu định khoản như lúc mới mở trang. */
+    function closeBatch() {
+        weightManual = false;
+        exitEditMode();
+        return freshJournal();
     }
 
     function exitEditMode() {
@@ -1676,44 +1789,23 @@
         // Reset form về trạng thái rỗng
         $tbody.innerHTML = '';
         ensureEmptyRow();
-        selectedCustomer = null;
-        $cust.value     = '';
-        $address.value  = '';
-        $receiver.value = '';
-        loadBranchReminders(null);
+        setCustomer(null);
         if ($dateTime) { $dateTime.value = nowLocalValue(); if ($dateTime._dtpRefresh) $dateTime._dtpRefresh(); }
         recalcTotals();
     }
 
-    function collectItemsForEdit() {
-        const items = [];
-        const dateStr = (function () {
-            const d = new Date();
-            return pad2(d.getDate()) + '/' + pad2(d.getMonth() + 1) + '/' + d.getFullYear();
-        })();
-        const sn = selectedCustomer && selectedCustomer.short_name
-            ? selectedCustomer.short_name : (selectedCustomer ? selectedCustomer.name : '');
-        const interp = 'Bán hàng ' + (sn || 'KH') + ' ngày ' + dateStr;
-        $tbody.querySelectorAll('tr').forEach(tr => {
-            const id    = parseInt(tr.getAttribute('data-product-id'), 10) || 0;
-            const type  = tr.getAttribute('data-item-type') || 'product';
-            const eid   = parseInt(tr.getAttribute('data-export-id'), 10) || 0;
-            const qty   = parseFloat(tr.querySelector('.quantity').value) || 0;
-            if (id <= 0 || qty <= 0) return;
-            const $priceInput = tr.querySelector('.price-input');
-            const price = $priceInput ? parseNumberFromText($priceInput.value) : parseFloat(tr.getAttribute('data-unit-price')) || 0;
-            items.push({
-                tr_ref:        tr,
-                export_id:     eid,
-                id:            id,
-                type:          type === 'material' ? 'material' : 'product',
-                quantity:      qty,
-                unit_price:    price,
-                total_amount:  qty * price,
-                interpretation: interp,
-            });
+    /** Phiếu đã ghi, kèm bút toán. null = không còn (phiếu đã mất thì máy chủ trả về phiếu không có dòng hàng nào). */
+    function fetchBatch(groupKey, customerId) {
+        return postForm('get_sales_issue_batch', { group_key: groupKey, customer_id: customerId }).then(res => (res && res.success && res.data.items.length ? res.data : null));
+    }
+    /** Xóa 1 phiếu. Trả Promise<{ ok, message }>. */
+    function deleteBatch(groupKey, customerId) {
+        return postForm('delete_sales_issue_batch', { group_key: groupKey, customer_id: customerId }).then(res => {
+            if (!res || !res.success) return fail((res && res.message) ? res.message : 'Xóa không thành công.');
+            renderHistory(res.history || []);
+            if (editing.group_key === groupKey && editing.customer_id === customerId) closeBatch();
+            return { ok: true };
         });
-        return items;
     }
 
     $histBody.addEventListener('click', (e) => {
@@ -1733,30 +1825,20 @@
 
         if (editLink) {
             e.preventDefault();
-            postForm('get_sales_issue_batch', { group_key: gk, customer_id: cid }).then(res => {
-                if (!res || !res.success) {
-                    alert((res && res.message) ? res.message : 'Không lấy được dữ liệu.');
-                    return;
-                }
-                enterEditMode(res.data || {});
+            openBatch(gk, cid).then(r => {
+                if (!r.ok) alert(r.message);
+                else if (window.JE && window.JE.fillNames) window.JE.fillNames();
             });
         }
         if (delLink) {
             e.preventDefault();
             if (!confirm('Xóa phiếu xuất kho bán hàng này? Tồn kho sẽ được hoàn lại.')) return;
-            postForm('delete_sales_issue_batch', { group_key: gk, customer_id: cid }).then(res => {
-                if (!res || !res.success) {
-                    alert((res && res.message) ? res.message : 'Xóa không thành công.');
-                    return;
-                }
-                renderHistory(res.history || []);
-                if (editing.group_key === gk && editing.customer_id === cid) exitEditMode();
-                alert('Đã xóa phiếu.');
-            });
+            deleteBatch(gk, cid).then(r => alert(r.ok ? 'Đã xóa phiếu.' : r.message));
         }
     });
 
     $btnEdit.addEventListener('click', () => {
+        if (saving) return;
         if (!editing.group_key) {
             alert('Chọn "Sửa" ở lịch sử trước.');
             return;
@@ -1766,41 +1848,17 @@
             alert('Thiếu khách hàng.');
             return;
         }
-        const items = collectItemsForEdit();
+        const items = collectItems();
         if (!items.length) {
             alert('Phiếu phải có ít nhất 1 hàng hóa.');
             return;
         }
         if (!confirm('Lưu các thay đổi cho phiếu này?')) return;
 
-        const totalQty    = items.reduce((s, it) => s + (Number(it.quantity) || 0), 0);
-        const totalWeight = readTotalWeight();
-        const totalValue  = parseNumberFromText($totalValue  ? $totalValue.textContent  : '0');
-        const jeAmount    = parseNumberFromText($jeAmount    ? $jeAmount.value          : '0');
-
         flashActive($btnEdit);
 
-        postForm('edit_sales_issue_batch', {
-            group_key:      editing.group_key,
-            customer_id:    editing.customer_id,
-            created_at:     pickerToMysql(),
-            items:          JSON.stringify(items.map(it => ({
-                export_id:      it.export_id,
-                id:             it.id,
-                type:           it.type,
-                quantity:       it.quantity,
-                unit_price:     it.unit_price,
-                total_amount:   it.total_amount,
-                interpretation: it.interpretation,
-            }))),
-            total_quantity: totalQty,
-            weight:         totalWeight,
-            goods_value:    totalValue,
-            je_debit:       $jeDebit  ? ($jeDebit.value  || '').trim() : '',
-            je_credit:      $jeCredit ? ($jeCredit.value || '').trim() : '',
-            je_amount:      jeAmount,
-            je_entries:     (window.JE && window.JE.collectEntries) ? JSON.stringify(window.JE.collectEntries()) : '[]',
-        }).then(res => {
+        saving = true;
+        sendIssue(items).then(res => {
             if (!res || !res.success) {
                 alert((res && res.message) ? res.message : 'Sửa không thành công.');
                 return;
@@ -1821,20 +1879,21 @@
             renderHistory(res.history || []);
             if (res.shortage_batch) {
                 // Batch vẫn ở trạng thái thiếu tồn — chỉ lưu lịch sử stock_exports với marker;
-                // KHÔNG ghi invoice / transactions. Giữ form mở để user tiếp tục sửa.
-                showAutoToast('Chưa ghi dữ liệu do có ' + shorts.length + ' hàng hóa đang thiếu tồn. '
-                    + 'Lịch sử đã lưu lại để bổ sung sau (xem dòng được làm nổi bật trong bảng Lịch sử).');
+                // KHÔNG ghi invoice / transactions. Giữ form mở để user tiếp tục sửa (khóa phiếu đổi theo ngày, khách vừa lưu).
+                waitInHistory(pickerToMysql(), 'Chưa ghi dữ liệu do có ' + shorts.length + ' hàng hóa đang thiếu tồn. Phiếu nằm chờ trong Lịch sử.');
                 return;
             }
             if (window.appFlyToHistory) window.appFlyToHistory($btnEdit);
-            exitEditMode();
-        });
+            closeBatch();
+        }, () => {
+            alert('Chưa nhận được trả lời của máy chủ nên chưa rõ phiếu đã lưu được chưa. Có mạng lại thì tải lại trang, xem phiếu trong Lịch sử rồi hãy lưu lần nữa.');
+        }).then(() => { saving = false; });
     });
 
     if ($btnCancelEdit) {
         $btnCancelEdit.addEventListener('click', (e) => {
             e.preventDefault();
-            exitEditMode();
+            closeBatch();
         });
     }
 
@@ -1882,26 +1941,11 @@
         row.appendChild(eye);
     });
 
-    function currentRowsForExplain() {
-        const rows = [];
-        $tbody.querySelectorAll('tr').forEach(tr => {
-            const id   = parseInt(tr.getAttribute('data-product-id'), 10) || 0;
-            const type = tr.getAttribute('data-item-type') || 'product';
-            const name = (tr.querySelector('.name_product').value || '').trim();
-            const qty  = parseFloat(tr.querySelector('.quantity').value) || 0;
-            const $p   = tr.querySelector('.price-input');
-            const price = $p ? parseNumberFromText($p.value) : parseFloat(tr.getAttribute('data-unit-price')) || 0;
-            if (id <= 0 || qty <= 0) return;
-            rows.push({ id: id, type: type === 'material' ? 'material' : 'product', name: name, qty: qty, price: price });
-        });
-        return rows;
-    }
-
     function explainAmount(amtInput) {
         const block = amtInput.closest('.je-entry') || amtInput.closest('.je-block');
         const debitEl = block ? block.querySelector('.je-debit') : null;
         const debit = debitEl ? (debitEl.value || '').trim() : ($jeDebit ? ($jeDebit.value || '').trim() : '');
-        const rows = currentRowsForExplain();
+        const rows = validRows();
         if (debit === COGS_DEBIT) explainCogs(rows);
         else explainRevenue(rows);
     }
@@ -1909,11 +1953,11 @@
     function explainRevenue(rows) {
         let sum = 0;
         const trs = rows.map(r => {
-            const line = r.qty * r.price; sum += line;
+            sum += r.amount;
             return '<tr><td>' + escapeHtml(r.name) + '</td>' +
                    '<td class="num">' + fmtNumber(r.qty) + '</td>' +
                    '<td class="num">' + fmtMoney(r.price) + '</td>' +
-                   '<td class="num">' + fmtMoney(line) + '</td></tr>';
+                   '<td class="num">' + fmtMoney(r.amount) + '</td></tr>';
         }).join('') || '<tr><td colspan="4" class="center"><em>(chưa có hàng hóa)</em></td></tr>';
         const html =
             '<p>Giá trị bút toán (doanh thu) = <b>tổng (Số lượng × Đơn giá)</b> của các dòng hàng hóa đang bán:</p>' +
@@ -2020,6 +2064,7 @@
      * Prefill từ phiếu soạn / branch_orders (Xác nhận xuất kho): đọc sessionStorage
      * 'wo_prefill_order' do order_management ghi trước khi redirect sang đây.
      */
+    let prefilled = null;      // Promise khi trang vừa mở kèm đơn chi nhánh: xong lúc đã nạp khách hàng (bản điện thoại đọc)
     function prefillFromSession() {
         let raw = null;
         try { raw = sessionStorage.getItem('wo_prefill_order'); } catch (e) { raw = null; }
@@ -2030,14 +2075,11 @@
         if (!data || !Array.isArray(data.items) || !data.items.length) return;
 
         // Khách hàng: lấy đầy đủ (địa chỉ/người nhận) theo id nếu có.
+        prefilled = Promise.resolve();
         if (data.customer_id) {
-            postForm('get_customer_full', { customer_id: data.customer_id }).then(res => {
+            prefilled = postForm('get_customer_full', { customer_id: data.customer_id }).then(res => {
                 if (res && res.success) {
-                    selectedCustomer = res.data;
-                    $cust.value = selectedCustomer.name;
-                    $address.value = selectedCustomer.address || '';
-                    $receiver.value = buildReceiverDisplay(selectedCustomer);
-                    loadBranchReminders(selectedCustomer.id);
+                    setCustomer(res.data);
                 } else if (data.customer_name) {
                     $cust.value = data.customer_name;
                 }
@@ -2094,4 +2136,188 @@
     }
 
     init();
+
+    /* ============================================================
+       PHẦN DÙNG CHUNG CHO BẢN ĐIỆN THOẠI (sales_issue_mobile.js)
+       Phiếu đang nhập vẫn nằm trong bảng ở trên: điện thoại đọc và ghi qua các hàm này nên số luôn giống máy tính.
+       Khác máy tính có chủ ý: đợi giá vốn tính xong mới ghi.
+       ============================================================ */
+    const $row    = key => $tbody.querySelector('tr[data-key="' + Number(key) + '"]');
+    const allRows = () => Array.from($tbody.querySelectorAll('tr'));
+    const money2  = n => Math.round((Number(n) || 0) * 100) / 100;
+
+    /** Dòng hàng, kèm giá trước khi áp quy tắc (listPrice, null = không áp) và lý do chưa áp được (warn). */
+    function phoneRow(tr) {
+        const before = tr.getAttribute('data-price-before-rule');
+        return Object.assign(readRow(tr), { listPrice: before === null ? null : Number(before), warn: tr.getAttribute('data-rule-warn') || '' });
+    }
+    function dropEmptyRows() {
+        allRows().filter(isRowEmpty).forEach(tr => tr.remove());
+        recalcTotals();
+    }
+    /** Sửa tay tổng khối lượng (kg, 2 số lẻ); null = tính lại theo từng dòng. */
+    function setTotalWeight(n) {
+        weightManual = n !== null;
+        if (weightManual) $totalWeightInput.value = String(money2(n));
+        recalcTotals();
+    }
+
+    /** Tính giá vốn ngay cho phiếu trong bảng, ghi vào các cụm Nợ 632. Không tính được thì báo lỗi. */
+    function settleCogs() {
+        clearTimeout(cogsTimer);
+        const turn = ++cogsTurn, items = collectCogsItems();
+        if (!cogsAmountInputs().length) return Promise.resolve();
+        if (!items.length) { setCogs(0); return Promise.resolve(); }
+        return postForm('compute_sales_cogs', { items: JSON.stringify(items) }).then(res => {
+            if (!res || !res.success) throw new Error('Chưa tính được giá vốn hàng bán, bấm lại giúp.');
+            if (turn === cogsTurn) setCogs(res.cogs);
+        });
+    }
+
+    // Khối bút toán tự nạp mẫu lúc mở trang (journal_entry.js). Mọi lần điện thoại dựng bút toán đều nối đuôi sau lượt đó, kẻo bị ghi đè.
+    let baseJournal = [];          // các mẫu định khoản lúc mở trang: mất mạng thì dựng lại từ đây
+    let jeJob = new Promise(done => { document.addEventListener('je:blocks-ready', done, { once: true }); setTimeout(done, 4000); })
+        .then(() => { baseJournal = window.JE ? window.JE.collectEntries() : []; });
+    const queueJe = work => (jeJob = jeJob.then(() => work()));
+
+    function putJournal(entries) {
+        releaseJe();
+        window.JE.setEntries(entries.map(e => Object.assign({}, e, { amount: Number(e.amount) > 0 ? fmtMoney(e.amount) : '' })));
+        document.querySelectorAll('.je-entry').forEach((b, i) => { if (entries[i] && entries[i].hold) b.dataset.hold = entries[i].hold; });
+    }
+    /** Các mẫu định khoản như lúc mới mở trang, giá trị chạy theo phiếu. */
+    const freshJournal = () => queueJe(() => {
+        releaseJe();
+        return window.JE.prefillFromHistory().catch(() => putJournal(baseJournal)).then(() => syncJeAmounts(lastTotalV));
+    });
+    /** Dựng bút toán cho phiếu đã ghi vừa mở ra sửa. Trả 'ghi' = đúng bút toán đã ghi · 'chua' = phiếu chưa có bút toán · 'sai' = bút toán cũ
+     *  ghi nhầm "2.806.000 đ" thành 2,81 hoặc giá vốn "180.530" thành 180,53. Hai trường hợp sau dựng theo mẫu định khoản rồi tính lại. */
+    function restoreJournal(b) {
+        const je = (b.je || []).slice().sort((x, y) => (x.debit === COGS_DEBIT) - (y.debit === COGS_DEBIT));      // cụm đầu là doanh thu, như các mẫu
+        const wrong = je.some(p => Number(p.amount) < 1000 && (p.debit === COGS_DEBIT ? Number(p.amount) > 0 : lastTotalV >= 1000));
+        if (!je.length || wrong) return freshJournal().then(() => (wrong ? 'sai' : 'chua'));
+        return queueJe(() => {
+            putJournal(je.map(p => Object.assign({ hold: 'phieu' }, p)));
+            recordedLines = linesKey();
+            return 'ghi';
+        });
+    }
+
+    window.SDN_CORE = {
+        useOnPhone: f => { onPhone = f; },                        // f() = đang ở khổ điện thoại: giá trị bút toán gõ tay được giữ
+        // đọc
+        history:    () => INITIAL.history || [],
+        lines:      () => allRows().map(phoneRow).filter(v => v.id || v.name || v.qty),
+        line:       key => { const tr = $row(key); return tr ? phoneRow(tr) : null; },
+        totals:     () => ({ value: lastTotalV, weight: readTotalWeight(), rowsWeight: Math.round(validRows().reduce((s, v) => s + v.totalWeight, 0)), typedWeight: weightManual }),
+        customer:   () => selectedCustomer,
+        receiver:   buildReceiverDisplay,                         // (khách) → "Chị Hà - 09…"
+        reminders:  () => reminders,                              // đổi thì document phát 'sdn:reminders'
+        editing:    () => editing.group_key,
+        stamp:      pickerToMysql,                                // 'YYYY-MM-DD HH:MM:SS' = khóa của phiếu sắp ghi
+        now:        nowLocalValue,
+        prefilled:  () => prefilled,                              // Promise nếu trang mở kèm đơn chi nhánh
+        rule:       () => (priceRule ? priceRule.percent : null),
+        lastPercent: () => { try { return parsePercent(localStorage.getItem(RULE_KEY)); } catch (e) { return null; } },
+        parsePercent: parsePercent,                               // chữ người dùng gõ → số, null = không đúng
+        rulePrice:  rulePrice,
+        costProblem: costProblem,
+        normUrl:    id => NORM_URL + Number(id),
+        // tìm
+        customers:     () => postForm('get_all_customers', {}).then(res => (res && res.data) || []),
+        findCustomers: keyword => postForm('search_customer', { keyword: keyword }).then(res => (res && res.data) || []),
+        findItems:     keyword => postForm('search_product_or_material', { keyword: keyword }).then(res => (res && res.data) || []),
+        stockOf:       productId => postForm('get_current_stock', { product_id: productId }).then(res => (res && res.success ? Number(res.data.current_stock) || 0 : null)),
+        costs:         fetchCosts,
+        /** Cách tính giá vốn từng dòng của phiếu trong bảng: { rate, total, rows }. */
+        explain:       () => postForm('explain_sales_cogs', { items: JSON.stringify(collectCogsItems()) }).then(res => (res && res.success ? res.data : null)),
+        // soạn phiếu
+        setCustomer:   id => postForm('get_customer_full', { customer_id: id }).then(res => {
+            if (!res || !res.success) return fail((res && res.message) || 'Không lấy được khách hàng.');
+            setCustomer(res.data);
+            return { ok: true };
+        }),
+        putCustomer:   setCustomer,                               // { id, name, short_name, address, receiver, phone } đã có sẵn, hoặc null
+        removeReminder: removeReminder,
+        setDateTime:   v => { $dateTime.value = v; if ($dateTime._dtpRefresh) $dateTime._dtpRefresh(); },        // 'YYYY-MM-DDTHH:MM:SS'
+        addLine:       (type, id, name) => {
+            if (allRows().map(readRow).some(v => v.id === id && v.type === type)) return Promise.resolve(fail('Hàng này đã có trong phiếu.'));
+            const tr = makeRow(), bo = () => { tr.remove(); recalcTotals(); };
+            $tbody.appendChild(tr);
+            return loadItem(tr, id, type, name).then(r => {
+                if (r.ok) dropEmptyRows(); else bo();
+                return Object.assign({ key: tr.dataset.key }, r);
+            }, err => { bo(); throw err; });
+        },
+        /** Dựng lại 1 dòng của phiếu nhập dở (không hỏi máy chủ). */
+        putLine:       v => {
+            const tr = makeRow({ product_id: v.id, item_type: v.type, product_name: v.name, quantity: v.qty || null, unit: v.unit, weight_kg: v.weight, unit_price: money2(v.price) });
+            if (v.listPrice !== null && v.listPrice !== undefined) tr.setAttribute('data-price-before-rule', String(v.listPrice));
+            if (v.warn) tr.setAttribute('data-rule-warn', v.warn);
+            $tbody.appendChild(tr);
+            dropEmptyRows();
+            return tr.dataset.key;
+        },
+        setLine:       (key, v) => {
+            const tr = $row(key);
+            if (!tr) return;
+            if (v.qty    !== undefined) tr.querySelector('.quantity').value = v.qty ? qtyText(v.qty) : '';
+            if (v.weight !== undefined) tr.querySelector('.weight-input').value = String(Number(v.weight) || 0);
+            if (v.price  !== undefined) { clearRowRule(tr); setRowPrice(tr, money2(v.price)); }       // gõ tay thì giữ giá đó, không theo quy tắc nữa
+            recalcTotals();
+        },
+        removeLine:    key => { const tr = $row(key); if (tr) { tr.remove(); recalcTotals(); } },
+        /** Đổi đơn vị trong danh mục (mọi màn đều thấy), như khi rời ô Đơn vị trên máy tính. */
+        setUnit:       (key, unit) => {
+            const tr = $row(key), v = readRow(tr);
+            return postForm('update_item_unit', { id: v.id, type: v.type, unit: unit }).then(res => {
+                if (!res || !res.success) return fail((res && res.message) || 'Chưa đổi được đơn vị.');
+                tr.querySelector('.unit-input').value = unit;
+                return { ok: true };
+            });
+        },
+        setTotalWeight: setTotalWeight,
+        quickAdd:      quickAddProduct,
+        setRule:       setPriceRule,                              // → Promise<bool>, false = không lấy được giá vốn
+        putRule:       percent => { priceRule = percent === null ? null : { percent: percent }; updateRuleUI(); renderRuleWarn(); },
+        ruleOff:       turnRuleOff,
+        // bút toán
+        journalReady:  () => jeJob,
+        /** Bút toán đang nhập, kèm hold = '' chạy theo phiếu · 'tay' người dùng tự gõ · 'phieu' đọc lại từ phiếu đã ghi. */
+        journal:       () => {
+            const co = Array.from(document.querySelectorAll('.je-entry')).filter(b => ['.je-transaction-name', '.je-debit', '.je-credit'].some(s => b.querySelector(s).value.trim())
+                || parseNumberFromText(b.querySelector('.je-amount').value));
+            return window.JE.collectEntries().map((e, i) => Object.assign(e, { hold: co[i].dataset.hold || '' }));
+        },
+        setJournal:    entries => queueJe(() => { putJournal(entries); syncJeAmounts(lastTotalV); }),
+        followJournal: () => { releaseJe(); syncJeAmounts(lastTotalV); },
+        settle:        settleCogs,                                // đổi giá vốn thì document phát 'sdn:cogs'
+        // ghi, sửa, xóa
+        /** Ghi phiếu mới, hoặc lưu phiếu đang sửa; gọi sau khi journalReady() và settle() đã xong.
+         *  Trả { ok, message, waiting, shortages }: waiting = thiếu tồn, máy chủ chỉ lưu chờ. */
+        save:          () => sendIssue(collectItems()).then(res => {
+            if (!res || !res.success) return fail((res && res.message) || 'Chưa ghi được phiếu.');
+            renderHistory(res.history || []);
+            return { ok: true, waiting: !!res.shortage_batch, shortages: res.shortages || [] };
+        }),
+        /** Form trống như lúc mới mở trang. */
+        closeBatch:    closeBatch,
+        openBatch:     (groupKey, customerId) => openBatch(groupKey, customerId).then(r => { if (r.ok) dropEmptyRows(); return r; }),
+        findBatch:     fetchBatch,
+        deleteBatch:   deleteBatch,
+        tidy:          ensureEmptyRow,                            // về khổ máy tính: bảng phải có sẵn 1 dòng trống
+        // in, gửi ảnh phiếu đã ghi (b = câu trả lời của findBatch)
+        openPrint:     b => openPrintModal(batchSheet(b)),
+        closePrint:    closePrintModal,
+        /** Ảnh PNG khổ A4 của phiếu, chụp từ một tờ dựng tạm ngoài màn hình. */
+        receiptPng:    async b => {
+            if (typeof window.html2canvas !== 'function') throw new Error('Không nạp được công cụ chụp ảnh. Kiểm tra mạng rồi mở lại màn này.');
+            const $tam = document.createElement('div');
+            $tam.className = 'print-sheet';
+            $tam.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;z-index:-1';
+            $tam.innerHTML = buildPrintHtml(batchSheet(b));
+            document.body.appendChild($tam);
+            try { return await sheetToPng($tam, { windowWidth: 1200, scrollX: 0, scrollY: 0, onclone: window.NVM && window.NVM.duKieu }); } finally { $tam.remove(); }
+        },
+    };
 })();

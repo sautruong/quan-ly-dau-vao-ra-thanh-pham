@@ -69,10 +69,17 @@ function journal_name_optionsAction()
     ct_json(['success' => true, 'data' => ct_journal_name_options($type, $account)]);
 }
 
-/** GET: trả lịch sử thu chi (JSON) để JS refresh. */
+/**
+ * GET: trả lịch sử thu chi (JSON) để JS refresh.
+ * from, to ('YYYY-MM-DD', có một hoặc cả hai): các phiếu trong khoảng ngày đó, kể cả phiếu cũ hơn 100 phiếu gần nhất;
+ * total = số phiếu có thật trong khoảng (data chỉ gửi về 1.000 phiếu mới nhất).
+ */
 function get_historyAction()
 {
-    ct_json(['success' => true, 'data' => ct_get_history(100)]);
+    $from = (string) ($_GET['from'] ?? '');
+    $to   = (string) ($_GET['to'] ?? '');
+    if ($from === '' && $to === '') ct_json(['success' => true, 'data' => ct_get_history(100)]);
+    ct_json(['success' => true, 'data' => ct_get_history(1000, $from, $to), 'total' => ct_count_history($from, $to)]);
 }
 
 /** GET: trả 1 phiếu thu chi để render chế độ Sửa. */

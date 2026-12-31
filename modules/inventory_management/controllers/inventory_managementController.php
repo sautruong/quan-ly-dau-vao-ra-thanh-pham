@@ -1192,7 +1192,10 @@ function save_production_cost_rateAction()
     exit;
 }
 
-/** Nút × trên dòng "Chi phí sản xuất" — loại 1 sản phẩm (vd hàng mẫu) khỏi việc tính overhead. */
+/**
+ * Nút × trên dòng "Chi phí sản xuất" — loại 1 sản phẩm (vd hàng mẫu) khỏi việc tính overhead.
+ * restore=1: tính lại như bình thường (nút "+ Tính lại chi phí sản xuất").
+ */
 function remove_production_cost_from_productAction()
 {
     header('Content-Type: application/json');
@@ -1202,7 +1205,7 @@ function remove_production_cost_from_productAction()
         echo json_encode(['success' => false, 'message' => 'Thiếu sản phẩm.']);
         exit;
     }
-    im_set_exclude_production_cost($pid, true);
+    im_set_exclude_production_cost($pid, empty($_POST['restore']));
     echo json_encode(['success' => true]);
     exit;
 }
@@ -1262,6 +1265,7 @@ function update_material_qtyAction()
     $ok = im_update_product_material_qty($pid, $mid, $qr);
     echo json_encode([
         'success' => (bool) $ok,
+        'message' => $ok ? '' : 'Định mức của sản phẩm không có nguyên liệu này, nên lượng vừa sửa chỉ áp dụng cho phiếu đang làm.',
         'data'    => [
             'product_id'        => $pid,
             'material_id'       => $mid,
@@ -1478,6 +1482,10 @@ function edit_investment_batchAction()
         echo json_encode(['success' => false, 'message' => 'Thiếu group_key.']);
         exit;
     }
+    if (empty($items)) {
+        echo json_encode(['success' => false, 'message' => 'Phiếu phải còn ít nhất 1 sản phẩm. Muốn bỏ cả phiếu thì bấm Xóa ở bảng Lịch sử.'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
     $je = [
         'debit'  => $_POST['je_debit']  ?? null,
         'credit' => $_POST['je_credit'] ?? null,
@@ -1660,6 +1668,8 @@ function get_sales_issue_batchAction()
         echo json_encode(['success' => false, 'message' => 'Không tìm thấy nhóm.']);
         exit;
     }
+    // Bút toán đã ghi của phiếu: điện thoại mở phiếu ra sửa thì dựng lại đúng bút toán này.
+    $batch['je'] = je_read_pairs('sales_delivery_note', $batch['invoice']['id'] ?? 0);
     echo json_encode(['success' => true, 'data' => $batch], JSON_UNESCAPED_UNICODE);
     exit;
 }
@@ -1667,7 +1677,8 @@ function get_sales_issue_batchAction()
 /**
  * Cập nhật 1 batch sales_issue đang ở chế độ Sửa.
  * Input giống record_sales_issue + group_key + items có thêm export_id (>0 = update,
- * 0 = insert dòng mới trong batch).
+ * 0 = insert dòng mới trong batch). customer_id = khách đang ghi trên phiếu (để tìm phiếu),
+ * new_customer_id = khách sau khi sửa.
  */
 function edit_sales_issue_batchAction()
 {
@@ -1691,9 +1702,10 @@ function edit_sales_issue_batchAction()
         'credit' => $_POST['je_credit'] ?? null,
         'amount' => $_POST['je_amount'] ?? null,
     ];
-    $r = im_edit_sales_issue_batch($gk, $cid, $items, $total_qty, $weight, $goods_value, $created_at, $je);
+    $r = im_edit_sales_issue_batch($gk, $cid, $items, $total_qty, $weight, $goods_value, $created_at, $je, (int) ($_POST['new_customer_id'] ?? 0));
     echo json_encode([
         'success'        => !empty($r['ok']),
+        'message'        => $r['message'] ?? '',
         'invoice_id'     => (int) ($r['invoice_id'] ?? 0),
         'shortages'      => $r['shortages'] ?? [],
         'shortage_batch' => !empty($r['shortage_batch']),

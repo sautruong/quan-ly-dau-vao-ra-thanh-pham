@@ -72,15 +72,32 @@ function branch_ordersAction()
  * permission_guard() mở cho action không có trong tbl_views nên tự kiểm quyền ở đây:
  * chỉ người có view "Đơn hàng từ chi nhánh" (và admin) mới phản hồi được.
  * ------------------------------------------------------------------ */
-function om_feedback_guard_json()
+function om_feedback_guard_json($tu_choi = 'Bạn không có quyền phản hồi đơn hàng.')
 {
     header('Content-Type: application/json; charset=utf-8');
     $u = function_exists('permission_current_user') ? permission_current_user() : null;
     if (!$u) { echo json_encode(['ok' => false, 'msg' => 'Chưa đăng nhập.'], JSON_UNESCAPED_UNICODE); exit; }
     if (!in_array((int) $u['id'], permission_user_ids_for_view('order_management', 'order_management', 'branch_orders'), true)) {
-        echo json_encode(['ok' => false, 'msg' => 'Bạn không có quyền phản hồi đơn hàng.'], JSON_UNESCAPED_UNICODE); exit;
+        echo json_encode(['ok' => false, 'msg' => $tu_choi], JSON_UNESCAPED_UNICODE); exit;
     }
     return (int) $u['id'];
+}
+
+/* AJAX, CHỈ ĐỌC, cho bản điện thoại: tìm, lọc, đếm đơn. GET nhom (xem om_orders_list), q, page — hoặc id để lấy đúng 1 đơn (rows rỗng: đơn đã bị xóa).
+ * 'ngay' = cài đặt tự xóa đơn đã bốc. */
+function orders_listAction()
+{
+    $uid = om_feedback_guard_json('Bạn không có quyền xem đơn hàng từ chi nhánh.');
+    om_load_warehouse_model();
+    $id = isset($_GET['id']) ? (int) $_GET['id'] : 0;
+    $r  = $id > 0
+        ? ['rows' => om_branch_order_rows('AND h.id = ' . $id, 1)]
+        : om_orders_list((string) ($_GET['nhom'] ?? 'chua'), (string) ($_GET['q'] ?? ''), (int) ($_GET['page'] ?? 1));
+    $ids   = array_map(static fn($o) => (int) $o['id'], $r['rows']);
+    $slips = wh_slip_map_for_orders($ids);
+    $fb    = ofb_load($ids, $uid);
+    $r['rows'] = array_map(static fn($o) => om_order_json($o, $slips[(int) $o['id']] ?? null, $fb[(int) $o['id']]), $r['rows']);
+    echo json_encode(['ok' => true, 'ngay' => om_get_auto_delete_days()] + $r, JSON_UNESCAPED_UNICODE);
 }
 
 /* AJAX: thả / đổi / bỏ emoji vào ghi chú của 1 đơn. POST order_id, emoji. Trả bản phản hồi mới của đơn. */
@@ -287,6 +304,12 @@ function delete_orderAction()
     if ($id <= 0) { echo json_encode(['ok' => false, 'msg' => 'Thiếu id']); return; }
     $meta = om_get_order_meta($id);
     $ok   = om_delete_order($id);
+    if ($ok) {
+        // Kho đang soạn dở thì phiếu của đơn này dừng theo, kẻo kho cứ soạn một đơn không còn. Phiếu đã soạn xong giữ lại làm lịch sử.
+        om_load_warehouse_model();
+        wh_ensure_tables();
+        db_query("UPDATE wh_picking_slips SET status = 'cancelled' WHERE order_id = $id AND status IN ('new','doing')");
+    }
     // Chưa đánh dấu đã bốc mà nhà máy bỏ đơn -> báo lại cho bán hàng.
     if ($ok && $meta && empty($meta['picked'])) {
         om_notify_seller($meta, 'Nhà máy đã bỏ qua đơn hàng',
@@ -471,6 +494,22 @@ function picking_slip_reviewAction()
     $slip = $slip_id > 0 ? wh_get_slip($slip_id, !$is_factory) : null;
     if (!$slip) { echo json_encode(['ok' => false, 'msg' => 'Đơn này chưa có phiếu soạn.']); return; }
     echo json_encode(['ok' => true, 'slip' => $slip], JSON_UNESCAPED_UNICODE);
+}
+
+/* AJAX: "Cho vào lại" 1 dòng kho đã gỡ khỏi phiếu soạn. Có đường riêng ở màn này (không gọi module Kho) vì người duyệt đơn
+ * chưa chắc được cấp màn Soạn hàng. */
+function restore_picking_itemAction()
+{
+    header('Content-Type: application/json; charset=utf-8');
+    if (!permission_current_user()) { echo json_encode(['ok' => false, 'msg' => 'Chưa đăng nhập.']); return; }
+    permission_require_can_edit('order_management', 'order_management', 'branch_orders', 'ok');
+    om_load_warehouse_model();
+    $it   = wh_get_item((int) ($_POST['item_id'] ?? 0));
+    $slip = $it ? db_fetch_row('SELECT * FROM wh_picking_slips WHERE id = ' . (int) $it['slip_id'] . ' LIMIT 1') : null;
+    if (!$slip) { echo json_encode(['ok' => false, 'msg' => 'Không tìm thấy dòng hàng.'], JSON_UNESCAPED_UNICODE); return; }
+    if (!wh_slip_editable($slip)) { echo json_encode(['ok' => false, 'msg' => 'Phiếu này đã chốt, không sửa được nữa.'], JSON_UNESCAPED_UNICODE); return; }
+    wh_restore_item((int) $it['id']);
+    echo json_encode(['ok' => true, 'slip' => wh_get_slip((int) $slip['id'])], JSON_UNESCAPED_UNICODE);
 }
 
 /* AJAX: "Cập nhật đơn hàng" — lấy số nhân viên đã chốt soạn ghi đè lên đơn gốc. */

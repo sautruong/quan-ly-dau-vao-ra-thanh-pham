@@ -1,12 +1,15 @@
 <?php
-/** Dữ liệu từ controller: $me (id, is_admin), $feed (trang 1 "Tường của tôi"), $permalink (bài xem qua ?post=ID, có thể null). */
+/** Dữ liệu từ controller: $me (id, is_admin), $feed (trang 1 "Tường của tôi"), $permalink (bài xem qua ?post=ID, có thể null),
+ *  $only_post (người này chưa được cấp màn Thảo luận, chỉ được xem đúng bài có gắn thẻ họ). */
 $me        = $me ?? ['id' => 0, 'is_admin' => false];
 $feed      = $feed ?? ['rows' => [], 'total' => 0, 'page' => 1, 'per_page' => 10];
 $permalink = $permalink ?? null;
+$only_post = !empty($only_post);
 $dew_boot = json_encode([
     'me'        => $me,
     'feed'      => $feed,
     'permalink' => $permalink,
+    'only_post' => $only_post,
 ], JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG | JSON_HEX_AMP);
 ?>
 <!DOCTYPE html>
@@ -25,7 +28,7 @@ $dew_boot = json_encode([
     <link rel="stylesheet" href="<?php echo asset_ver('public/css/daily_events/daily_events.css'); ?>">
 </head>
 
-<body>
+<body<?php if ($only_post) echo ' class="dew-only-post"'; ?>>
     <div id="wrapper" class="has-sider">
         <?php get_sidebar('app'); ?>
         <?php get_header('app'); ?>
@@ -136,6 +139,10 @@ $dew_boot = json_encode([
     <script src="<?php echo asset_ver('public/js/shared/invoice_dropzone.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/daily_events/daily_events.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/shared/app_shell.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_app.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_draft.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_receipt.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/daily_events/daily_events_mobile.js'); ?>"></script>
 </body>
 
 </html>

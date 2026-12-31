@@ -14,6 +14,18 @@
 <IfModule mod_rewrite.c>
     RewriteEngine On
 
+    # Tệp nội bộ không mở qua web (31/12/2026): .git và mọi tên bắt đầu bằng dấu chấm, backup, config, composer.
+    # Chừa .well-known vì chứng chỉ https cần. "~" là tên ngắn của Windows (GIT~1 = .git).
+    RewriteRule (^|/)\.(?!well-known(/|$)) - [F,L]
+    RewriteRule ^/*(backup|config)[.\s]*(/|$) - [F,L,NC]
+    RewriteRule ^/*composer\. - [F,L,NC]
+    RewriteRule ^/*[^/]*~[0-9] - [F,L]
+
+    # Thư mục không có index.php: không cho liệt kê tệp bên trong (31/12/2026). Mở đúng đường dẫn từng tệp vẫn như cũ.
+    RewriteCond %{REQUEST_FILENAME} -d
+    RewriteCond %{REQUEST_FILENAME}/index.php !-f
+    RewriteRule . - [F,L]
+
     RewriteCond %{REQUEST_FILENAME} -f [OR]
     RewriteCond %{REQUEST_FILENAME} -d
     RewriteRule ^ - [L]

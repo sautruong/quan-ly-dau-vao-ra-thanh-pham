@@ -94,11 +94,17 @@
 
     <script>
         window.PCC_CONFIG = {
-            baseUrl: '?mod=inventory_receiving&controllers=inventory_receiving&action='
+            baseUrl: '?mod=inventory_receiving&controllers=inventory_receiving&action=',
+            userId: <?php $pcc_user = permission_current_user(); echo $pcc_user ? (int) $pcc_user['id'] : 0; ?> // bản điện thoại nhớ các lần vừa kiểm theo từng người
         };
     </script>
     <script src="<?php echo asset_ver('public/js/inventory_receiving/price_change_check.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/shared/app_shell.js'); ?>"></script>
+    <?php /* Bản điện thoại: khung dùng chung + màn này. Trên máy tính không hiện gì. */ ?>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_app.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_draft.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/inventory_receiving/price_impact_mobile.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/inventory_receiving/price_change_check_mobile.js'); ?>"></script>
 </body>
 
 </html>

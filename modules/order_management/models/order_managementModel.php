@@ -420,6 +420,12 @@ function om_set_auto_delete_days($days)
     return true;
 }
 
+/** Điều kiện SQL của đơn "Đã bốc" quá hạn giữ: $days ngày, tính từ lúc đánh dấu. $t: tiền tố bảng, vd 'h.'. */
+function om_picked_expired_sql($days, $t = '')
+{
+    return "{$t}picked = 1 AND {$t}picked_at IS NOT NULL AND {$t}picked_at <= DATE_SUB(NOW(), INTERVAL " . (int) $days . " DAY)";
+}
+
 /**
  * Tự xóa (ẩn, không xóa cứng — giống om_delete_order) các đơn đã đánh dấu
  * "Đã bốc" quá X ngày theo cài đặt. Date-driven: gọi mỗi lần tải trang
@@ -432,8 +438,7 @@ function om_apply_auto_delete_picked()
     om_ensure_order_flags();
     $rows = db_fetch_array(
         "SELECT id FROM factory_order_sales_history
-         WHERE factory_hidden = 0 AND picked = 1 AND picked_at IS NOT NULL
-           AND picked_at <= DATE_SUB(NOW(), INTERVAL $days DAY)"
+         WHERE factory_hidden = 0 AND " . om_picked_expired_sql($days)
     ) ?: [];
     foreach ($rows as $r) om_delete_order((int) $r['id']);
 }
@@ -689,13 +694,9 @@ function om_get_order($id)
     return $row;
 }
 
-/** Danh sách đơn hàng từ chi nhánh (phân trang), đã làm giàu để hiển thị. */
-function om_get_branch_orders($page = 1, $per_page = 10)
+/** Các đơn nhà máy còn thấy, đã làm giàu để hiển thị: chưa bốc trước, mới đặt trước. $where: điều kiện thêm, vd 'AND h.id = 5'. $limit: phần sau chữ LIMIT. */
+function om_branch_order_rows($where, $limit)
 {
-    $page     = max(1, (int) $page);
-    $per_page = max(1, (int) $per_page);
-    $offset   = ($page - 1) * $per_page;
-
     om_ensure_order_flags();
     $rows = db_fetch_array(
         "SELECT h.id, h.user_id, h.customer_id, h.customer_name, h.order_items,
@@ -707,9 +708,9 @@ function om_get_branch_orders($page = 1, $per_page = 10)
          FROM factory_order_sales_history h
          LEFT JOIN customers c ON c.id = h.customer_id
          LEFT JOIN branch_customers b ON b.id = h.branch_customer_id AND h.branch_customer_id > 0
-         WHERE h.factory_hidden = 0
+         WHERE h.factory_hidden = 0 $where
          ORDER BY h.picked ASC, h.created_at DESC, h.id DESC
-         LIMIT $per_page OFFSET $offset"
+         LIMIT $limit"
     ) ?: [];
 
     $orders = [];
@@ -724,14 +725,246 @@ function om_get_branch_orders($page = 1, $per_page = 10)
         unset($r['order_items']);
         $orders[] = $r;
     }
+    return $orders;
+}
 
-    $total = (int) db_num_rows("SELECT id FROM factory_order_sales_history WHERE factory_hidden = 0");
+/** Danh sách đơn hàng từ chi nhánh (phân trang), đã làm giàu để hiển thị. */
+function om_get_branch_orders($page = 1, $per_page = 10)
+{
+    $page     = max(1, (int) $page);
+    $per_page = max(1, (int) $per_page);
+    $offset   = ($page - 1) * $per_page;
+
+    $orders = om_branch_order_rows('', "$per_page OFFSET $offset");
+    $total  = (int) db_num_rows("SELECT id FROM factory_order_sales_history WHERE factory_hidden = 0");
     return [
         'rows'        => $orders,
         'total'       => $total,
         'page'        => $page,
         'per_page'    => $per_page,
         'total_pages' => (int) ceil($total / $per_page),
+    ];
+}
+
+/**
+ * Sản phẩm thiếu tồn của 1 đơn: [product_id => ['name', 'qty', 'stock', 'unit', 'lack']].
+ * 1 sản phẩm có thể nằm nhiều dòng trong đơn -> so TỔNG SL các dòng với tồn, mỗi sản phẩm liệt kê 1 lần
+ * (cờ is_short từng dòng của om_enrich_item không đủ). NVL không so tồn.
+ */
+function om_order_shorts($items)
+{
+    $shorts = [];
+    foreach ($items as $it) {
+        $pid = (int) ($it['product_id'] ?? 0);
+        if ($pid <= 0) continue;
+        if (!isset($shorts[$pid])) {
+            $shorts[$pid] = ['name' => (string) $it['product_name'], 'qty' => 0.0, 'stock' => (float) $it['stock'], 'unit' => (string) $it['unit']];
+        }
+        $shorts[$pid]['qty'] += (float) $it['qt_order'];
+    }
+    foreach ($shorts as $pid => $s) {
+        if ($s['qty'] > $s['stock']) $shorts[$pid]['lack'] = $s['qty'] - $s['stock'];
+        else unset($shorts[$pid]);
+    }
+    return $shorts;
+}
+
+/**
+ * Nội dung thẻ của 1 đơn (1 hàng của om_branch_order_rows): trang máy tính và bản điện thoại cùng lấy từ đây.
+ * 'data' là dữ liệu JS của thẻ (data-order): view Xem đơn, Hàng thiếu và ảnh gửi khách đều dựng từ nó.
+ */
+function om_order_card(array $o)
+{
+    // Đơn gắn KHÁCH CON của chi nhánh (Khách A của PLHCM): màu + người nhận + điểm đến theo khách con; tên lớn vẫn là khách mẹ
+    // (doanh số / xuất kho tính cho khách mẹ). Đơn thường: $sub = null.
+    $sub   = !empty($o['sub']) ? $o['sub'] : null;
+    $color = !empty($o['secondary_color']) ? $o['secondary_color'] : '#16a34a';
+    if ($sub) $color = (string) $sub['color'];
+
+    // Tên hiển thị: ưu tiên tên viết tắt (PLHCM, PLDN...) — style theo màu thứ cấp.
+    $short = trim((string) ($o['cust_short'] ?? ''));
+    $full  = (string) ($o['customer_name'] ?: 'Khách lẻ');
+
+    // Ghi chú chi nhánh gõ khi đặt hàng ("Ghi chú cho nhà máy...") — hiện ở card + trong view Xem đơn.
+    // Câu mặc định hệ thống tự gán cho đơn thủ công KHÔNG phải ghi chú của ai nên bỏ qua, khỏi làm rối mọi card đơn thủ công.
+    $note = trim((string) ($o['note'] ?? ''));
+    if ($note === 'Đơn thủ công (nhà máy tự nhập)') $note = '';
+
+    // Người nhận: đơn có khách con thì là liên hệ của khách con (không mượn của khách mẹ).
+    $receiver = $sub
+        ? trim((string) $sub['receiver'] . ((string) $sub['phone'] !== '' ? ' - ' . $sub['phone'] : ''), ' -')
+        : (string) ($o['receiver'] ?? '');
+
+    $items = [];
+    foreach ($o['items'] as $idx => $it) {
+        $items[] = [
+            'idx'   => $idx,
+            'pid'   => !empty($it['material_id']) ? (int) $it['material_id'] : (int) $it['product_id'],
+            'type'  => !empty($it['material_id']) ? 'material' : 'product',
+            'name'  => (string) $it['product_name'],
+            'qty'   => (float) $it['qt_order'],
+            'unit'  => (string) $it['unit'],
+            'weight_kg' => (float) ($it['weight_kg'] ?? 0),
+            'price' => (float) $it['system_price'],
+            'value' => (float) $it['line_value'],
+            'short' => !empty($it['is_short']),
+            'lack'  => !empty($it['is_short']) ? ($it['qt_order'] - $it['stock']) : 0,
+            'stock' => (float) $it['stock'],
+            'on_hand' => $it['on_hand'],   // tồn nhà máy (cả NVL) cho cột "Tồn kho" — chỉ để xem
+            'is_material' => !empty($it['material_id']),
+        ];
+    }
+
+    return [
+        'sub'      => $sub,
+        'color'    => $color,
+        'short'    => $short,
+        'full'     => $full,
+        'label'    => $short !== '' ? $short : $full,
+        'receiver' => $receiver,
+        'note'     => $note,
+        'shorts'   => om_order_shorts($o['items']),
+        'data'     => [
+            'id'       => (int) $o['id'],
+            'note'     => $note,
+            // Đơn do NHÀ MÁY (admin) tự tạo ở "Thêm đơn hàng thủ công" (user_id rỗng): ghi chú là của chính nhà máy nên sửa được ở view Xem đơn.
+            // Đơn chi nhánh đặt (user_id > 0): ghi chú chỉ xem.
+            'admin_made' => ((int) ($o['user_id'] ?? 0) <= 0) ? 1 : 0,
+            'customer' => $short !== '' ? $short : $full, // ưu tiên tên viết tắt — dùng chung cho cả modal Xem đơn + Hàng thiếu
+            'sub'      => $sub ? (string) $sub['label'] : '', // khách con (nếu có) — modal Xem đơn ghi "Khách mẹ › Khách con"
+            'items'    => $items,
+            'weight'   => (float) $o['stats']['weight_total'],
+            'value'    => (float) $o['stats']['value_total'],
+            'locked'   => !empty($o['locked']) ? 1 : 0,
+            'picked'   => !empty($o['picked']) ? 1 : 0,
+        ],
+    ];
+}
+
+/* ---------------------------------------------------------------------
+ *  TÌM, LỌC, ĐẾM ĐƠN — cho bản điện thoại, CHỈ ĐỌC.
+ *  Nơi gọi phải nạp model Kho trước (tìm không dấu wh_name_*, trạng thái phiếu soạn).
+ * --------------------------------------------------------------------- */
+
+/** Mọi tên của sản phẩm và NVL theo mã, để gõ tên đầy đủ hay tên thường gọi đều ra đơn: ['product' => [id => [tên, ...]], 'material' => ...]. */
+function om_goods_names()
+{
+    $out = ['product' => [], 'material' => []];
+    foreach (db_fetch_array('SELECT id, product_name AS n1, common_product_name AS n2 FROM products') ?: [] as $r) $out['product'][(int) $r['id']] = [$r['n1'], $r['n2']];
+    foreach (db_fetch_array('SELECT id, material_name AS n1, common_material_name AS n2 FROM material_information') ?: [] as $r) $out['material'][(int) $r['id']] = [$r['n1'], $r['n2']];
+    return $out;
+}
+
+/** Đơn $r (hàng của om_orders_list) có khớp chữ đang tìm không. $kw = wh_name_words(chữ gõ), $names = om_goods_names(). */
+function om_order_matches(array $r, array $kw, array $names)
+{
+    $khach = [$r['customer_name'], $r['cust_short'], $r['receiver'], $r['bc_name'], $r['bc_short'], $r['bc_address'], $r['bc_receiver'], $r['bc_phone']];
+    if (wh_name_match(implode(' ', $khach), $kw)) return true;                  // chữ về khách ghép làm một: gõ "phuc long quan 1" cũng ra
+    if ($r['note'] !== 'Đơn thủ công (nhà máy tự nhập)' && wh_name_match($r['note'], $kw)) return true;
+    foreach ($r['items'] as $it) {
+        $mid = (int) ($it['material_id'] ?? 0);
+        $ten = $mid > 0 ? ($names['material'][$mid] ?? []) : ($names['product'][(int) ($it['product_id'] ?? 0)] ?? []);
+        $ten[] = $it['product_name'] ?? '';                                     // tên lưu lúc đặt
+        foreach ($ten as $t) if (wh_name_match($t, $kw)) return true;
+    }
+    return false;
+}
+
+/**
+ * Một trang đơn theo nhóm, kèm số đơn của từng nhóm.
+ * $nhom: 'chua' chưa bốc · 'da' đã bốc · 'tat' cả hai · 'moi' chi nhánh đặt mà chưa xác nhận · 'soan' kho soạn xong mà chưa lấy số vào đơn
+ *        ('moi', 'soan' chỉ tính đơn chưa bốc). $q: chữ đang tìm — có chữ thì số đếm cũng chỉ tính đơn khớp.
+ * Trả ['rows', 'total', 'page', 'pages', 'dem' => [chua, da, tat, moi, soan, thieu]] ('thieu': đơn chưa bốc đang thiếu tồn).
+ */
+function om_orders_list($nhom, $q = '', $page = 1, $per_page = 10)
+{
+    om_ensure_order_flags();
+    // Đơn đã bốc quá hạn giữ thì trang máy tính ẩn hẳn lúc tải trang; ở đây chỉ đọc nên bỏ qua chúng.
+    $days = om_get_auto_delete_days();
+    $han  = $days > 0 ? 'AND NOT (' . om_picked_expired_sql($days, 'h.') . ')' : '';
+    $all  = db_fetch_array(
+        "SELECT h.id, h.user_id, h.customer_name, h.order_items, h.note, h.picked, h.confirmed,
+                c.short_name AS cust_short, c.receiver,
+                b.name AS bc_name, b.short_name AS bc_short, b.address AS bc_address, b.receiver AS bc_receiver, b.phone AS bc_phone
+         FROM factory_order_sales_history h
+         LEFT JOIN customers c ON c.id = h.customer_id
+         LEFT JOIN branch_customers b ON b.id = h.branch_customer_id AND h.branch_customer_id > 0
+         WHERE h.factory_hidden = 0 $han
+         ORDER BY h.picked ASC, h.created_at DESC, h.id DESC"
+    ) ?: [];
+    foreach ($all as &$r) $r['items'] = (array) json_decode((string) $r['order_items'], true);
+    unset($r);
+
+    $kw = wh_name_words($q);
+    if ($kw) {
+        $names = om_goods_names();
+        $all   = array_filter($all, static fn($r) => om_order_matches($r, $kw, $names));
+    } elseif (trim((string) $q) !== '') {
+        $all = [];                                                              // chỉ gõ dấu câu
+    }
+
+    $cho = array_filter($all, static fn($r) => empty($r['picked']));            // chưa bốc
+    $slips = wh_slip_map_for_orders(array_column($cho, 'id'));
+    $ton = [];
+    foreach (db_fetch_array('SELECT product_id, quantity FROM finished_goods_inventory') ?: [] as $r) $ton[(int) $r['product_id']] = (float) $r['quantity'];
+
+    $dem = ['chua' => 0, 'da' => 0, 'tat' => 0, 'moi' => 0, 'soan' => 0, 'thieu' => 0];
+    $ids = [];
+    foreach ($all as $r) {
+        $id   = (int) $r['id'];
+        $chua = empty($r['picked']);
+        $s    = $slips[$id] ?? null;
+        $items = array_map(static fn($it) => ['stock' => $ton[(int) ($it['product_id'] ?? 0)] ?? 0] + $it + ['product_name' => '', 'unit' => '', 'qt_order' => 0], $r['items']);
+        $co = [
+            'chua'  => $chua,
+            'da'    => !$chua,
+            'tat'   => true,
+            'moi'   => $chua && empty($r['confirmed']) && (int) $r['user_id'] > 0,
+            'soan'  => $chua && $s && $s['status'] === 'done' && !$s['synced'],
+            'thieu' => $chua && om_order_shorts($items),
+        ];
+        foreach ($co as $k => $v) if ($v) $dem[$k]++;
+        if (!empty($co[$nhom])) $ids[] = $id;
+    }
+
+    $total = count($ids);
+    $pages = max(1, (int) ceil($total / $per_page));
+    $page  = min(max(1, (int) $page), $pages);
+    $ids   = array_slice($ids, ($page - 1) * $per_page, $per_page);
+    return [
+        'rows'  => $ids ? om_branch_order_rows('AND h.id IN (' . implode(',', $ids) . ')', count($ids)) : [],
+        'total' => $total,
+        'page'  => $page,
+        'pages' => $pages,
+        'dem'   => $dem,
+    ];
+}
+
+/** 1 đơn gửi cho bản điện thoại: dữ liệu JS của thẻ + những gì thẻ hiện thêm. $slip = phiếu soạn mới nhất, $fb = phản hồi ghi chú (ofb_load). */
+function om_order_json(array $o, $slip, $fb)
+{
+    $card = om_order_card($o);
+    $d    = $card['data'];
+    foreach ($d['items'] as $i => $it) {
+        $d['items'][$i]['ops']  = $o['items'][$i]['ops_qty'];                   // quy cách: mấy đơn vị một kiện, kiện gọi là gì
+        $d['items'][$i]['pack'] = $o['items'][$i]['short_name'];
+    }
+    foreach ($card['shorts'] as $pid => $s) $d['shorts'][] = $s + ['pid' => $pid];
+    return $d + [
+        'shorts'      => [],
+        'full'        => $card['full'],
+        'color'       => $card['color'],
+        'receiver'    => $card['receiver'],
+        'to'          => $card['sub'],                                          // khách con: tên, địa chỉ, người nhận
+        'created_at'  => (string) $o['created_at'],
+        'confirmed'   => !empty($o['confirmed']) ? 1 : 0,
+        'pickup_time' => (string) $o['pickup_time'],
+        'picked_at'   => (string) $o['picked_at'],
+        'kien'        => om_kien_summary($o['items']),
+        'reminders'   => $o['branch_reminders'],
+        'slip'        => $slip,
+        // Chỉ đơn có ghi chú và có người đặt mới có ai để phản hồi (đơn nhà máy tự nhập thì không).
+        'fb'          => ($card['note'] !== '' && !$d['admin_made']) ? $fb : null,
     ];
 }
 

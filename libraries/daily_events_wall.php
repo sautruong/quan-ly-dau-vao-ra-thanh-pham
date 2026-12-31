@@ -119,6 +119,13 @@ if (!function_exists('dew_ensure_tables')) {
      * ============================================================ */
     function dew_enc($s) { return crypto_encrypt((string) $s); }
     function dew_dec($s) { return crypto_decrypt((string) $s); }
+    /** Chữ người đọc thấy: bỏ các mã định dạng [b] [i] [u] [color=red]... */
+    function dew_plain($s)
+    {
+        return preg_replace('/\[\/?[biu]\]|\[color=(?:red|yellow|blue|green)\]|\[\/color\]/', '', (string) $s);
+    }
+    /** Câu tóm tắt in trong chuông thông báo. */
+    function dew_preview($s) { return mb_substr(dew_plain($s), 0, 120, 'UTF-8'); }
 
     function dew_user_brief($uid)
     {
@@ -400,7 +407,7 @@ if (!function_exists('dew_ensure_tables')) {
         $post_id = (int) $post_id;
         $user_id = (int) $user_id;
         $actor = dew_user_brief($user_id);
-        $preview = mb_substr((string) $content, 0, 120, 'UTF-8');
+        $preview = dew_preview($content);
         $link = '?mod=daily_events&controllers=daily_events&action=daily_events&post=' . $post_id;
 
         if ($parent_id > 0) {
@@ -627,7 +634,7 @@ if (!function_exists('dew_ensure_tables')) {
                 'created_at'     => date('Y-m-d H:i:s'),
             ]);
             if (function_exists('notify_create')) {
-                $preview = mb_substr($content, 0, 120, 'UTF-8');
+                $preview = dew_preview($content);
                 notify_create(
                     $tuid,
                     $author['fullname'] . ' đã gắn thẻ bạn trong một bài viết',
@@ -691,7 +698,7 @@ if (!function_exists('dew_ensure_tables')) {
             }
             if ($to_add) {
                 $author = dew_user_brief($user_id);
-                $preview = mb_substr($content, 0, 120, 'UTF-8');
+                $preview = dew_preview($content);
                 foreach ($to_add as $tuid) {
                     db_insert('de_wall_shares', [
                         'post_id'        => $post_id,
@@ -743,7 +750,7 @@ if (!function_exists('dew_ensure_tables')) {
         $cur_uids = array_map(function ($r) { return (int) $r['tagged_user_id']; }, $cur_rows);
 
         $actor   = dew_user_brief($actor_id);
-        $preview = mb_substr(dew_dec($row['content'] ?? ''), 0, 120, 'UTF-8');
+        $preview = dew_preview(dew_dec($row['content'] ?? ''));
         $added = 0;
         foreach ($uids as $tuid) {
             if (in_array($tuid, $cur_uids, true)) continue; // đã được chia sẻ trước đó
@@ -922,6 +929,25 @@ if (!function_exists('dew_ensure_tables')) {
                 ))";
     }
 
+    /** Chữ đang tìm -> mẫu so: gõ không dấu thì khớp mọi kiểu dấu ("thung" ra "thùng"), gõ có dấu thì phải đúng dấu; hoa thường
+     *  và khoảng trắng dài ngắn như nhau. Màn hình tô chữ tìm được bằng searchRegex() trong
+     *  public/js/daily_events/daily_events.js: sửa ở đây thì sửa cả ở đó. */
+    function dew_search_regex($keyword)
+    {
+        $accents = [
+            'a' => 'àáạảãâầấậẩẫăằắặẳẵ', 'e' => 'èéẹẻẽêềếệểễ', 'i' => 'ìíịỉĩ', 'o' => 'òóọỏõôồốộổỗơờớợởỡ',
+            'u' => 'ùúụủũưừứựửữ', 'y' => 'ỳýỵỷỹ', 'd' => 'đ',
+        ];
+        $words = preg_split('/\s+/u', mb_strtolower((string) $keyword, 'UTF-8'), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        if (!$words) return '/(?!)/'; // không có chữ nào để tìm -> không khớp bài nào
+        foreach ($words as $i => $w) {
+            $words[$i] = preg_replace_callback('/[aeiouyd]/', function ($m) use ($accents) {
+                return '[' . $m[0] . $accents[$m[0]] . ']';
+            }, preg_quote($w, '/'));
+        }
+        return '/' . implode('\s+', $words) . '/iu';
+    }
+
     /** Feed "Tường của tôi" (tự đăng + được gắn thẻ đã ghim), phân trang + lọc theo #hashtag. */
     function dew_post_list($viewer_id, $page = 1, $hashtag = '', $is_admin = false, $keyword = '')
     {
@@ -960,8 +986,11 @@ if (!function_exists('dew_ensure_tables')) {
                  ORDER BY p.created_at DESC LIMIT " . DEW_SEARCH_SCAN_LIMIT
             ) ?: [];
             $matched = [];
+            $regex = dew_search_regex($kw);
             foreach ($candidates as $r) {
-                if (mb_stripos(dew_dec($r['content'] ?? ''), $kw) !== false) $matched[] = $r;
+                // Bỏ mã định dạng [b] [color=red]... trước khi so: người đọc không thấy các mã đó.
+                $text = dew_plain(dew_dec($r['content'] ?? ''));
+                if (preg_match($regex, $text)) $matched[] = $r;
             }
             $total = count($matched);
             $rows = array_slice($matched, $offset, $per_page);
@@ -970,6 +999,26 @@ if (!function_exists('dew_ensure_tables')) {
         $out = [];
         foreach ($rows as $r) $out[] = dew_format_post($r, $viewer_id, $is_admin);
         return ['rows' => $out, 'total' => $total, 'page' => $page, 'per_page' => $per_page];
+    }
+
+    /** Bài có gắn thẻ người xem mà họ CHƯA gắn vào tường, lần gắn thẻ mới nhất đứng đầu (chỉ đọc).
+     *  Dùng cho mục "Gắn thẻ bạn" trên điện thoại: không có mục này thì chỉ mở lại được bài từ chuông. */
+    function dew_tagged_list($viewer_id, $page = 1, $is_admin = false)
+    {
+        dew_ensure_tables();
+        $viewer_id = (int) $viewer_id;
+        $page = max(1, (int) $page);
+        $per_page = DEW_PAGE_SIZE;
+        $offset = ($page - 1) * $per_page;
+        $from = "FROM de_wall_shares s INNER JOIN de_wall_posts p ON p.id = s.post_id
+                 WHERE s.tagged_user_id = $viewer_id AND s.pinned = 0";
+
+        $total_row = db_fetch_row("SELECT COUNT(*) AS n $from");
+        $rows = db_fetch_array("SELECT p.* $from ORDER BY s.id DESC LIMIT $per_page OFFSET $offset") ?: [];
+
+        $out = [];
+        foreach ($rows as $r) $out[] = dew_format_post($r, $viewer_id, $is_admin);
+        return ['rows' => $out, 'total' => (int) ($total_row['n'] ?? 0), 'page' => $page, 'per_page' => $per_page];
     }
 
     /** 1 bài theo permalink (chuông) — bỏ qua điều kiện "pinned". */

@@ -130,7 +130,7 @@ $exportQtyOverrideMonths[] = ['ym' => $d_exports['series_qty']['current_ym'], 'l
     <link rel="stylesheet" href="<?php echo asset_ver('public/css/report/daily_dashboard.css'); ?>">
 </head>
 
-<body>
+<body<?php echo permission_is_view_only('report', 'report', 'daily_dashboard') ? ' class="dd2-chi-xem"' : ''; ?>>
     <div id="wrapper">
         <?php get_sidebar('app'); ?>
         <div class="content dd2-content">
@@ -594,12 +594,12 @@ $exportQtyOverrideMonths[] = ['ym' => $d_exports['series_qty']['current_ym'], 'l
                 <button type="button" class="app-modal-close" data-dd2-temp-values-close aria-label="Đóng">&times;</button>
             </div>
             <div class="app-modal-body">
-                <p class="dd2-form-hint">Ưu tiên giá trị nhập ở đây thay vì tính từ dữ liệu; để trống ô nào thì tháng đó tự lấy lại từ dữ liệu.</p>
+                <p class="dd2-form-hint">Số mờ là số tính từ dữ liệu. Gõ số vào ô nào thì tháng đó dùng số gõ; xóa trống thì tháng đó lấy lại từ dữ liệu.</p>
                 <div id="dd2-temp-values-list">
                     <?php foreach ($d_output['override_months'] as $om): ?>
                         <div class="dd2-tv-row" data-ym="<?php echo dd2_esc($om['ym']); ?>">
                             <span class="dd2-tv-label"><?php echo dd2_esc($om['label']); ?></span>
-                            <input type="number" class="dd2-tv-input" step="0.01" placeholder="<?php echo dd2_num($om['value']); ?>" value="<?php echo dd2_num_raw($om['has_override'] ? $om['override_value'] : $om['value']); ?>">
+                            <input type="number" class="dd2-tv-input" step="0.01" placeholder="<?php echo $om['has_override'] ? 'Theo dữ liệu' : dd2_num($om['value']); ?>" value="<?php echo $om['has_override'] ? dd2_num_raw($om['override_value']) : ''; ?>">
                         </div>
                     <?php endforeach; ?>
                 </div>
@@ -621,15 +621,15 @@ $exportQtyOverrideMonths[] = ['ym' => $d_exports['series_qty']['current_ym'], 'l
                     <button type="button" class="dd2-toggle-btn active" data-dd2-export-tv-tab="value">Doanh thu</button>
                     <button type="button" class="dd2-toggle-btn" data-dd2-export-tv-tab="quantity">Số lượng</button>
                 </div>
-                <p class="dd2-form-hint">Ưu tiên giá trị nhập ở đây thay vì tính từ dữ liệu; để trống ô nào thì tháng đó tự lấy lại từ dữ liệu. Tab đang chọn quyết định biểu đồ Xuất kho hiển thị theo Doanh thu hay Số lượng.</p>
+                <p class="dd2-form-hint">Số mờ là số tính từ dữ liệu. Gõ số vào ô nào thì tháng đó dùng số gõ; xóa trống thì tháng đó lấy lại từ dữ liệu. Tab đang chọn quyết định biểu đồ Xuất kho hiển thị theo Doanh thu hay Số lượng.</p>
                 <div class="dd2-field-row">
                     <div class="dd2-field">
                         <label class="dd2-form-label">Mốc bắt đầu trục</label>
-                        <input type="number" id="dd2-export-axis-min" class="dd2-form-input" step="any" value="<?php echo dd2_num($d_exports['axis']['min']); ?>">
+                        <input type="number" id="dd2-export-axis-min" class="dd2-form-input" step="any" value="<?php echo dd2_num_raw($d_exports['axis']['min']); ?>">
                     </div>
                     <div class="dd2-field">
                         <label class="dd2-form-label">Bước nhảy (0 = ẩn trục)</label>
-                        <input type="number" id="dd2-export-axis-step" class="dd2-form-input" min="0" step="any" value="<?php echo dd2_num($d_exports['axis']['step']); ?>">
+                        <input type="number" id="dd2-export-axis-step" class="dd2-form-input" min="0" step="any" value="<?php echo dd2_num_raw($d_exports['axis']['step']); ?>">
                     </div>
                 </div>
                 <div id="dd2-export-temp-values-list">
@@ -638,7 +638,7 @@ $exportQtyOverrideMonths[] = ['ym' => $d_exports['series_qty']['current_ym'], 'l
                     ?>
                         <div class="dd2-tv-row" data-ym="<?php echo dd2_esc($om['ym']); ?>">
                             <span class="dd2-tv-label"><?php echo dd2_esc($om['label']); ?></span>
-                            <input type="number" class="dd2-tv-input" step="0.01" placeholder="<?php echo dd2_num($om['value']); ?>" value="<?php echo dd2_num_raw($hasOv ? $exportOverridesMap[$om['ym']] : $om['value']); ?>">
+                            <input type="number" class="dd2-tv-input" step="0.01" placeholder="<?php echo $hasOv ? 'Theo dữ liệu' : dd2_num($om['value']); ?>" value="<?php echo $hasOv ? dd2_num_raw($exportOverridesMap[$om['ym']]) : ''; ?>">
                         </div>
                     <?php endforeach; ?>
                 </div>
@@ -648,7 +648,7 @@ $exportQtyOverrideMonths[] = ['ym' => $d_exports['series_qty']['current_ym'], 'l
                     ?>
                         <div class="dd2-tv-row" data-ym="<?php echo dd2_esc($om['ym']); ?>">
                             <span class="dd2-tv-label"><?php echo dd2_esc($om['label']); ?></span>
-                            <input type="number" class="dd2-tv-input" step="0.01" placeholder="<?php echo dd2_num($om['value']); ?>" value="<?php echo dd2_num_raw($hasOv ? $exportQtyOverridesMap[$om['ym']] : $om['value']); ?>">
+                            <input type="number" class="dd2-tv-input" step="0.01" placeholder="<?php echo $hasOv ? 'Theo dữ liệu' : dd2_num($om['value']); ?>" value="<?php echo $hasOv ? dd2_num_raw($exportQtyOverridesMap[$om['ym']]) : ''; ?>">
                         </div>
                     <?php endforeach; ?>
                 </div>
@@ -734,7 +734,7 @@ $exportQtyOverrideMonths[] = ['ym' => $d_exports['series_qty']['current_ym'], 'l
                 <p class="dd2-form-hint">Tương quan cung/cầu — <span id="dd2-reg-period-note"><?php echo dd2_esc($reg['period_note']); ?></span></p>
                 <p>a = sản lượng/xuất kho = <span id="dd2-reg-output"><?php echo dd2_num($reg['output']); ?></span>/<span id="dd2-reg-export"><?php echo dd2_num($reg['export_qty']); ?></span> = <b id="dd2-reg-a"><?php echo number_format((float) $reg['a'], 2); ?></b> (1)</p>
                 <p class="dd2-form-hint">Hệ số sản phẩm chủ lực</p>
-                <p>b = Số sp chủ lực / tổng số sp chủ lực = <span id="dd2-reg-key-below"><?php echo (int) $reg['key_below']; ?></span>/<span id="dd2-reg-key-total"><?php echo (int) $reg['key_total']; ?></span> = <b id="dd2-reg-b"><?php echo number_format((float) $reg['b'], 2); ?></b> (<span id="dd2-reg-b-pct"><?php echo number_format($reg['b'] * 100, 0); ?></span>%) (2)</p>
+                <p>b = Số sp chủ lực đủ hàng / tổng số sp chủ lực = <span id="dd2-reg-key-enough"><?php echo (int) $reg['key_enough']; ?></span>/<span id="dd2-reg-key-total"><?php echo (int) $reg['key_total']; ?></span> = <b id="dd2-reg-b"><?php echo number_format((float) $reg['b'], 2); ?></b> (<span id="dd2-reg-b-pct"><?php echo number_format($reg['b'] * 100, 0); ?></span>%) (2)</p>
                 <ul class="dd2-explain-list">
                     <li>Với a &lt; 9 hoặc b &lt; 0.5 ⇒ <b>Cung yếu</b></li>
                     <li>a &gt; 9 và b &gt; 0.5 ⇒ <b>Vượt cầu</b></li>
@@ -1035,6 +1035,14 @@ $exportQtyOverrideMonths[] = ['ym' => $d_exports['series_qty']['current_ym'], 'l
     <!-- html2canvas: chụp header + nội dung báo cáo thành ảnh PNG để copy vào clipboard (nút "máy ảnh") -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <script src="<?php echo asset_ver('public/js/report/daily_dashboard.js'); ?>"></script>
+    <?php if (!empty($phone)): /* bản điện thoại; trang mở để chụp báo cáo ($phone = null) thì không nạp */ ?>
+    <script>window.DD2_PHONE = <?php echo json_encode($phone, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_HEX_TAG | JSON_HEX_AMP); ?>;</script>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_app.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_receipt.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/admin_factory/catalog_mobile.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/inventory_receiving/price_impact_mobile.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/report/daily_dashboard_mobile.js'); ?>"></script>
+    <?php endif; ?>
 </body>
 
 </html>

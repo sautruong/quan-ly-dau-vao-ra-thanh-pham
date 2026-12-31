@@ -220,6 +220,37 @@ function je_insert_pairs($reference_type, $reference_id, $entries, $created_at =
 }
 
 /**
+ * Đọc lại các cặp bút toán ĐÃ GHI của 1 chứng từ, đúng thứ tự lúc ghi (chỉ đọc — chiều ngược của je_insert_pairs).
+ * Dòng Có đứng ngay sau dòng Nợ và cùng số tiền thì là 1 cặp; dòng lẻ thì vế kia để trống.
+ * Trả [['debit' => mã TK, 'credit' => mã TK, 'amount' => float], ...]; chứng từ chưa có bút toán thì [].
+ */
+function je_read_pairs($reference_type, $reference_id)
+{
+    $rid = (int) $reference_id;
+    if ($rid <= 0) return [];
+
+    $rt   = escape_string((string) $reference_type);
+    $rows = db_fetch_array("SELECT account_code, amount, type FROM transactions
+                            WHERE reference_type = '{$rt}' AND reference_id = {$rid}
+                            ORDER BY id ASC");
+    $out = [];
+    foreach ($rows as $r) {
+        $amount = (float) $r['amount'];
+        $i      = count($out) - 1;
+        if ($r['type'] === 'credit' && $i >= 0 && $out[$i]['credit'] === '' && abs($out[$i]['amount'] - $amount) < 0.005) {
+            $out[$i]['credit'] = $r['account_code'];
+            continue;
+        }
+        $out[] = [
+            'debit'  => $r['type'] === 'debit'  ? $r['account_code'] : '',
+            'credit' => $r['type'] === 'credit' ? $r['account_code'] : '',
+            'amount' => $amount,
+        ];
+    }
+    return $out;
+}
+
+/**
  * Lưu 1 "nghiệp vụ" (template định khoản) vào thư viện CHỈ KHI tên chưa tồn tại.
  * Khác acc_save_mapping_with_entries (upsert/ghi đè): hàm này KHÔNG ghi đè bản đã
  * lưu — trùng (transaction_group, transaction_name) thì giữ nguyên bản cũ.

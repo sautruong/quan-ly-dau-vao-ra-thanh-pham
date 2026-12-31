@@ -11,7 +11,7 @@
     var supplier = null;            // { id, supplier_name }
     var recipes = Array.isArray(CFG.recipes) ? CFG.recipes.slice() : [];
     var editProduct = null;         // { id, name, unit } đang thiết lập
-    var docGroups = [];             // [{product_id, product_name, order_qty, note, items:[{material_id,name,unit,qty}]}]
+    var docGroups = [];             // [{product_id, product_name, order_qty, kind, note, items:[{material_id,name,unit,qty}]}]
     var docOrderType = 'process';   // loại đơn đang dựng
 
     /* ---------- DOM ---------- */
@@ -46,7 +46,32 @@
         if (!isFinite(v)) v = 0;
         return v.toLocaleString('vi-VN', { maximumFractionDigits: dec });
     }
-    function parseNum(s) { var v = parseFloat(String(s).replace(/\./g, '').replace(',', '.')); return isFinite(v) ? v : 0; }
+    /** Đọc số người dùng gõ: "12,5" và "12.5" là 12,5 · "1.250" và "1.250,5" có chấm hàng nghìn. Không đọc được -> 0. */
+    function parseNum(s) {
+        var t = (/^-?[\d.,]+/.exec(String(s == null ? '' : s).replace(/\s/g, '')) || [''])[0];
+        var comma = t.lastIndexOf(','), dot = t.lastIndexOf('.');
+        if (comma >= 0 && dot >= 0) t = comma > dot ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
+        else if (comma >= 0) t = t.indexOf(',') === comma ? t.replace(',', '.') : t.replace(/,/g, '');
+        else if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
+        var v = parseFloat(t);
+        return isFinite(v) ? v : 0;
+    }
+    /** Hôm nay theo giờ của máy, 'YYYY-MM-DD'. */
+    function todayIso() {
+        var d = new Date();
+        return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+    }
+    /** Dùng ở .catch() của các lệnh gọi máy chủ: báo lỗi, mở lại nút đã khóa. */
+    function netFail(btn) {
+        return function () {
+            if (btn) btn.disabled = false;
+            alert('Không nối được với máy chủ, hoặc phiên đăng nhập đã hết. Kiểm tra mạng rồi bấm lại.');
+        };
+    }
+    /** Mục đã chọn trong danh sách gợi ý { id, name }. Trong ô đang là tên khác mà chưa chọn lại thì coi như chưa chọn. */
+    function picked(chosen, input) {
+        return chosen && input.value.trim() === String(chosen.name).trim() ? chosen : null;
+    }
     function money(n) { return Math.round(Number(n) || 0).toLocaleString('en-US') + ' đ'; }
     function formatDate(s) {
         if (!s) return '';
@@ -198,6 +223,7 @@
         btnSupInfo.disabled = false;
         ['oc-btn-pkg-opening', 'oc-btn-pkg-send', 'oc-btn-pkg-loss'].forEach(function (id) { $(id).disabled = false; });
         saveLastSupplier(supplier);
+        saveDraft();
         loadPackagingBook();
     }
 
@@ -293,7 +319,7 @@
     $('oc-btn-add-mat').addEventListener('click', function () { addMatRow(); });
 
     function collectRecipe() {
-        var mats = [];
+        var mats = [], prod = picked(editProduct, prodInput), pkg = picked(pkgChosen, pkgInput);
         Array.prototype.forEach.call(matsBox.querySelectorAll('.oc-recipe-mat'), function (row) {
             var nameInp = row.querySelector('.oc-rm-name');
             var nm = nameInp.value.trim();
@@ -306,18 +332,18 @@
             });
         });
         return {
-            product_id: editProduct ? editProduct.id : 0,
-            product_name: editProduct ? editProduct.name : prodInput.value.trim(),
+            product_id: prod ? prod.id : 0,
+            product_name: prod ? prod.name : prodInput.value.trim(),
             yield_qty: parseNum($('oc-yield').value) || 1,
-            packaging_id: pkgChosen ? pkgChosen.id : 0,
-            packaging_name: pkgChosen ? pkgChosen.name : '',
+            packaging_id: pkg ? pkg.id : 0,
+            packaging_name: pkg ? pkg.name : '',
             note: $('oc-recipe-note').value.trim(),
             materials: mats
         };
     }
 
     function resetRecipeForm() {
-        editProduct = null; pkgChosen = null;
+        editProduct = null; pkgChosen = null; openedRecipe = 0;
         prodInput.value = ''; pkgInput.value = '';
         $('oc-yield').value = '1';
         $('oc-recipe-note').value = '';
@@ -327,19 +353,35 @@
 
     $('oc-btn-reset-recipe').addEventListener('click', resetRecipeForm);
 
+    var openedRecipe = 0;           // sản phẩm mở bằng nút bút: lưu đè lên chính nó thì khỏi hỏi
+
+    /** Một thiết lập viết thành chữ, để người dùng xem trước khi thay. */
+    function recipeText(r) {
+        return (r.materials || []).map(function (m) { return '- ' + m.name + ': ' + num(m.qty, 3) + ' ' + (m.unit || ''); }).join('\n')
+            + '\nLàm ra ' + num(r.yield_qty, 3) + ' thành phẩm'
+            + (r.packaging_name ? '\nBao bì: ' + r.packaging_name : '') + (r.note ? '\nGhi chú: ' + r.note : '');
+    }
+
     $('oc-btn-save-recipe').addEventListener('click', function () {
-        var payload = collectRecipe();
-        if (!payload.product_id) { alert('Chưa chọn sản phẩm.'); return; }
+        var payload = collectRecipe(), typed = prodInput.value.trim();
+        if (!payload.product_id) { alert(typed ? 'Chưa chọn sản phẩm: gõ "' + typed + '" rồi chọn một dòng trong danh sách gợi ý.' : 'Chưa chọn sản phẩm.'); return; }
+        if (!payload.packaging_id && pkgInput.value.trim() !== '') { alert('Chưa chọn bao bì: chọn một dòng trong danh sách gợi ý, hoặc xóa trắng ô bao bì.'); return; }
         if (!payload.materials.length) { alert('Chưa có nguyên liệu nào.'); return; }
         var btn = this; btn.disabled = true;
-        postJSON('save_recipe', payload).then(function (res) {
+        post('list_recipes', {}).then(function (res) {
+            var old = ((res && res.data) || recipes).filter(function (r) { return r.product_id === payload.product_id; })[0];
+            if (old && openedRecipe !== old.product_id && !confirm('"' + old.product_name + '" đã có thiết lập:\n' + recipeText(old)
+                + '\n\nLưu thì thiết lập này bị thay bằng thiết lập vừa nhập. Vẫn lưu?')) return null;
+            return postJSON('save_recipe', payload);
+        }).then(function (res) {
             btn.disabled = false;
-            if (res && res.success) {
+            if (!res) return;
+            if (res.success) {
                 recipes = res.recipes || [];
                 renderRecipeList();
                 resetRecipeForm();
-            } else { alert((res && res.message) || 'Lưu thiết lập thất bại.'); }
-        });
+            } else { alert(res.message || 'Lưu thiết lập thất bại.'); }
+        }).catch(netFail(btn));
     });
 
     /* Phân trang danh sách "Sản phẩm đã thiết lập" — số lượng hiển thị nhớ lại qua localStorage. */
@@ -391,7 +433,7 @@
                 + '<button type="button" class="oc-ri-btn danger" data-act="del"><i class="fa-solid fa-trash"></i></button>'
                 + '</span></div>'
                 + '<div class="oc-recipe-item-mats"><ul class="oc-ri-mats-list">' + matsHtml + '</ul>'
-                + '<div class="oc-ri-total">Tổng sản phẩm: ' + num(r.yield_qty, 0) + ' thành phẩm</div></div>'
+                + '<div class="oc-ri-total">Tổng sản phẩm: ' + num(r.yield_qty, 3) + ' thành phẩm</div></div>'
                 + (metaHtml ? '<div class="oc-recipe-item-meta">' + metaHtml + '</div>' : '')
                 + (r.note ? '<div class="oc-recipe-item-note"><i class="fa-solid fa-note-sticky"></i> ' + esc(r.note) + '</div>' : '');
             div.querySelector('[data-act="edit"]').addEventListener('click', function () { editRecipe(r); });
@@ -425,6 +467,7 @@
     function editRecipe(r) {
         setupFaq.classList.remove('is-collapsed');
         editProduct = { id: r.product_id, name: r.product_name, unit: '' };
+        openedRecipe = r.product_id;
         prodInput.value = r.product_name;
         $('oc-yield').value = num(r.yield_qty, 3);
         $('oc-recipe-note').value = r.note || '';
@@ -440,7 +483,7 @@
         if (!confirm('Xóa thiết lập "' + r.product_name + '"?')) return;
         post('delete_recipe', { id: r.id }).then(function (res) {
             if (res && res.success) { recipes = res.recipes || []; renderRecipeList(); }
-        });
+        }).catch(netFail());
     }
 
     /* =====================================================================
@@ -449,8 +492,9 @@
     function loadPackagingBook() {
         if (!supplier) return;
         ledgerPage = 1;
-        post('packaging_book', { supplier_id: supplier.id }).then(function (res) {
-            renderPackagingBook((res && res.data) || { entries: [], balances: [], total: 0 });
+        var sid = supplier.id;
+        post('packaging_book', { supplier_id: sid }).then(function (res) {
+            if (supplier.id === sid) renderPackagingBook((res && res.data) || { entries: [], balances: [], total: 0 });
         });
     }
 
@@ -596,19 +640,25 @@
         });
         if (!files.length) return;
         e.preventDefault();
-        var fd = new FormData();
-        fd.append('entry_id', evidTargetEntry);
-        fd.append('supplier_id', supplier.id);
-        files.forEach(function (f) { fd.append('files[]', f, f.name || 'paste.png'); });
+        var eid = evidTargetEntry;
         clearEvidTarget();
-        fetch(CFG.baseUrl + 'ledger_evidence_upload', { method: 'POST', body: fd, credentials: 'same-origin' })
-            .then(function (r) { return r.json(); })
+        uploadEvidence(supplier.id, eid, files)
             .then(function (res) {
                 if (res && res.success) renderPackagingBook(res.data || lastBook);
                 else alert((res && res.message) || 'Không lưu được ảnh dẫn chứng.');
             })
             .catch(function () { alert('Lỗi kết nối khi lưu ảnh dẫn chứng.'); });
     });
+
+    /** Gửi ảnh dẫn chứng cho 1 dòng sổ. Trả Promise<{ success, data: sổ mới, message }>. */
+    function uploadEvidence(sid, entryId, files) {
+        var fd = new FormData();
+        fd.append('entry_id', entryId);
+        fd.append('supplier_id', sid);
+        files.forEach(function (f) { fd.append('files[]', f, f.name || 'paste.png'); });
+        return fetch(CFG.baseUrl + 'ledger_evidence_upload', { method: 'POST', body: fd, credentials: 'same-origin' })
+            .then(function (r) { return r.json(); });
+    }
 
     /* Lightbox phóng to ảnh dẫn chứng — dựng 1 lần, dùng lại. */
     var evidLb = null, evidLbImg = null, evidLbDel = null, evidLbCurId = 0;
@@ -662,7 +712,7 @@
         $('oc-pkgm-title').textContent = PKG_META[type].title;
         $('oc-pkgm-hint').textContent = PKG_META[type].hint;
         pkgmInput.value = ''; $('oc-pkgm-qty').value = '';
-        $('oc-pkgm-date').value = new Date().toISOString().slice(0, 10);
+        $('oc-pkgm-date').value = todayIso();
         openModal('oc-modal-pkg');
     }
     $('oc-btn-pkg-opening').addEventListener('click', function () { openPkgModal('opening'); });
@@ -671,25 +721,30 @@
 
     $('oc-pkgm-apply').addEventListener('click', function () {
         if (!supplier) return;
-        if (!pkgmChosen) { alert('Chọn loại bao bì.'); return; }
+        var pkg = picked(pkgmChosen, pkgmInput);
+        if (!pkg) { alert('Chọn loại bao bì trong danh sách gợi ý.'); return; }
         var qty = parseNum($('oc-pkgm-qty').value);
         if (qty <= 0) { alert('Số lượng phải lớn hơn 0.'); return; }
+        if (qty !== Math.round(qty)) { alert('Bao bì đếm theo cái, không có số lẻ.'); return; }
+        var sid = supplier.id, type = pkgmType, date = $('oc-pkgm-date').value || todayIso();
         var btn = this; btn.disabled = true;
-        post('packaging_add', {
-            supplier_id: supplier.id,
-            packaging_id: pkgmChosen.id,
-            packaging_name: pkgmChosen.name,
-            entry_type: pkgmType,
-            qty: qty,
-            entry_date: $('oc-pkgm-date').value
+        post('packaging_book', { supplier_id: sid }).then(function (res) {
+            var ds = ((res && res.data) || lastBook).entries.filter(function (e) { return e.packaging_id === pkg.id; });
+            if (balanceAfter(ds, type, qty, date) === null) {
+                alert('Chưa ghi: ngày ' + formatDate(date) + ' trước lần chốt gần nhất của loại bao bì này (' + formatDate(ds[0].entry_date) + ').\n'
+                    + 'Số còn lại chỉ tính từ lần chốt trở đi, ghi vào ngày trước đó thì máy không cộng. Đổi ngày rồi bấm lại.');
+                return null;
+            }
+            return post('packaging_add', { supplier_id: sid, packaging_id: pkg.id, packaging_name: pkg.name, entry_type: type, qty: qty, entry_date: date });
         }).then(function (res) {
             btn.disabled = false;
-            if (res && res.success) {
+            if (!res) return;
+            if (res.success) {
                 closeModal('oc-modal-pkg');
                 ledgerPage = 1;
                 renderPackagingBook(res.data || { entries: [], balances: [], total: 0 });
-            } else { alert((res && res.message) || 'Ghi sổ thất bại.'); }
-        });
+            } else { alert(res.message || 'Ghi sổ thất bại.'); }
+        }).catch(netFail(btn));
     });
 
     /* =====================================================================
@@ -774,30 +829,35 @@
     });
 
     $('oc-pkgrsel-view').addEventListener('click', function () {
-        if (!pkgrChosenSupplier) { alert('Chọn nhà cung cấp.'); return; }
-        if (!pkgrChosenPkg) { alert('Chọn loại bao bì.'); return; }
-        saveLastReportPkg(pkgrChosenPkg);
+        var sup = picked(pkgrChosenSupplier, pkgrSupInput), pkg = picked(pkgrChosenPkg, pkgrPkgInput);
+        if (!sup) { alert('Chọn nhà cung cấp trong danh sách gợi ý.'); return; }
+        if (!pkg) { alert('Chọn loại bao bì trong danh sách gợi ý.'); return; }
+        saveLastReportPkg(pkg);
         var btn = this; btn.disabled = true;
         post('packaging_report', {
-            supplier_id: pkgrChosenSupplier.id,
-            packaging_id: pkgrChosenPkg.id,
+            supplier_id: sup.id,
+            packaging_id: pkg.id,
             milestone_id: pkgrChosenMilestoneId
         }).then(function (res) {
             btn.disabled = false;
             var data = (res && res.data) || { entries: [], total: 0 };
-            renderPkgReport(pkgrChosenSupplier, pkgrChosenPkg, data);
+            renderPkgReport(sup, pkg, data);
             closeModal('oc-modal-pkgreport-select');
             openModal('oc-modal-pkgreport');
-        });
+        }).catch(netFail(btn));
     });
 
     function renderPkgReport(sup, pkg, data) {
         pkgrReportSupplier = sup; pkgrReportPkg = pkg; pkgrReportTotal = (data && data.total) || 0;
-        $('oc-pkgreport-supplier').textContent = sup.name;
-        $('oc-pkgreport-pkgname').textContent = pkg.name;
+        fillPkgReport($('oc-pkgreport-sheet'), sup, pkg, data);
+    }
+    /** Điền 1 tờ báo cáo tồn bao bì. sup, pkg: { id, name } · data: { entries, total }. */
+    function fillPkgReport(sheet, sup, pkg, data) {
+        sheet.querySelector('#oc-pkgreport-supplier').textContent = sup.name;
+        sheet.querySelector('#oc-pkgreport-pkgname').textContent = pkg.name;
         var entries = (data && data.entries) || [];
 
-        var tb = $('oc-pkgreport-tbody');
+        var tb = sheet.querySelector('#oc-pkgreport-tbody');
         if (!entries.length) {
             tb.innerHTML = '<tr class="oc-lg-empty"><td colspan="3">Chưa có nghiệp vụ nào với loại bao bì này.</td></tr>';
         } else {
@@ -811,61 +871,46 @@
                     + '<td class="oc-lg-qty ' + signCls + '">' + q + '</td>'
                     + '</tr>';
             });
-            html += '<tr class="oc-pkgr-total-row"><td colspan="3">Tổng số lượng bao bì còn lại: ' + num(pkgrReportTotal, 0) + ' cái</td></tr>';
+            html += '<tr class="oc-pkgr-total-row"><td colspan="3">Tổng số lượng bao bì còn lại: ' + num(data.total, 0) + ' cái</td></tr>';
             tb.innerHTML = html;
         }
     }
+    /** Ảnh báo cáo tồn 1 loại bao bì. Đầu tờ lấy theo phiếu đặt hàng (có ngay phần vừa sửa). */
+    function pkgReportPng(sup, pkg, data) {
+        var sheet = $('oc-pkgreport-sheet').cloneNode(true);
+        fillPkgReport(sheet, sup, pkg, data);
+        ['name', 'enname', 'addr', 'phone', 'email'].forEach(function (k) {
+            var part = '.oc-doc-' + k + ' .oc-etext';
+            sheet.querySelector(part).textContent = $('oc-doc-sheet').querySelector(part).textContent;
+        });
+        sheet.querySelector('.oc-doc-date').textContent = vnDate();
+        return sheetPng(sheet, 716);
+    }
 
-    /* "Chốt tồn": xác nhận tổng đang hiển thị khớp với tồn thực tế phía NCC -> ghi 1 mốc mới. */
+    /* "Chốt tồn": xác nhận số đang còn khớp với tồn thực tế phía NCC -> ghi 1 mốc mới. Máy chủ luôn chốt số tính từ mốc MỚI NHẤT,
+     * nên hỏi bằng đúng số đó; báo cáo đang xem từ mốc cũ có thể ra số khác. */
     $('oc-btn-pkgreport-confirm').addEventListener('click', function () {
         if (!pkgrReportSupplier || !pkgrReportPkg) return;
-        if (!confirm('Xác nhận tồn bao bì "' + pkgrReportPkg.name + '" tại NCC "' + pkgrReportSupplier.name
-            + '" hiện là ' + num(pkgrReportTotal, 0) + ' cái, khớp với thực tế phía NCC?')) return;
-        var btn = this; btn.disabled = true;
-        post('packaging_confirm', {
-            supplier_id: pkgrReportSupplier.id,
-            packaging_id: pkgrReportPkg.id,
-            packaging_name: pkgrReportPkg.name
+        var btn = this, sup = pkgrReportSupplier, pkg = pkgrReportPkg, seen = pkgrReportTotal;
+        btn.disabled = true;
+        post('packaging_report', { supplier_id: sup.id, packaging_id: pkg.id, milestone_id: 0 }).then(function (res) {
+            var now = (res && res.data) || { entries: [], total: 0 };
+            if (now.total !== seen) renderPkgReport(sup, pkg, now);
+            if (!confirm((now.total !== seen ? 'Báo cáo vừa xem ra ' + num(seen, 0) + ' cái vì tính từ mốc cũ, hoặc sổ vừa có dòng mới. Số đang còn là '
+                + num(now.total, 0) + ' cái, báo cáo đã đổi theo số này.\n\n' : '')
+                + 'Xác nhận tồn bao bì "' + pkg.name + '" tại NCC "' + sup.name + '" hiện là ' + num(now.total, 0) + ' cái, khớp với thực tế phía NCC?')) return null;
+            return post('packaging_confirm', { supplier_id: sup.id, packaging_id: pkg.id, packaging_name: pkg.name });
         }).then(function (res) {
             btn.disabled = false;
-            if (!res || !res.success) { alert((res && res.message) || 'Chốt tồn thất bại.'); return; }
-            renderPkgReport(pkgrReportSupplier, pkgrReportPkg, res.report || { entries: [], total: 0 });
-            if (supplier && supplier.id === pkgrReportSupplier.id) loadPackagingBook();
-        });
+            if (!res) return;
+            if (!res.success) { alert(res.message || 'Chốt tồn thất bại.'); return; }
+            renderPkgReport(sup, pkg, res.report || { entries: [], total: 0 });
+            if (supplier && supplier.id === sup.id) loadPackagingBook();
+        }).catch(netFail(btn));
     });
 
-    /* Chụp & chia sẻ báo cáo tồn bao bì (html2canvas -> clipboard), cùng cơ chế với đơn đặt hàng. */
     $('oc-btn-pkgreport-share').addEventListener('click', function () {
-        var sheet = $('oc-pkgreport-sheet');
-        if (typeof window.html2canvas !== 'function') { alert('Không nạp được html2canvas.'); return; }
-        var btn = this, orig = btn.innerHTML;
-        btn.innerHTML = 'Đang xử lý...'; btn.disabled = true;
-        sheet.classList.add('is-capturing');
-        var SCALE = 2;
-        window.html2canvas(sheet, { scale: SCALE, backgroundColor: null, useCORS: true }).then(function (docCanvas) {
-            sheet.classList.remove('is-capturing');
-            var M = Math.round(20 * SCALE);
-            var out = document.createElement('canvas');
-            out.width = docCanvas.width + M * 2;
-            out.height = docCanvas.height + M * 2;
-            var ctx = out.getContext('2d');
-            ctx.fillStyle = '#ffffff';
-            ctx.fillRect(0, 0, out.width, out.height);
-            ctx.shadowColor = 'rgba(105, 111, 121, 0.6)';
-            ctx.shadowBlur = 12 * SCALE;
-            ctx.shadowOffsetX = -1 * SCALE;
-            ctx.shadowOffsetY = -1 * SCALE;
-            ctx.drawImage(docCanvas, M, M);
-            out.toBlob(function (blob) {
-                function restore() { btn.innerHTML = orig; btn.disabled = false; }
-                if (navigator.clipboard && window.ClipboardItem) {
-                    navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]).then(function () {
-                        alert('Đã copy ảnh báo cáo tồn bao bì vào clipboard.\nMở app khác (Zalo, Messenger...) và bấm Ctrl+V để dán.');
-                        restore();
-                    }).catch(function () { downloadCanvas(out, 'ton-bao-bi-ncc.png'); restore(); });
-                } else { downloadCanvas(out, 'ton-bao-bi-ncc.png'); restore(); }
-            }, 'image/png');
-        }).catch(function (err) { sheet.classList.remove('is-capturing'); alert('Lỗi tạo ảnh: ' + err.message); btn.innerHTML = orig; btn.disabled = false; });
+        captureAndShare($('oc-pkgreport-sheet'), this, 'báo cáo tồn bao bì', 'ton-bao-bi-ncc.png');
     });
 
     /* =====================================================================
@@ -891,7 +936,26 @@
         var r = recipes.filter(function (x) { return x.product_id === productId; })[0];
         if (r && (r.note || '') === note) return;   // không đổi -> bỏ qua
         if (r) r.note = note;
-        post('update_recipe_note', { product_id: productId, note: note });
+        return post('update_recipe_note', { product_id: productId, note: note });
+    }
+
+    /** Lượng nguyên liệu cho qty thành phẩm = định mức / 1 thành phẩm × SL đặt. r: thiết lập của sản phẩm. */
+    function itemsFor(r, qty) {
+        var yieldQty = r.yield_qty > 0 ? r.yield_qty : 1;
+        return (r.materials || []).map(function (m) {
+            return {
+                material_id: m.material_id,
+                name: m.name,
+                unit: m.unit,
+                qty: (parseFloat(m.qty) || 0) / yieldQty * qty
+            };
+        });
+    }
+
+    /** Điền sẵn ghi chú cho 1 dòng, nhớ là đã điền: người dùng xóa đi thì biết là xóa thật. */
+    function fillNote(tr, note) {
+        tr.querySelector('.oc-ot-note-in').value = note || '';
+        tr.setAttribute('data-note', note || '');
     }
 
     /** Thêm 1 dòng sản phẩm trong modal đặt hàng. insertAfterEl: chèn ngay sau dòng này (mặc định: cuối bảng). */
@@ -908,7 +972,7 @@
         attachLocalSearch(prodInp, prodDrop, function () { return recipes; }, function (r) {
             prodInp.value = r.product_name;
             prodInp.setAttribute('data-pid', r.product_id);
-            noteInp.value = r.note || '';   // đổi SP -> ghi chú đổi theo đúng SP mới, không giữ ghi chú của SP cũ
+            fillNote(tr, r.note);           // đổi SP -> ghi chú đổi theo đúng SP mới, không giữ ghi chú của SP cũ
             qtyInp.focus();
         });
         prodInp.addEventListener('input', function () { prodInp.setAttribute('data-pid', '0'); });
@@ -954,8 +1018,8 @@
                 var prodInp = tr.querySelector('.oc-ot-prod-input');
                 prodInp.value = g.product_name;
                 prodInp.setAttribute('data-pid', g.product_id);
-                tr.querySelector('.oc-ot-qty-in').value = num(g.order_qty, 2);
-                tr.querySelector('.oc-ot-note-in').value = g.note || '';
+                tr.querySelector('.oc-ot-qty-in').value = num(g.order_qty, 3);
+                fillNote(tr, g.note);
                 var kSel = tr.querySelector('.oc-ot-kind-in');
                 if (kSel) kSel.value = g.kind || docOrderType || 'process';
             });
@@ -969,35 +1033,36 @@
 
     $('oc-btn-create-order').addEventListener('click', function () {
         var type = (document.querySelector('input[name="oc-order-type"]:checked') || {}).value || 'process';
-        var groups = [];
-        Array.prototype.forEach.call(ordTbody.querySelectorAll('.oc-ord-row'), function (tr) {
-            var pid = parseInt(tr.querySelector('.oc-ot-prod-input').getAttribute('data-pid'), 10) || 0;
-            var oqty = parseNum(tr.querySelector('.oc-ot-qty-in').value);
-            if (!pid || oqty <= 0) return;
-            var r = recipes.filter(function (x) { return x.product_id === pid; })[0];
-            if (!r) return;
-            var yieldQty = r.yield_qty > 0 ? r.yield_qty : 1;
-            var items = (r.materials || []).map(function (m) {
-                return {
-                    material_id: m.material_id,
-                    name: m.name,
-                    unit: m.unit,
-                    qty: (parseFloat(m.qty) || 0) / yieldQty * oqty   // định mức/1 thành phẩm × SL đặt
-                };
-            });
+        var groups = [], notes = [], noProd = [], noQty = [];
+        Array.prototype.forEach.call(ordTbody.querySelectorAll('.oc-ord-row'), function (tr, i) {
+            var prodInp = tr.querySelector('.oc-ot-prod-input'), name = prodInp.value.trim(), qtyText = tr.querySelector('.oc-ot-qty-in').value.trim();
+            var pid = parseInt(prodInp.getAttribute('data-pid'), 10) || 0;
+            var oqty = parseNum(qtyText);
             var typedNote = tr.querySelector('.oc-ot-note-in').value.trim();
-            if (typedNote !== '') persistRecipeNote(pid, typedNote);   // lưu để tái dùng
+            if (!pid && !name && !qtyText && !typedNote) return;                    // dòng trống
+            var now = docGroups.filter(function (g) { return g.product_id === pid; })[0];
+            var r = pid && (recipeOf(pid) || (now && ratioOf(now)));
+            if (!r) { noProd.push(name || 'dòng ' + (i + 1)); return; }
+            if (oqty <= 0) { noQty.push(name); return; }
+            // Nhớ ghi chú vào thiết lập để tái dùng. Ghi chú điền sẵn mà bị xóa thì xóa luôn ở thiết lập.
+            if (typedNote !== '' || tr.getAttribute('data-note')) notes.push([pid, typedNote]);
             var kindSel = tr.querySelector('.oc-ot-kind-in');
             groups.push({
                 product_id: pid,
-                product_name: r.product_name,
+                product_name: r.product_name || name,
                 order_qty: oqty,
                 kind: (kindSel && kindSel.value) || type,   // phân loại riêng của DÒNG này
-                note: typedNote || (r.note || ''),
-                items: items
+                note: typedNote,
+                items: itemsFor(r, oqty)
             });
         });
+        if (noProd.length || noQty.length) {
+            alert((noProd.length ? 'Chưa chọn sản phẩm trong danh sách: ' + noProd.join(', ') + '.\n' : '')
+                + (noQty.length ? 'Chưa có số lượng: ' + noQty.join(', ') + '.\n' : '') + 'Điền cho đủ, hoặc xóa dòng đó khỏi đơn.');
+            return;
+        }
         if (!groups.length) { alert('Chưa chọn sản phẩm hoặc số lượng hợp lệ.'); return; }
+        notes.forEach(function (n) { persistRecipeNote(n[0], n[1]); });
         docOrderType = type;
         docGroups = groups;
         renderDoc();
@@ -1008,13 +1073,42 @@
      *  KHỐI 2 — Render phiếu theo nhóm
      * ===================================================================== */
     var docTbody = $('oc-doc-tbody');
+
+    /* Nhớ đơn đang soạn qua lần tải lại trang, riêng từng người dùng trên máy này. Đơn giống hệt một đơn đã lưu thì không cần nhớ. */
+    var DRAFT_KEY = 'oc_order_draft_' + (CFG.userId || 0);
+    var draftReady = false;         // chưa mở lại đơn đã nhớ thì chưa ghi đè
+    var savedAs = null;             // đơn đã lưu mà phiếu đang hiện được chép ra: { id, key }
+
+    /** Nội dung 1 đơn viết thành chuỗi để so hai đơn có y hệt nhau không. */
+    function orderKey(supplierId, groups, type) {
+        return JSON.stringify([Number(supplierId), groups.map(function (g) {
+            return [Number(g.product_id), Number(g.order_qty), g.kind || type || 'process', String(g.note || '').trim()];
+        })]);
+    }
+    function docKey() { return orderKey(supplier ? supplier.id : 0, docGroups, docOrderType); }
+    /** Đơn đã lưu y hệt phiếu đang hiện (vừa lưu xong, hoặc vừa bấm "Xem lại"). Đơn đó đã bị xóa thì không tính. */
+    function sameSaved() {
+        return savedAs && savedAs.key === docKey() ? (CFG.orders || []).filter(function (o) { return o.id === savedAs.id; })[0] : null;
+    }
+    function saveDraft() {
+        if (!draftReady) return;
+        try {
+            if (!docGroups.length || sameSaved()) localStorage.removeItem(DRAFT_KEY);
+            else localStorage.setItem(DRAFT_KEY, JSON.stringify({ supplier: supplier, type: docOrderType, groups: docGroups }));
+        } catch (e) { /* máy không cho lưu thì thôi */ }
+    }
+
     function renderDoc() {
+        saveDraft();
         docTbody.innerHTML = '';
         if (!docGroups.length) {
             docTbody.innerHTML = '<div class="oc-doc-empty">Bấm "Đặt hàng" để tạo đơn từ các sản phẩm đã thiết lập.</div>';
             return;
         }
-        docGroups.forEach(function (g, gi) {
+        renderGroups(docTbody, docGroups);
+    }
+    function renderGroups(box, groups) {
+        groups.forEach(function (g, gi) {
             var group = document.createElement('div');
             group.className = 'oc-doc-group';
 
@@ -1022,7 +1116,7 @@
             hr.className = 'oc-doc-grouphead';
             var kind = g.kind || docOrderType || 'process';
             hr.innerHTML = 'Nhóm ' + (gi + 1) + ' — ' + esc(g.product_name)
-                + '<span class="oc-gh-badge">(đặt ' + num(g.order_qty, 0) + ' thành phẩm)</span>'
+                + '<span class="oc-gh-badge">(đặt ' + num(g.order_qty, 3) + ' thành phẩm)</span>'
                 // Mỗi dòng có phân loại riêng -> ghi rõ trên phiếu để NCC không hiểu nhầm.
                 + '<span class="oc-gh-kind' + (kind === 'material' ? ' is-material' : '') + '">'
                 + (kind === 'material' ? 'Đặt nguyên liệu' : 'Đặt gia công') + '</span>';
@@ -1041,12 +1135,12 @@
             nr.className = 'oc-doc-groupnote';
             nr.innerHTML = '<input type="text" class="oc-gn-input" placeholder="Ghi chú nhóm..." value="' + esc(g.note || '') + '">';
             var inp = nr.querySelector('.oc-gn-input');
-            inp.addEventListener('input', function () { g.note = inp.value; });
+            inp.addEventListener('input', function () { g.note = inp.value; saveDraft(); });
             // Rời ô -> lưu lại ghi chú vào thiết lập SP (nhập 1 lần, dùng nhiều lần).
             inp.addEventListener('change', function () { persistRecipeNote(g.product_id, inp.value.trim()); });
             group.appendChild(nr);
 
-            docTbody.appendChild(group);
+            box.appendChild(group);
         });
     }
 
@@ -1061,18 +1155,44 @@
     }
 
     /* ---------- Lưu đơn ---------- */
+    /** Ghi phiếu đang soạn thành 1 đơn mới. Trả Promise<{ success, id, message }>. */
+    function submitOrder() {
+        return postJSON('save_order', collectOrder()).then(function (res) {
+            if (res && res.success) CFG.orders = res.orders || [];
+            return res || {};
+        });
+    }
+    var unsure = null;              // lần lưu bị mất kết nối: { key, after: mã đơn lớn nhất lúc đó }. Đơn có thể đã vào máy chủ rồi
     $('oc-btn-save-order').addEventListener('click', function () {
         var btn = this;
         if (!supplier) { shakeBtn(btn); alert('Chọn nhà cung cấp (Kính gửi) trước.'); return; }
         if (!docGroups.length) { shakeBtn(btn); return; }
+        var old = sameSaved();
+        if (old && !confirm('Đơn này đã lưu lúc ' + formatDate(old.created_at) + '. Lưu thêm một đơn y hệt nữa?')) return;
+        var key = docKey();
+        function done(id) {
+            btn.disabled = false; unsure = null;
+            savedAs = { id: id, key: key };
+            saveDraft();
+            flashBtn(btn); flyToSaved(btn);
+        }
+        function lastTry() {        // đơn của lần bấm bị mất kết nối, nếu máy chủ đã nhận
+            return post('list_orders', {}).then(function (res) {
+                setOrders(res);
+                return CFG.orders.filter(function (o) { return o.id > unsure.after && orderKey(o.supplier_id, o.groups, o.order_type) === unsure.key; })[0];
+            });
+        }
         btn.disabled = true;
-        postJSON('save_order', collectOrder()).then(function (res) {
-            btn.disabled = false;
-            if (res && res.success) {
-                CFG.orders = res.orders || [];
-                flashBtn(btn); flyToSaved(btn);
-            } else { shakeBtn(btn); alert((res && res.message) || 'Lưu đơn thất bại.'); }
-        });
+        (unsure ? lastTry() : Promise.resolve(null)).then(function (found) {
+            if (found && unsure.key === key) { done(found.id); alert('Lần bấm trước đơn đã lưu được rồi, máy không lưu trùng.'); return; }
+            if (found && !confirm('Lần bấm trước đơn đã lưu được rồi (lúc ' + formatDate(found.created_at) + '), sau đó bạn có sửa. Lưu phần vừa sửa thành một đơn nữa?')) { btn.disabled = false; return; }
+            unsure = { key: key, after: Math.max.apply(null, [0].concat((CFG.orders || []).map(function (o) { return o.id; }))) };
+            return submitOrder().then(function (res) {
+                if (res.success) { done(res.id); return; }
+                btn.disabled = false; unsure = null;
+                shakeBtn(btn); alert(res.message || 'Lưu đơn thất bại.');
+            });
+        }).catch(netFail(btn));
     });
 
     $('oc-btn-clear-order').addEventListener('click', function () {
@@ -1113,13 +1233,16 @@
     $('oc-btn-share-order').addEventListener('click', function () {
         if (!supplier) { alert('Vui lòng chọn nhà cung cấp trước khi chụp & chia sẻ.'); return; }
         if (!docGroups.length) { alert('Chưa có mặt hàng để chia sẻ.'); return; }
-        var sheet = $('oc-doc-sheet');
-        if (typeof window.html2canvas !== 'function') { alert('Không nạp được html2canvas.'); return; }
-        var btn = this, orig = btn.innerHTML;
-        btn.innerHTML = 'Đang xử lý...'; btn.disabled = true;
-        sheet.classList.add('is-capturing');
+        captureAndShare($('oc-doc-sheet'), this, 'đơn đặt hàng', 'don-dat-hang-ca-phe.png');
+    });
+
+    /** Chụp 1 tờ phiếu bằng html2canvas, tự vẽ bóng đổ quanh tờ. opts: tùy chọn thêm cho html2canvas. Trả Promise<canvas>. */
+    function captureSheet(sheet, opts) {
         var SCALE = 2;
-        window.html2canvas(sheet, { scale: SCALE, backgroundColor: null, useCORS: true }).then(function (docCanvas) {
+        var o = { scale: SCALE, backgroundColor: null, useCORS: true };
+        for (var k in opts) o[k] = opts[k];
+        sheet.classList.add('is-capturing');
+        return window.html2canvas(sheet, o).then(function (docCanvas) {
             sheet.classList.remove('is-capturing');
             var M = Math.round(20 * SCALE);
             var out = document.createElement('canvas');
@@ -1133,23 +1256,71 @@
             ctx.shadowOffsetX = -1 * SCALE;
             ctx.shadowOffsetY = -1 * SCALE;
             ctx.drawImage(docCanvas, M, M);
-            var canvas = out;
+            return out;
+        }, function (err) { sheet.classList.remove('is-capturing'); throw err; });
+    }
+    /** Chụp tờ phiếu rồi copy ảnh vào clipboard (không copy được thì tải về). what: tên tờ phiếu trong câu báo. */
+    function captureAndShare(sheet, btn, what, filename) {
+        if (typeof window.html2canvas !== 'function') { alert('Không nạp được html2canvas.'); return; }
+        var orig = btn.innerHTML;
+        btn.innerHTML = 'Đang xử lý...'; btn.disabled = true;
+        captureSheet(sheet, { onclone: function (doc, copy) { notesToText(copy); } }).then(function (canvas) {
             canvas.toBlob(function (blob) {
                 function restore() { btn.innerHTML = orig; btn.disabled = false; }
                 if (navigator.clipboard && window.ClipboardItem) {
                     navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]).then(function () {
-                        alert('Đã copy ảnh đơn đặt hàng vào clipboard.\nMở app khác (Zalo, Messenger...) và bấm Ctrl+V để dán.');
+                        alert('Đã copy ảnh ' + what + ' vào clipboard.\nMở app khác (Zalo, Messenger...) và bấm Ctrl+V để dán.');
                         restore();
-                    }).catch(function () { downloadCanvas(canvas); restore(); });
-                } else { downloadCanvas(canvas); restore(); }
+                    }).catch(function () { downloadCanvas(canvas, filename); restore(); });
+                } else { downloadCanvas(canvas, filename); restore(); }
             }, 'image/png');
-        }).catch(function (err) { sheet.classList.remove('is-capturing'); alert('Lỗi tạo ảnh: ' + err.message); btn.innerHTML = orig; btn.disabled = false; });
-    });
+        }).catch(function (err) { alert('Lỗi tạo ảnh: ' + err.message); btn.innerHTML = orig; btn.disabled = false; });
+    }
     function downloadCanvas(canvas, filename) {
         var a = document.createElement('a');
         a.href = canvas.toDataURL('image/png');
-        a.download = filename || 'don-dat-hang-ca-phe.png';
+        a.download = filename;
         a.click();
+    }
+
+    /** Ảnh PNG của 1 tờ dựng riêng ngoài màn hình, đúng bề ngang ở bản máy tính (điện thoại gửi ảnh). Trả Promise<Blob>. */
+    function sheetPng(sheet, width) {
+        if (typeof window.html2canvas !== 'function') return Promise.reject(new Error('Không nạp được công cụ chụp ảnh. Kiểm tra mạng rồi mở lại màn này.'));
+        var box = document.createElement('div');
+        box.style.cssText = 'position:fixed;left:-10000px;top:0;z-index:-1;width:' + width + 'px';
+        box.appendChild(sheet);
+        document.body.appendChild(box);
+        return captureSheet(sheet, { windowWidth: 1200, scrollX: 0, scrollY: 0, onclone: window.NVM && window.NVM.duKieu }).then(function (canvas) {
+            box.remove();
+            return new Promise(function (ok, bad) {
+                canvas.toBlob(function (b) { if (b) ok(b); else bad(new Error('Không tạo được ảnh. Thử lại.')); }, 'image/png');
+            });
+        }, function (err) { box.remove(); throw err; });
+    }
+    /** Ghi chú trên tờ phiếu sắp chụp in thành chữ thường: để nguyên ô nhập thì câu dài bị cắt, ô trống thì ra cả chữ gợi ý "Ghi chú nhóm...". */
+    function notesToText(sheet) {
+        Array.prototype.forEach.call(sheet.querySelectorAll('input.oc-gn-input'), function (inp) {
+            var note = inp.value.trim(), div = document.createElement('div');
+            if (!note) { inp.parentNode.remove(); return; }
+            div.className = 'oc-gn-input';
+            div.textContent = note;
+            inp.replaceWith(div);
+        });
+    }
+    /** Ảnh phiếu của 1 đơn: { supplier_name, groups, created_at }. */
+    function orderPng(o) {
+        var sheet = $('oc-doc-sheet').cloneNode(true), box = sheet.querySelector('#oc-doc-tbody');
+        sheet.querySelector('#oc-doc-supplier').textContent = o.supplier_name;
+        sheet.querySelector('.oc-doc-date').textContent = vnDate(o.created_at);
+        box.innerHTML = '';
+        renderGroups(box, o.groups);
+        notesToText(box);
+        return sheetPng(sheet, 648);
+    }
+    /** 'Ngày 29 tháng 12 năm 2026'. s: 'YYYY-MM-DD…', bỏ trống = hôm nay. */
+    function vnDate(s) {
+        var d = s ? new Date(String(s).slice(0, 10) + 'T00:00') : new Date();
+        return 'Ngày ' + d.getDate() + ' tháng ' + ('0' + (d.getMonth() + 1)).slice(-2) + ' năm ' + d.getFullYear();
     }
 
     /* =====================================================================
@@ -1168,8 +1339,9 @@
         if (!list.length) { box.innerHTML = '<div class="oc-recipe-empty">Chưa có đơn nào được lưu.</div>'; return; }
         var html = '';
         list.forEach(function (o) {
-            var prods = (o.groups || []).map(function (g) { return esc(g.product_name) + ' ×' + num(g.order_qty, 0); }).join(', ');
-            var typeTxt = o.order_type === 'material' ? 'Đặt nguyên liệu' : 'Đặt gia công';
+            var prods = (o.groups || []).map(function (g) { return esc(g.product_name) + ' ×' + num(g.order_qty, 3); }).join(', ');
+            var kinds = (o.groups || []).map(function (g) { return g.kind || o.order_type; }), mat = kinds.indexOf('material') !== -1;
+            var typeTxt = mat && kinds.indexOf('process') !== -1 ? 'Đặt gia công + nguyên liệu' : mat ? 'Đặt nguyên liệu' : 'Đặt gia công';
             html += '<div class="oc-order-card' + (o.received ? ' is-received' : '') + '" data-id="' + o.id + '">'
                 + '<div class="oc-order-card-head">'
                 + '<span class="oc-oc-sup">' + esc(o.supplier_name || '—') + '<span class="oc-oc-type">' + typeTxt + '</span></span>'
@@ -1192,18 +1364,18 @@
         if (btn.classList.contains('oc-oc-recv')) {
             post('set_received', { id: id, received: btn.getAttribute('data-rc') }).then(function (res) {
                 if (res && res.success) { CFG.orders = res.orders; renderOrders(res.orders); }
-            });
+            }).catch(netFail());
         } else if (btn.classList.contains('oc-oc-del')) {
             if (!confirm('Xóa đơn này?')) return;
             post('delete_order', { id: id }).then(function (res) {
-                if (res && res.success) { CFG.orders = res.orders; renderOrders(res.orders); }
-            });
+                if (res && res.success) { CFG.orders = res.orders; renderOrders(res.orders); saveDraft(); }
+            }).catch(netFail());
         } else if (btn.classList.contains('oc-oc-reorder')) {
             post('order_detail', { id: id }).then(function (res) {
                 if (!res || !res.success) { alert('Không tải được đơn.'); return; }
                 loadOrderIntoDoc(res.data);
                 closeModal('oc-modal-orders');
-            });
+            }).catch(netFail());
         }
     });
 
@@ -1224,6 +1396,7 @@
                 })
             };
         });
+        savedAs = { id: o.id, key: docKey() };
         renderDoc();
         loadPackagingBook();
     }
@@ -1407,6 +1580,174 @@
     /* ---------- Init ---------- */
     addMatRow();
     renderRecipeList();
+    (function restoreDraft() {
+        // Khổ điện thoại có bản nhớ riêng (order_coffee_mobile.js).
+        if (window.matchMedia && window.matchMedia('(max-width: 768px)').matches) return;
+        var d = null;
+        try { d = JSON.parse(localStorage.getItem(DRAFT_KEY)); } catch (e) { /* ignore */ }
+        if (!d || !d.groups || !d.groups.length) return;
+        if (d.supplier && !(supplier && supplier.id === d.supplier.id)) selectSupplier(d.supplier);
+        docOrderType = d.type || 'process';
+        docGroups = d.groups;
+    })();
     renderDoc();
+    draftReady = true;
     renderSigns();
+
+    /* =====================================================================
+     *  Bản điện thoại (order_coffee_mobile.js) dùng chung số liệu, cách tính, lệnh ghi và tờ phiếu ở trên.
+     *  Hàm gọi máy chủ trả Promise, không ghi được thì ném lỗi. NCC, bao bì truyền vào là { id, name }.
+     * ===================================================================== */
+    function must(res) {
+        if (!res || !res.success) throw new Error((res && res.message) || 'Máy chủ chưa ghi được. Thử lại.');
+        return res;
+    }
+    function find(action, kw) { return post(action, { keyword: kw }).then(function (res) { return res.data || []; }); }
+    function recipeOf(pid) { return recipes.filter(function (r) { return r.product_id === pid; })[0]; }
+    function setOrders(res) { must(res); CFG.orders = res.orders || res.data; }
+
+    /** Thiết lập để tính nguyên liệu cho 1 sản phẩm của phiếu. Không còn thiết lập thì tính theo đúng tỉ lệ đang có trên phiếu. */
+    function ratioOf(g) { return recipeOf(g.product_id) || g.last || (g.last = { yield_qty: g.order_qty, materials: g.items }); }
+    /** Đặt SL cho 1 sản phẩm của phiếu. */
+    function setGroupQty(g, qty) {
+        var r = ratioOf(g);
+        g.order_qty = qty;
+        g.items = itemsFor(r, qty);
+    }
+    /** Thiết lập sản phẩm vừa đổi: phiếu đang soạn tính lại theo thiết lập mới, ghi chú chưa sửa riêng thì đổi theo. */
+    function setRecipes(list) {
+        docGroups.forEach(function (g) { g.last = recipeOf(g.product_id) || g.last; });
+        recipes = list || [];
+        docGroups.forEach(function (g) {
+            var r = recipeOf(g.product_id);
+            if (r && g.last && g.note === (g.last.note || '')) g.note = r.note || '';
+            setGroupQty(g, g.order_qty);
+        });
+        renderRecipeList();
+        renderDoc();
+    }
+
+    /** Sổ bao bì vừa về từ máy chủ: đúng NCC đang chọn thì bảng của bản máy tính đổi theo. */
+    function setBook(sid, book) {
+        if (supplier && supplier.id === sid) renderPackagingBook(book);
+        return book;
+    }
+    /** Còn lại bao nhiêu nếu ghi thêm 1 dòng. entries: các dòng của loại bao bì đó, tính từ lần chốt mới nhất. null = ngày trước lần chốt, dòng này không được cộng. */
+    function balanceAfter(entries, type, qty, date) {
+        var first = entries[0];
+        if (first && (first.entry_type === 'opening' || first.entry_type === 'confirm') && date < first.entry_date) return null;
+        return entries.reduce(function (sum, e) {
+            return type === 'opening' && e.entry_date <= date ? sum : sum + e.qty;     // "NCC còn" đặt lại số: chỉ cộng tiếp các dòng sau ngày đó
+        }, type === 'loss' ? -qty : qty);
+    }
+
+    function headerText(name) { return document.querySelector('#oc-doc-sheet [data-key="order_coffee.' + name + '"] .oc-etext'); }
+    function saveSetting(name, value) { return post('save_setting', { key: 'order_coffee.' + name, value: value }).then(must); }
+
+    window.OC_CORE = {
+        /* ----- Nhà cung cấp, danh mục (máy chủ trả tối đa 15 dòng mỗi lần tìm) ----- */
+        supplier: function () { return supplier; },
+        pick: selectSupplier,
+        suppliers: function (kw) { return find('search_suppliers', kw); },
+        products: function (kw) { return find('search_products', kw); },
+        materials: function (kw) { return find('search_materials', kw); },
+        packagings: function (kw) { return find('search_packaging', kw); },
+        info: function (id) { return post('supplier_info', { supplier_id: id }).then(function (res) { return must(res).data || {}; }); },
+        saveInfo: function (id, data) {
+            return post('update_supplier', Object.assign({ supplier_id: id }, data)).then(function (res) {
+                must(res);
+                if (data.supplier_name && supplier && supplier.id === id) selectSupplier({ id: id, supplier_name: data.supplier_name });
+            });
+        },
+
+        /* ----- Thiết lập sản phẩm ----- */
+        recipes: function () { return recipes; },
+        recipeOf: recipeOf,
+        reloadRecipes: function () { return post('list_recipes', {}).then(function (res) { setRecipes(must(res).data); }); },
+        saveRecipe: function (r) { return postJSON('save_recipe', r).then(function (res) { setRecipes(must(res).recipes); }); },
+        removeRecipe: function (id) { return post('delete_recipe', { id: id }).then(function (res) { setRecipes(must(res).recipes); }); },
+
+        /* ----- Phiếu đang soạn. i: thứ tự của sản phẩm trên phiếu ----- */
+        groups: function () { return docGroups; },
+        orderType: function () { return docOrderType; },
+        add: function (pid) {
+            var r = recipeOf(pid);
+            docGroups.push({ product_id: pid, product_name: r.product_name, order_qty: 0, kind: docOrderType, note: r.note || '', items: itemsFor(r, 0) });
+            renderDoc();
+        },
+        remove: function (i) { docGroups.splice(i, 1); renderDoc(); },
+        setQty: function (i, qty) { setGroupQty(docGroups[i], qty); renderDoc(); },
+        setKind: function (i, kind) { docGroups[i].kind = kind; renderDoc(); },
+        setAllKind: function (kind) { docOrderType = kind; docGroups.forEach(function (g) { g.kind = kind; }); renderDoc(); },
+        /** Ghi chú của 1 sản phẩm: đổi trên phiếu ngay, rồi nhớ vào thiết lập cho các đơn sau. */
+        setNote: function (i, note) {
+            var g = docGroups[i], r = recipeOf(g.product_id), old = r && r.note;
+            g.note = note;
+            renderDoc();
+            return Promise.resolve(r && persistRecipeNote(g.product_id, note)).then(function (res) { if (res) must(res); })
+                .catch(function (err) { r.note = old; throw err; });
+        },
+        clear: function () { docGroups = []; docOrderType = 'process'; renderDoc(); },
+        /** Mở lại phiếu soạn dở đã cất trên máy: { supplier, type, groups }. */
+        restore: function (d) {
+            if (d.supplier && !(supplier && supplier.id === d.supplier.id)) selectSupplier(d.supplier);
+            docOrderType = d.type;
+            docGroups = d.groups;
+            setRecipes(recipes);
+        },
+        submit: submitOrder,
+        orderPng: orderPng,
+
+        /* ----- Đơn đã lưu ----- */
+        orders: function () { return CFG.orders || []; },
+        reloadOrders: function () { return post('list_orders', {}).then(setOrders); },
+        setReceived: function (id, on) { return post('set_received', { id: id, received: on ? 1 : 0 }).then(setOrders); },
+        removeOrder: function (id) { return post('delete_order', { id: id }).then(setOrders); },
+        /** Đặt lại: phiếu đang soạn thành bản chép của đơn này, nguyên liệu tính theo thiết lập hiện tại. Trả true nếu lượng nguyên liệu khác đơn cũ. */
+        reorder: function (id) {
+            return post('order_detail', { id: id }).then(function (res) {
+                loadOrderIntoDoc(must(res).data);
+                var old = docGroups.map(function (g) { return g.items; });
+                docGroups.forEach(function (g) { setGroupQty(g, g.order_qty); });
+                renderDoc();
+                return docGroups.some(function (g, i) {
+                    return g.items.length !== old[i].length || g.items.some(function (it, k) { return it.name !== old[i][k].name || Math.abs(it.qty - old[i][k].qty) > 0.0005; });
+                });
+            });
+        },
+
+        /* ----- Bao bì ở NCC ----- */
+        book: function (sid) { return post('packaging_book', { supplier_id: sid }).then(function (res) { return setBook(sid, must(res).data); }); },
+        balanceAfter: balanceAfter,
+        /** type: 'opening' NCC còn · 'send' gửi thêm · 'loss' hao hụt. Trả sổ mới. */
+        addEntry: function (sid, pkg, type, qty, date) {
+            return post('packaging_add', { supplier_id: sid, packaging_id: pkg.id, packaging_name: pkg.name, entry_type: type, qty: qty, entry_date: date })
+                .then(function (res) { return setBook(sid, must(res).data); });
+        },
+        addEvidence: function (sid, entryId, files) { return uploadEvidence(sid, entryId, files).then(function (res) { return setBook(sid, must(res).data); }); },
+        removeEvidence: function (sid, id) { return post('ledger_evidence_delete', { evidence_id: id, supplier_id: sid }).then(function (res) { return setBook(sid, must(res).data); }); },
+        milestones: function (sid, pid) { return post('packaging_milestones', { supplier_id: sid, packaging_id: pid }).then(function (res) { return must(res).data; }); },
+        /** mid: lần chốt bắt đầu tính, 0 = mới nhất. Trả { entries, total }. */
+        report: function (sid, pid, mid) { return post('packaging_report', { supplier_id: sid, packaging_id: pid, milestone_id: mid }).then(function (res) { return must(res).data; }); },
+        reportPng: pkgReportPng,
+        /** Chốt tồn đúng bằng số đang còn trên máy chủ. Trả { qty, milestones }. */
+        confirm: function (sid, pkg) {
+            return post('packaging_confirm', { supplier_id: sid, packaging_id: pkg.id, packaging_name: pkg.name }).then(function (res) {
+                must(res);
+                if (supplier && supplier.id === sid) loadPackagingBook();
+                return res;
+            });
+        },
+
+        /* ----- Thông tin in trên phiếu. name: company_name, company_enname, company_address, company_phone, company_email ----- */
+        header: function (name) { return headerText(name).textContent; },
+        saveHeader: function (name, value) { return saveSetting(name, value).then(function () { headerText(name).textContent = value; }); },
+        roles: function () { return signRoles; },
+        signs: function () { return signs; },       // [{ role, name }] đang in, trái sang phải
+        saveSigns: function (roles, list) {
+            var jobs = [saveSetting('signs', JSON.stringify(list))];
+            if (roles.join('\n') !== signRoles.join('\n')) jobs.push(saveSetting('sign_roles', JSON.stringify(roles)));
+            return Promise.all(jobs).then(function () { signRoles = roles; signs = list; renderSigns(); });
+        }
+    };
 })();

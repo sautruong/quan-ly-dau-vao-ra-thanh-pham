@@ -427,6 +427,8 @@ function get_batchAction()
         echo json_encode(['success' => false, 'message' => 'Không tìm thấy nhóm.']);
         exit;
     }
+    // Bút toán ĐÃ GHI của phiếu: bản điện thoại dựng lại đúng khi sửa (bản máy tính vẫn nạp mẫu định khoản).
+    $b['je'] = je_read_pairs('row_material_receiving', $b['invoice_id'] ?? 0);
     echo json_encode(['success' => true, 'data' => $b], JSON_UNESCAPED_UNICODE);
     exit;
 }

@@ -289,7 +289,7 @@ function pyw_status($year, $month)
 }
 
 /**
- * Bản đã Lưu có còn khớp số đang tính trên màn hình không. Trả danh sách mô tả chỗ lệch (rỗng = khớp).
+ * Bản đã Lưu có còn khớp số đang tính trên màn hình không. Trả các chỗ lệch [['label', 'old' đã lưu, 'new' đang tính], …] (rỗng = khớp).
  */
 function pyw_saved_vs_live($employee_id, $year, $month, array $entry)
 {
@@ -317,9 +317,19 @@ function pyw_saved_vs_live($employee_id, $year, $month, array $entry)
         $fmt = static function ($v) use ($is_days) {
             return $is_days ? str_replace('.', ',', (string) round($v, 1)) : py_money($v);
         };
-        $diff[] = $label . ': đã lưu ' . $fmt($a) . ', đang tính ' . $fmt($b);
+        $diff[] = ['label' => $label, 'old' => $fmt($a), 'new' => $fmt($b)];
     }
     return $diff;
+}
+
+/** Câu hỏi lại khi bản đã Lưu khác số đang tính. */
+function pyw_saved_vs_live_text($name, array $entry, array $diff)
+{
+    $saved_at = pyw_time_text($entry['updated_at'] ?? '');
+    $lines = array_map(static function ($d) { return '- ' . $d['label'] . ': đã lưu ' . $d['old'] . ', đang tính ' . $d['new']; }, $diff);
+    return 'Bản đã Lưu' . ($saved_at !== '' ? ' lúc ' . $saved_at : '') . ' của ' . $name
+        . " khác số đang tính:\n" . implode("\n", $lines)
+        . "\n\nOK = vẫn gửi bản ĐÃ LƯU.\nHủy = không gửi (muốn gửi số mới thì bấm \"Lưu\" rồi gửi lại).";
 }
 
 /* ============================================================
@@ -393,7 +403,7 @@ function pyw_locked($employee_id, $year, $month, callable $fn)
  *  - $target_user_id > 0 : quản lý vừa chọn tài khoản nhận (nhớ cho các lần sau). Phiếu đang gửi mà chọn
  *                          tài khoản khác thì chỉ CHUYỂN người xem, giữ nguyên nội dung và giờ gửi.
  *  - $confirmed          : quản lý đã đồng ý lời hỏi lại (số đã lưu khác số đang tính / nội dung điều chỉnh).
- * Trả ['success', 'message', 'need_account'?, 'need_confirm'?].
+ * Trả ['success', 'message', 'need_account'?, 'need_confirm'?]. need_confirm kèm 'changes' (khác phiếu đã gửi) và 'diff' (khác số đang tính).
  */
 function pyw_send($employee_id, $year, $month, $target_user_id = 0, $actor_id = 0, $confirmed = false)
 {
@@ -454,20 +464,16 @@ function pyw_send_locked($eid, $y, $m, $target, $actor_id, $confirmed)
 
     if (!$confirmed) {
         $ask = [];
+        $changes = $active ? pyw_changes((array) $sent, $data) : [];
         if ($active) {
             $lines = [];
-            foreach (pyw_changes((array) $sent, $data) as $c) $lines[] = '- ' . $c['label'] . ': ' . $c['old'] . ' → ' . $c['new'];
+            foreach ($changes as $c) $lines[] = '- ' . $c['label'] . ': ' . $c['old'] . ' → ' . $c['new'];
             $ask[] = 'Gửi BẢNG LƯƠNG ĐIỀU CHỈNH ' . $period . ' cho ' . $name . "?\n"
                 . ($lines ? "So với bản đã gửi:\n" . implode("\n", $lines) : 'Số tiền không đổi, chỉ khác chi tiết chấm công hoặc ghi chú.');
         }
         $diff = pyw_saved_vs_live($eid, $y, $m, $data['entry']);
-        if ($diff) {
-            $saved_at = pyw_time_text($data['entry']['updated_at'] ?? '');
-            $ask[] = 'Bản đã Lưu' . ($saved_at !== '' ? ' lúc ' . $saved_at : '') . ' của ' . $name
-                . " khác số đang tính:\n- " . implode("\n- ", $diff)
-                . "\n\nOK = vẫn gửi bản ĐÃ LƯU.\nHủy = không gửi (muốn gửi số mới thì bấm \"Lưu\" rồi gửi lại).";
-        }
-        if ($ask) return ['success' => false, 'need_confirm' => true, 'message' => implode("\n\n", $ask)];
+        if ($diff) $ask[] = pyw_saved_vs_live_text($name, $data['entry'], $diff);
+        if ($ask) return ['success' => false, 'need_confirm' => true, 'adjust' => (bool) $active, 'changes' => $changes, 'diff' => $diff, 'message' => implode("\n\n", $ask)];
     }
 
     $was_recalled = !$active && pyw_was_recalled($eid, $y, $m);

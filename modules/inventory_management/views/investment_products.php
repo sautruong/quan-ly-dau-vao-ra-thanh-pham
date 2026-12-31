@@ -89,7 +89,7 @@
             <?php render_journal_entry_block('investment_products', 'je-card', true, 'all', 'auto', true); ?>
 
             <div class="edit-batch-banner" id="edit-batch-banner" style="display:none;">
-                <span>Đang sửa nhóm: <strong id="edit-batch-label"></strong></span>
+                <span>Đang sửa nhóm: <strong id="edit-batch-label"></strong> <small>Chỉ đổi phiếu này, định mức giữ nguyên.</small></span>
                 <a href="#" id="cancel-edit-batch">Hủy</a>
             </div>
 
@@ -201,7 +201,17 @@
             planDate: <?php echo json_encode($plan_date ?? date('d/m/Y')); ?>,
             history: <?php echo json_encode($history ?? [], JSON_UNESCAPED_UNICODE); ?>,
             typeImport: <?php echo json_encode($type_import ?? 'investment_production'); ?>,
-            productionCostRate: <?php echo json_encode((float) ($production_cost_rate ?? 6000)); ?>
+            productionCostRate: <?php echo json_encode((float) ($production_cost_rate ?? 6000)); ?>,
+            <?php /* Ba cờ cho bản điện thoại: ẩn nút người dùng không có quyền bấm (máy chủ vẫn tự chặn khi ghi). */ ?>
+            canEdit: <?php echo json_encode(permission_user_can_edit('inventory_management', 'inventory_management', 'investment_products')); ?>,
+            isAdmin: <?php echo json_encode(permission_is_admin()); ?>,
+            autoCost: <?php
+                $ip_auto_cost = false;
+                if (permission_is_admin()) {
+                    require_once __DIR__ . '/../../../libraries/investment_auto_cost.php';
+                    $ip_auto_cost = iac_is_on();
+                }
+                echo json_encode($ip_auto_cost); ?>
         };
     </script>
     <?php if (permission_is_admin()): ?>
@@ -353,6 +363,10 @@
     <script src="<?php echo asset_ver('public/js/shared/check_database.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/shared/datetime_picker.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/shared/app_shell.js'); ?>"></script>
+    <?php /* Bản điện thoại: khung dùng chung + màn này. Trên máy tính không hiện gì. */ ?>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_app.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/accounting/journal_entry_mobile.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/inventory_management/investment_products_mobile.js'); ?>"></script>
 </body>
 
 </html>

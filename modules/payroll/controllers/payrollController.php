@@ -253,11 +253,14 @@ function payslip_dataAction()
 
     $monthly_stats = py_calc_monthly_stats($y, $m);
     $employees = py_employees_for_branch();
+    // Những ngày đã chấm khác mặc định: bản điện thoại nhắc ai đi làm chủ nhật mà chưa điền giờ tăng ca, xem ngày nghỉ của từng người.
+    $marks_map = py_timesheet_marks(array_column($employees, 'id'), $y, $m);
     $out = [];
     foreach ($employees as $emp) {
         $eid = (int) $emp['id'];
         $ov = $overrides[(string) $eid] ?? ($overrides[$eid] ?? []);
-        $out[] = py_calc_employee_month($emp, $y, $m, is_array($ov) ? $ov : [], $monthly_stats);
+        $out[] = py_calc_employee_month($emp, $y, $m, is_array($ov) ? $ov : [], $monthly_stats)
+            + ['marks' => $marks_map[$eid] ?? []];
     }
 
     py_json([
@@ -311,13 +314,19 @@ function load_history_monthAction()
     py_json(['success' => true, 'year' => $y, 'month' => $m] + $data);
 }
 
+/** Các tháng đã lưu, mới nhất trước (lịch sử lương trên điện thoại). */
+function saved_monthsAction()
+{
+    py_json(['success' => true, 'data' => py_saved_months()]);
+}
+
 function send_payslip_emailAction()
 {
     permission_require_can_edit('payroll', 'payroll', 'payslip');
     $eid = (int) ($_POST['employee_id'] ?? 0);
     [$y, $m] = py_req_year_month();
     if ($eid <= 0) py_json(['success' => false, 'message' => 'Thiếu employee_id.']);
-    $result = py_send_payslip_email($eid, $y, $m);
+    $result = py_send_payslip_email($eid, $y, $m, !empty($_POST['confirm_saved']));
     py_json($result);
 }
 

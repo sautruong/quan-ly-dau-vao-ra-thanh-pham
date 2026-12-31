@@ -280,8 +280,8 @@ function ltp_build_plan_window()
  *  ĐỌC DỮ LIỆU
  * =====================================================================*/
 
-/** Map [plan_date => [item,...]] sản phẩm trong khoảng ngày. */
-function ltp_get_items_grouped($from, $to)
+/** Map [plan_date => [item,...]] sản phẩm trong khoảng ngày, chưa đối chiếu nguyên vật liệu. */
+function ltp_items_by_date($from, $to)
 {
     $from = ltp_norm_date($from);
     $to   = ltp_norm_date($to);
@@ -303,8 +303,50 @@ function ltp_get_items_grouped($from, $to)
     ) ?: [];
     $map = [];
     foreach ($rows as $r) $map[$r['plan_date']][] = $r;
+    return $map;
+}
+
+/** Như trên, món nào thiếu nguyên vật liệu thì có dấu (bảng ở máy tính). */
+function ltp_get_items_grouped($from, $to)
+{
+    $map = ltp_items_by_date($from, $to);
     ltp_mark_material_shortage($map);
     return $map;
+}
+
+/**
+ * Định mức của các sản phẩm và tồn của những nguyên vật liệu trong đó, ĐÚNG 2 truy vấn dù có bao nhiêu sản phẩm.
+ *
+ * @return array ['recipes' => [product_id => [[material_id, định mức], ...]], 'materials' => [material_id => [tên, đơn vị, tồn]]]
+ */
+function ltp_material_needs(array $pids)
+{
+    $need = ['recipes' => [], 'materials' => []];
+    $pids = array_filter(array_unique(array_map('intval', $pids)), static fn($p) => $p > 0);
+    if (!$pids) return $need;
+
+    $rows = db_fetch_array(
+        "SELECT pm.product_id, pm.material_id, pm.quantity_required, mi.unit,
+                COALESCE(NULLIF(mi.common_material_name, ''), mi.material_name, '') AS material_name
+         FROM product_materials pm
+         LEFT JOIN material_information mi ON mi.id = pm.material_id
+         WHERE pm.product_id IN (" . implode(',', $pids) . ")
+           AND pm.material_id > 0
+         ORDER BY pm.sort_order ASC, pm.id ASC"
+    ) ?: [];
+    foreach ($rows as $r) {
+        $mid = (int) $r['material_id'];
+        $need['recipes'][(int) $r['product_id']][] = [$mid, (float) $r['quantity_required']];
+        $need['materials'][$mid] = [(string) $r['material_name'], (string) $r['unit'], 0.0];
+    }
+    if (!$rows) return $need;
+
+    $stock = db_fetch_array(
+        "SELECT material_id, quantity FROM material_inventory
+         WHERE material_id IN (" . implode(',', array_keys($need['materials'])) . ")"
+    ) ?: [];
+    foreach ($stock as $r) $need['materials'][(int) $r['material_id']][2] = (float) $r['quantity'];
+    return $need;
 }
 
 /**
@@ -325,42 +367,10 @@ function ltp_mark_material_shortage(array &$map)
 {
     $pids = [];
     foreach ($map as $items) {
-        foreach ($items as $it) {
-            $pid = (int) ($it['product_id'] ?? 0);
-            if ($pid > 0) $pids[$pid] = true;
-        }
+        foreach ($items as $it) $pids[] = (int) ($it['product_id'] ?? 0);
     }
-    if (!$pids) return;
-
-    $rows = db_fetch_array(
-        "SELECT pm.product_id, pm.material_id, pm.quantity_required,
-                COALESCE(NULLIF(mi.common_material_name, ''), mi.material_name) AS material_name
-         FROM product_materials pm
-         LEFT JOIN material_information mi ON mi.id = pm.material_id
-         WHERE pm.product_id IN (" . implode(',', array_keys($pids)) . ")
-           AND pm.material_id > 0"
-    ) ?: [];
-    if (!$rows) return;
-
-    $congThuc = [];
-    $matIds   = [];
-    foreach ($rows as $r) {
-        $mid = (int) $r['material_id'];
-        $congThuc[(int) $r['product_id']][] = [
-            'mid' => $mid,
-            'dm'  => (float) $r['quantity_required'],
-            'ten' => (string) ($r['material_name'] ?? ''),
-        ];
-        $matIds[$mid] = true;
-    }
-    if (!$matIds) return;
-
-    $tonRows = db_fetch_array(
-        "SELECT material_id, quantity FROM material_inventory
-         WHERE material_id IN (" . implode(',', array_keys($matIds)) . ")"
-    ) ?: [];
-    $ton = [];
-    foreach ($tonRows as $r) $ton[(int) $r['material_id']] = (float) $r['quantity'];
+    $need = ltp_material_needs($pids);
+    if (!$need['recipes']) return;
 
     foreach ($map as &$items) {
         foreach ($items as &$it) {
@@ -368,13 +378,15 @@ function ltp_mark_material_shortage(array &$map)
             $sl  = (float) ($it['quantity'] ?? 0);
             $it['mat_short'] = false;
             $it['mat_short_names'] = [];
-            if ($pid <= 0 || $sl <= 0 || empty($congThuc[$pid])) continue;
+            if ($pid <= 0 || $sl <= 0) continue;
 
-            foreach ($congThuc[$pid] as $tp) {
-                if ($tp['dm'] <= 0) continue;
-                if (($ton[$tp['mid']] ?? 0.0) + 0.0001 < $tp['dm'] * $sl) {
+            // Bản điện thoại tính y như vậy trên màn (hàm nvl trong long_term_production_plan_mobile.js): đổi luật thì đổi cả hai.
+            foreach ($need['recipes'][$pid] ?? [] as [$mid, $dm]) {
+                if ($dm <= 0) continue;
+                [$ten, , $ton] = $need['materials'][$mid];
+                if ($ton + 0.0001 < $dm * $sl) {
                     $it['mat_short'] = true;
-                    if ($tp['ten'] !== '') $it['mat_short_names'][] = $tp['ten'];
+                    if ($ten !== '') $it['mat_short_names'][] = $ten;
                 }
             }
         }
@@ -459,10 +471,13 @@ function ltp_get_completed($before = null)
 /**
  * TASK 5: xóa (reset) toàn bộ danh sách "Đã hoàn thành" — tức mọi sản phẩm/việc khác
  * có plan_date < ngày bắt đầu board ($before). Dùng đúng cutoff như ltp_get_completed.
+ * $upto: ngày mới nhất mà người bấm đang nhìn thấy; ngày vừa được cất thêm sau đó thì giữ lại.
  */
-function ltp_clear_completed($before = null)
+function ltp_clear_completed($before = null, $upto = '')
 {
-    $cut = ltp_norm_date((string) $before) ?: date('Y-m-d');
+    $cut  = ltp_norm_date((string) $before) ?: date('Y-m-d');
+    $upto = ltp_norm_date($upto);
+    if ($upto !== '') $cut = min($cut, date('Y-m-d', strtotime($upto . ' +1 day')));
     $t = escape_string($cut);
     foreach (['long_term_production_plans', 'long_term_production_tasks'] as $tbl) {
         db_query("DELETE FROM $tbl WHERE plan_date < '$t'");
@@ -498,12 +513,22 @@ function ltp_add_product($plan_date, $product_id, $quantity)
     ]);
 }
 
-/** Thêm 1 việc khác vào 1 ngày. Trả id (>0) hoặc 0. */
-function ltp_add_task($plan_date, $content)
+/**
+ * Thêm 1 việc khác vào 1 ngày. Trả id (>0) hoặc 0.
+ * $after_id (điện thoại): mã việc lớn nhất màn đang thấy. Đã có đúng việc này, tạo sau mã đó, tức là lần gửi trước đã lưu mà mất câu trả lời: không thêm nữa.
+ */
+function ltp_add_task($plan_date, $content, $after_id = null)
 {
     $d = ltp_norm_date($plan_date);
     $c = trim((string) $content);
     if ($d === '' || $c === '') return 0;
+    if ($after_id !== null) {
+        $r = db_fetch_row(
+            "SELECT id FROM long_term_production_tasks
+             WHERE id > " . (int) $after_id . " AND plan_date = '$d' AND BINARY content = '" . escape_string($c) . "' LIMIT 1"
+        );
+        if ($r) return (int) $r['id'];
+    }
     return (int) db_insert('long_term_production_tasks', [
         'plan_date'  => $d,
         'content'    => $c,
@@ -537,10 +562,15 @@ function ltp_update_task($id, $content)
  *  - Card ĐẦU board (và còn >1 card): xóa hẳn card -> dời điểm bắt đầu tới hôm sau.
  *  - Card CUỐI board (và còn >1 card): xóa hẳn card -> thu ngắn board 1 ngày.
  *  - Card GIỮA (hoặc board chỉ còn 1 card): chỉ xóa nội dung (giữ lại card).
- * Trả: 'removed' (mất card), 'cleared' (chỉ xóa nội dung), hoặc false nếu lỗi.
+ *  - $keep: cất card ĐẦU vào "Đã hoàn thành" — chỉ dời điểm bắt đầu, KHÔNG xóa gì (ltp_get_completed đọc mọi ngày
+ *    trước điểm bắt đầu; "+ Thêm đầu" lấy lại được). Card khác mà gọi kèm $keep thì từ chối, không xóa.
+ *  - $mark (điện thoại, xem ltp_day_mark): ngày này vừa được sửa ở nơi khác thì không xóa. Hôm nay và các ngày tới chỉ
+ *    xóa nội dung, thẻ ở máy tính giữ nguyên để còn xếp lại.
+ * Trả: 'removed' (mất card), 'cleared' (chỉ xóa nội dung), 'changed' (nội dung khác $mark, chưa xóa gì), hoặc false nếu lỗi.
  */
-function ltp_remove_day($plan_date)
+function ltp_remove_day($plan_date, $keep = false, $mark = null)
 {
+    global $conn;
     $d = ltp_norm_date($plan_date);
     if ($d === '') return false;
 
@@ -548,9 +578,29 @@ function ltp_remove_day($plan_date)
     $end   = ltp_board_end();
     $ds = escape_string($d);
 
+    if ($keep) {
+        if ($d < $start) return 'removed';      // đã cất từ lần gửi trước
+        if ($d !== $start || $start === $end) return false;
+        ltp_setting_set('ltp_board_start_date', date('Y-m-d', strtotime($start . ' +1 day')));
+        return 'removed';
+    }
+
+    if ($mark !== null) {
+        mysqli_begin_transaction($conn);        // giữ khóa từ lúc so dấu tới lúc xóa xong
+        $now = ltp_day_mark($d);
+        if ($now !== '' && $now !== (string) $mark) {
+            mysqli_rollback($conn);
+            return 'changed';
+        }
+    }
+
     // Luôn xóa nội dung của ngày đó.
     foreach (['long_term_production_plans', 'long_term_production_tasks'] as $tbl) {
         db_query("DELETE FROM $tbl WHERE plan_date = '$ds'");
+    }
+    if ($mark !== null) {
+        mysqli_commit($conn);
+        if ($d >= date('Y-m-d')) return 'cleared';
     }
 
     // Card đầu (còn nhiều hơn 1 card): dời điểm bắt đầu (cố định) tới hôm sau.
@@ -627,6 +677,21 @@ function ltp_backup_ttl_set($code)
     return true;
 }
 
+/** Tên các món dự phòng sẽ bị xóa nếu đặt thời hạn $code. Mã sai -> rỗng. */
+function ltp_backup_expired_names($code)
+{
+    if (!in_array((string) $code, ['1w', '2w', '1m'], true)) return [];
+    $iv = ltp_backup_ttl_interval($code);
+    $rows = db_fetch_array(
+        "SELECT COALESCE(NULLIF(p.common_product_name, ''), p.product_name, CONCAT('#', b.product_id)) AS product_name
+         FROM long_term_production_backup b
+         LEFT JOIN products p ON p.id = b.product_id
+         WHERE b.created_at < DATE_SUB(NOW(), INTERVAL $iv)
+         ORDER BY b.sort_order ASC, b.id ASC"
+    ) ?: [];
+    return array_column($rows, 'product_name');
+}
+
 /** Xóa các dòng dự phòng đã quá hạn (created_at < now - TTL). Chạy mỗi lần mở trang. */
 function ltp_backup_purge_expired()
 {
@@ -634,11 +699,12 @@ function ltp_backup_purge_expired()
     db_query("DELETE FROM long_term_production_backup WHERE created_at < DATE_SUB(NOW(), INTERVAL $iv)");
 }
 
-/** Danh sách sản phẩm dự phòng (kèm tên sản phẩm, ngày tạo). */
+/** Danh sách sản phẩm dự phòng (kèm tên sản phẩm, ngày tạo, ngày sẽ tự xóa). */
 function ltp_get_backup_items()
 {
+    $iv = ltp_backup_ttl_interval(ltp_backup_ttl_get());
     return db_fetch_array(
-        "SELECT b.id, b.product_id, b.quantity, b.note, b.sort_order, b.created_at,
+        "SELECT b.id, b.product_id, b.quantity, b.note, b.sort_order, b.created_at, DATE(DATE_ADD(b.created_at, INTERVAL $iv)) AS expires_at,
                 COALESCE(NULLIF(p.common_product_name, ''), p.product_name) AS product_name,
                 p.unit
          FROM long_term_production_backup b
@@ -740,17 +806,26 @@ function ltp_task_reorder($ids)
  * Đưa 1 dòng dự phòng lên kế hoạch của 1 ngày: tạo bản ghi trong
  * long_term_production_plans rồi xóa khỏi dự phòng. Trả mảng item mới (để render),
  * hoặc null nếu thất bại.
+ * $merge (điện thoại): ngày đó đã có món này thì cộng số lượng vào, không thành hai dòng.
  */
-function ltp_backup_to_day($id, $plan_date)
+function ltp_backup_to_day($id, $plan_date, $merge = false)
 {
+    global $conn;
+    $d = ltp_norm_date($plan_date);
+    mysqli_begin_transaction($conn);
+    db_fetch_row("SELECT id FROM long_term_production_backup WHERE id = " . (int) $id . " FOR UPDATE");     // hai máy cùng xếp một món: máy sau thấy món đã đi rồi
     $row = ltp_backup_row($id);
-    $d   = ltp_norm_date($plan_date);
-    if (!$row || $d === '') return null;
+    if (!$row || $d === '') { mysqli_rollback($conn); return null; }
 
-    $new_id = ltp_add_product($d, (int) $row['product_id'], (float) $row['quantity']);
-    if ($new_id <= 0) return null;
+    $pid    = (int) $row['product_id'];
+    $qty    = (float) $row['quantity'];
+    $new_id = $merge ? ltp_day_product_rows($d)[$pid] ?? 0 : 0;
+    if ($new_id) db_query("UPDATE long_term_production_plans SET quantity = quantity + $qty WHERE id = $new_id");
+    else $new_id = ltp_add_product($d, $pid, $qty);
+    if ($new_id <= 0) { mysqli_rollback($conn); return null; }
 
     ltp_backup_delete((int) $row['id']);
+    mysqli_commit($conn);
     return [
         'id'           => $new_id,
         'product_id'   => (int) $row['product_id'],
@@ -763,19 +838,248 @@ function ltp_backup_to_day($id, $plan_date)
 /**
  * Tráo nội dung giữa 2 ngày (kéo card kiểu trello: NGÀY giữ nguyên, nội dung hoán đổi).
  * Dùng ngày sentinel '1000-01-01' để tránh đụng độ khi swap.
+ * $mark_a, $mark_b (điện thoại, xem ltp_day_mark): nội dung hai ngày lúc người dùng xem trước. Đã đổi từ lần gửi trước (mất câu
+ * trả lời) thì không đổi ngược lại; khác hẳn thì trả 'changed', chưa đổi gì.
  */
-function ltp_swap_days($date_a, $date_b)
+function ltp_swap_days($date_a, $date_b, $mark_a = null, $mark_b = null)
 {
+    global $conn;
     $a = ltp_norm_date($date_a);
     $b = ltp_norm_date($date_b);
     if ($a === '' || $b === '' || $a === $b) return false;
     $a = escape_string($a); $b = escape_string($b);
     $tmp = '1000-01-01';
 
+    mysqli_begin_transaction($conn);
+    if ($mark_a !== null && $mark_b !== null) {
+        $now = [ltp_day_mark($a), ltp_day_mark($b)];
+        $da_doi = $now === [(string) $mark_b, (string) $mark_a];
+        if ($da_doi || $now !== [(string) $mark_a, (string) $mark_b]) {
+            mysqli_rollback($conn);
+            return $da_doi ?: 'changed';
+        }
+    }
+
     foreach (['long_term_production_plans', 'long_term_production_tasks'] as $tbl) {
         db_query("UPDATE $tbl SET plan_date='$tmp' WHERE plan_date='$a'");
         db_query("UPDATE $tbl SET plan_date='$a'   WHERE plan_date='$b'");
         db_query("UPDATE $tbl SET plan_date='$b'   WHERE plan_date='$tmp'");
     }
+    mysqli_commit($conn);
     return true;
+}
+
+/* =====================================================================
+ *  BẢN ĐIỆN THOẠI (long_term_production_plan_mobile.js)
+ *  Mất mạng giữa chừng thì người dùng bấm lại, nên lệnh nào ở đây gửi hai lần cũng chỉ có tác dụng một lần.
+ * =====================================================================*/
+
+/** Điện thoại xếp được xa nhất ngần này ngày kể từ hôm nay: bảng ở máy tính tự dài ra tới ngày xa nhất còn món, chọn nhầm năm là ra cả trăm thẻ. */
+const LTP_MAX_AHEAD = 90;
+
+/** Dấu của một ngày = mã các dòng đang có ("p12,p15,t3"). Màn gửi dấu nó đang thấy, máy chủ so lại trước khi đổi hay xóa cả ngày. */
+function ltp_day_mark($date)
+{
+    $d    = escape_string(ltp_norm_date($date));
+    $mark = [];
+    foreach (['p' => 'long_term_production_plans', 't' => 'long_term_production_tasks'] as $k => $tbl) {
+        foreach (db_fetch_array("SELECT id FROM $tbl WHERE plan_date = '$d' ORDER BY id ASC FOR UPDATE") as $r) $mark[] = $k . $r['id'];
+    }
+    return implode(',', $mark);
+}
+
+/** Các món của một ngày: [product_id => mã dòng đầu tiên của món đó]. Khóa các dòng để hai máy cùng thêm không thành hai dòng một món. */
+function ltp_day_product_rows($date)
+{
+    $d    = escape_string(ltp_norm_date($date));
+    $rows = [];
+    foreach (db_fetch_array("SELECT id, product_id FROM long_term_production_plans WHERE plan_date = '$d' ORDER BY sort_order ASC, id ASC FOR UPDATE") as $r) {
+        $rows[(int) $r['product_id']] = $rows[(int) $r['product_id']] ?? (int) $r['id'];
+    }
+    return $rows;
+}
+
+/** Ngày $date có xếp món từ điện thoại được không. Trả câu báo, hoặc '' nếu được. */
+function ltp_day_blocked($date)
+{
+    $d = ltp_norm_date($date);
+    if ($d === '') return 'Ngày không hợp lệ.';
+    if ($d < ltp_board_start()) return 'Ngày ' . date('d/m', strtotime($d)) . ' đã cất vào Đã hoàn thành.';
+    if ($d > max(ltp_board_end(), date('Y-m-d', strtotime('+' . LTP_MAX_AHEAD . ' day')))) return 'Chỉ xếp được trong ' . LTP_MAX_AHEAD . ' ngày tới.';
+    return '';
+}
+
+/**
+ * Thêm nhiều món một lần vào một ngày ('' = dự phòng). Món nào nơi đó đã có thì bỏ qua.
+ *
+ * @param array $items [['product_id' => int, 'quantity' => số], ...]
+ * @return array ['ok' => bool, 'message' => câu báo lỗi] hoặc ['ok' => true, 'added' => số món, 'skipped' => [mã sản phẩm đã có sẵn]]
+ */
+function ltp_add_products($date, array $items)
+{
+    global $conn;
+    $fail = static fn($message) => ['ok' => false, 'message' => $message];
+
+    $clean = [];
+    foreach ($items as $it) {
+        $pid = (int) ($it['product_id'] ?? 0);
+        $raw = $it['quantity'] ?? null;
+        $qty = is_numeric($raw) ? round((float) $raw, 2) : -1;
+        if ($pid <= 0 || $qty < 0 || $qty > 9999999) return $fail('Có món chưa đúng số lượng.');
+        if ($date !== '' && $qty <= 0) return $fail('Có món chưa có số lượng.');
+        $clean[$pid] = $qty;
+    }
+    if (!$clean) return $fail('Chưa chọn món nào.');
+    if (count($clean) > 100) return $fail('Mỗi lần chỉ thêm được 100 món.');
+    $blocked = $date === '' ? '' : ltp_day_blocked($date);
+    if ($blocked !== '') return $fail($blocked);
+    if (db_num_rows('SELECT id FROM products WHERE id IN (' . implode(',', array_keys($clean)) . ')') < count($clean)) return $fail('Có sản phẩm không còn trong danh mục.');
+
+    mysqli_begin_transaction($conn);
+    if ($date === '') {
+        $have = array_flip(array_column(db_fetch_array('SELECT product_id FROM long_term_production_backup FOR UPDATE'), 'product_id'));
+    } else {
+        $have = ltp_day_product_rows($date);
+    }
+    $new = array_diff_key($clean, $have);
+    foreach ($new as $pid => $qty) {
+        if ($date === '') ltp_backup_add($pid, $qty);
+        else ltp_add_product($date, $pid, $qty);
+    }
+    mysqli_commit($conn);
+    return ['ok' => true, 'added' => count($new), 'skipped' => array_keys(array_intersect_key($clean, $have))];
+}
+
+/**
+ * Chuyển nhiều món, nhiều việc của ngày $from sang ngày $to ('' = cất món vào dự phòng, việc khác thì không cất được). Chỉ chuyển dòng còn nằm ở
+ * $from. Ngày tới đã có món đó thì cộng số lượng vào dòng cũ.
+ *
+ * @param int[] $product_rows mã dòng ở long_term_production_plans
+ * @param int[] $task_rows    mã dòng ở long_term_production_tasks
+ * @return array ['ok' => bool, 'message' => câu báo lỗi] hoặc ['ok' => true, 'moved' => số dòng đã rời $from]
+ */
+function ltp_move_items($from, $to, array $product_rows, array $task_rows)
+{
+    global $conn;
+    $f  = ltp_norm_date($from);
+    $t  = $to === '' ? '' : ltp_norm_date($to);
+    $in = static fn(array $ids) => implode(',', array_map('intval', $ids)) ?: '0';
+    if ($f === '' || $f === $t) return ['ok' => false, 'message' => 'Ngày không hợp lệ.'];
+    if ($to === '' && $task_rows) return ['ok' => false, 'message' => 'Việc khác không cất vào dự phòng được.'];
+    $blocked = $to === '' ? '' : ltp_day_blocked($to);
+    if ($blocked !== '') return ['ok' => false, 'message' => $blocked];
+
+    mysqli_begin_transaction($conn);
+    $rows = db_fetch_array(
+        "SELECT id, product_id, quantity FROM long_term_production_plans
+         WHERE plan_date = '$f' AND id IN ({$in($product_rows)}) ORDER BY sort_order ASC, id ASC FOR UPDATE"
+    );
+    $have = $t === '' ? [] : ltp_day_product_rows($t);
+    foreach ($rows as $r) {
+        $id = (int) $r['id'];
+        if ($t === '') {
+            ltp_backup_add($r['product_id'], $r['quantity']);
+            ltp_delete('product', $id);
+        } elseif (isset($have[$r['product_id']])) {
+            db_query('UPDATE long_term_production_plans SET quantity = quantity + ' . (float) $r['quantity'] . ' WHERE id = ' . $have[$r['product_id']]);
+            ltp_delete('product', $id);
+        } else {
+            ltp_move_item('product', $id, $t);
+            $have[$r['product_id']] = $id;
+        }
+    }
+    $tasks = db_fetch_array(
+        "SELECT id FROM long_term_production_tasks
+         WHERE plan_date = '$f' AND id IN ({$in($task_rows)}) ORDER BY sort_order ASC, id ASC FOR UPDATE"
+    );
+    foreach ($tasks as $r) ltp_move_item('task', $r['id'], $t);
+    mysqli_commit($conn);
+    return ['ok' => true, 'moved' => count($rows) + count($tasks)];
+}
+
+/**
+ * Cả màn trong một câu trả lời: kế hoạch từng ngày, định mức và tồn để tự tính thiếu, ngày đã xuất, kế hoạch hằng ngày đang chạy, dự phòng.
+ * Mở trang là dọn món dự phòng quá hạn, như ở máy tính.
+ */
+function ltp_phone_state()
+{
+    require_once __DIR__ . '/../../../libraries/ltp_share_notify.php';
+    ltp_backup_purge_expired();
+
+    $start = ltp_board_start();
+    $end   = ltp_board_end();
+    $pids  = [];
+    $item  = static function ($r) use (&$pids) {
+        $pids[] = (int) $r['product_id'];
+        return [
+            'id' => (int) $r['id'], 'pid' => (int) $r['product_id'], 'qty' => (float) $r['quantity'],
+            'name' => (string) ($r['product_name'] ?? '') ?: '#' . $r['product_id'], 'unit' => (string) ($r['unit'] ?? ''),
+        ];
+    };
+    $days = [];
+    foreach (ltp_items_by_date($start, $end) as $d => $rows) $days[$d]['items'] = array_map($item, $rows);
+    foreach (ltp_get_tasks_grouped($start, $end) as $d => $rows) {
+        $days[$d]['tasks'] = array_map(static fn($r) => ['id' => (int) $r['id'], 'content' => (string) $r['content']], $rows);
+    }
+
+    $ttl    = ltp_backup_ttl_get();
+    $backup = array_map(static fn($r) => $item($r) + [
+        'note'    => (string) $r['note'],
+        'created' => substr($r['created_at'], 0, 10),
+        'expires' => $r['expires_at'],
+    ], ltp_get_backup_items());
+    $expired = [];
+    foreach (['1w', '2w', '1m'] as $code) $expired[$code] = $code === $ttl ? [] : ltp_backup_expired_names($code);
+
+    $need    = ltp_material_needs($pids);
+    $shared  = db_fetch_array("SELECT plan_date, last_change_at FROM ltp_share_state WHERE shared_at IS NOT NULL AND plan_date >= '$start'");
+    $running = (int) (db_fetch_row('SELECT COUNT(*) AS n FROM production_plans')['n'] ?? 0);
+    $cfg     = ltpn_config();
+    $rings   = $cfg && $cfg['is_active'] && !($cfg['skip_sunday'] && (int) date('w') === 0);
+    return [
+        'today'   => date('Y-m-d'),
+        'start'   => $start,
+        'end'     => $end,
+        'max'     => max($end, date('Y-m-d', strtotime('+' . LTP_MAX_AHEAD . ' day'))),
+        'days'    => (object) $days,
+        'recipes' => (object) $need['recipes'],
+        'mats'    => (object) $need['materials'],
+        'shared'  => (object) array_column($shared, 'last_change_at', 'plan_date'),
+        'running' => $running ? ['date' => ltpn_current_plan_date(), 'n' => $running] : null,
+        'remind'  => $rings ? substr($cfg['remind_time'], 0, 5) : '',
+        'backup'  => $backup,
+        'ttl'     => $ttl,
+        'expired' => $expired,
+        'lastTask' => (int) (db_fetch_row('SELECT MAX(id) AS id FROM long_term_production_tasks')['id'] ?? 0),
+    ];
+}
+
+/** Danh mục cho ô tìm và màn tồn kho: mọi sản phẩm (kèm tồn, lần sản xuất gần nhất), mọi nguyên vật liệu kèm tồn. Màn tự xếp theo tên. */
+function ltp_phone_catalog()
+{
+    $products = db_fetch_array(
+        "SELECT p.id, p.product_code AS code, p.unit, COALESCE(fgi.quantity, 0) AS stock,
+                COALESCE(NULLIF(p.common_product_name, ''), p.product_name, CONCAT('#', p.id)) AS name, p.product_name AS full,
+                l.quantity AS last_qty, DATE(l.created_at) AS last_date
+         FROM products p
+         LEFT JOIN finished_goods_inventory fgi ON fgi.product_id = p.id
+         LEFT JOIN (SELECT product_id, SUBSTRING_INDEX(GROUP_CONCAT(id ORDER BY created_at DESC, id DESC), ',', 1) AS id
+                    FROM finished_product_production_data GROUP BY product_id) g ON g.product_id = p.id
+         LEFT JOIN finished_product_production_data l ON l.id = g.id"
+    );
+    $materials = db_fetch_array(
+        "SELECT mi.id, mi.unit, COALESCE(v.quantity, 0) AS stock, mi.material_name AS full,
+                COALESCE(NULLIF(mi.common_material_name, ''), mi.material_name, CONCAT('#', mi.id)) AS name
+         FROM material_information mi
+         LEFT JOIN material_inventory v ON v.material_id = mi.id"
+    );
+    return [
+        'products' => array_map(static fn($r) => [
+            'id' => (int) $r['id'], 'name' => $r['name'], 'full' => (string) $r['full'], 'code' => (string) $r['code'], 'unit' => (string) $r['unit'],
+            'stock' => (float) $r['stock'], 'last' => $r['last_qty'] === null ? null : (float) $r['last_qty'], 'date' => (string) $r['last_date'],
+        ], $products),
+        'materials' => array_map(static fn($r) => [
+            'id' => (int) $r['id'], 'name' => $r['name'], 'full' => (string) $r['full'], 'unit' => (string) $r['unit'], 'stock' => (float) $r['stock'],
+        ], $materials),
+    ];
 }

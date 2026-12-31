@@ -448,6 +448,11 @@ $om_today = 'Ngày ' . date('j') . ' tháng ' . date('m') . ' năm ' . date('Y')
     <script src="<?php echo asset_ver('public/js/order_material/order_material.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/shared/app_shell.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/shared/resizable_split.js'); ?>"></script>
+    <?php /* Bản điện thoại: khung dùng chung + màn này. Trên máy tính không hiện gì. */ ?>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_app.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_receipt.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_order.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/order_material/order_material_mobile.js'); ?>"></script>
 </body>
 
 </html>

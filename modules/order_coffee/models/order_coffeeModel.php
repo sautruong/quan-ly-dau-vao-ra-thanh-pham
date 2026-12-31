@@ -614,6 +614,10 @@ function oc_get_order($id)
     return $row ? oc_decode_order_row($row) : null;
 }
 
+/**
+ * $expected_value, $actual_value, $receipt_invoice_id: chỉ truyền khi phiếu nhập khớp đơn. Bấm tay "Đã nhận" / "Bỏ đã nhận" thì bỏ trống:
+ * tiền thực nhập và phiếu đã khớp giữ nguyên, bấm "Đã nhận" lại là có như cũ (nơi đọc chỉ dùng khi đơn đang "Đã nhận").
+ */
 function oc_set_received($id, $received, $expected_value = null, $actual_value = null, $receipt_invoice_id = null)
 {
     oc_ensure_tables();
@@ -623,13 +627,27 @@ function oc_set_received($id, $received, $expected_value = null, $actual_value =
     $data = [
         'received'    => $rc,
         'status'      => $rc ? 'received' : 'new',
-        'received_at' => $rc ? date('Y-m-d H:i:s') : null,
+        'received_at' => $rc ? db_fetch_row('SELECT NOW() AS t')['t'] : null,   // giờ của CSDL như created_at: date() của PHP theo php.ini, có máy lệch mấy tiếng
     ];
     if ($rc && $expected_value !== null) $data['expected_value'] = (float) $expected_value;
-    $data['actual_value'] = ($rc && $actual_value !== null) ? (float) $actual_value : null;
-    $data['receipt_invoice_id'] = ($rc && (int) $receipt_invoice_id > 0) ? (int) $receipt_invoice_id : null;
+    if ($rc && $actual_value !== null) $data['actual_value'] = (float) $actual_value;
+    if ($rc && (int) $receipt_invoice_id > 0) $data['receipt_invoice_id'] = (int) $receipt_invoice_id;
     db_update('oc_orders', $data, "id = $oid");
     return true;
+}
+
+/** Phiếu nhập bị xóa: đơn cà phê mà phiếu đó đã tự xác nhận "Đã nhận" trở lại chưa nhận, bỏ luôn tiền thực nhập của phiếu. Trả số đơn. */
+function oc_unreceive_by_invoice($invoice_id)
+{
+    oc_ensure_tables();
+    $iid = (int) $invoice_id;
+    if ($iid <= 0) return 0;
+    $rows = db_fetch_array("SELECT id FROM oc_orders WHERE receipt_invoice_id = $iid") ?: [];
+    foreach ($rows as $r) {
+        oc_set_received((int) $r['id'], false);
+        db_update('oc_orders', ['actual_value' => null, 'receipt_invoice_id' => null], 'id = ' . (int) $r['id']);
+    }
+    return count($rows);
 }
 
 /**
@@ -646,9 +664,9 @@ function oc_resync_received_order($invoice_id, array $product_lines)
     if ($iid <= 0) return [];
 
     $rows = db_fetch_array(
-        "SELECT id, groups, expected_value
+        "SELECT id, groups, expected_value, received
          FROM oc_orders
-         WHERE receipt_invoice_id = $iid AND received = 1 AND hidden = 0
+         WHERE receipt_invoice_id = $iid AND hidden = 0
            AND expected_value IS NOT NULL
          ORDER BY created_at ASC, id ASC"
     ) ?: [];
@@ -670,6 +688,7 @@ function oc_resync_received_order($invoice_id, array $product_lines)
         if ($actual <= 0) continue;
         $actual = round($actual, 2);
         db_update('oc_orders', ['actual_value' => $actual], 'id = ' . (int) $r['id']);
+        if (!(int) $r['received']) continue;       // đơn đang bỏ "Đã nhận": chỉ giữ số cho đúng, không báo
         $out[] = ['order_id' => (int) $r['id'], 'expected_value' => round((float) $r['expected_value'], 2), 'actual_value' => $actual];
     }
     return $out;
@@ -914,7 +933,7 @@ function oc_packaging_confirm($supplier_id, $packaging_id, $packaging_name)
         'confirm',
         'Xác nhận tồn',
         $qty,
-        date('Y-m-d'),
+        db_fetch_row('SELECT CURDATE() AS d')['d'],
         ['user_id' => function_exists('oc_current_user_id') ? oc_current_user_id() : 0]
     );
     return ['success' => true, 'qty' => $qty];

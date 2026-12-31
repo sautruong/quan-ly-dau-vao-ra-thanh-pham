@@ -30,6 +30,14 @@ function de_ctl_user()
     ];
 }
 
+/** Người này được cấp màn "Thảo luận" chưa (admin luôn có). */
+function de_ctl_has_screen($me)
+{
+    if ($me['is_admin'] || !function_exists('permission_find_view')) return true;
+    $view = permission_find_view('daily_events', 'daily_events', 'daily_events');
+    return !$view || permission_user_has_view($me['id'], (int) $view['id']);
+}
+
 /* ============================================================
  *  Page — "Thảo luận" (Tường kiểu Facebook). Xem libraries/daily_events_wall.php.
  * ============================================================ */
@@ -42,12 +50,18 @@ function daily_eventsAction()
     $me = array_merge($me, dew_user_brief($me['id'])); // + fullname/avatar cho JS (ô soạn bài, bình luận)
     // ?post=ID -> mở từ link trong chuông (gắn thẻ), kể cả bài chưa ghim vào tường.
     $post_param = (int) ($_GET['post'] ?? 0);
-    $feed = dew_post_list($me['id'], 1, '', $me['is_admin']);
+    // Người được gắn thẻ mà chưa được cấp màn này: permission_guard() cho vào đúng bài đó.
+    // Không đưa tường cho họ, view chỉ hiện một bài (xem + bình luận).
+    $only_post = !de_ctl_has_screen($me);
+    $feed = $only_post
+        ? ['rows' => [], 'total' => 0, 'page' => 1, 'per_page' => DEW_PAGE_SIZE]
+        : dew_post_list($me['id'], 1, '', $me['is_admin']);
     $permalink = $post_param > 0 ? dew_post_get_single($post_param, $me['id'], $me['is_admin']) : null;
     load_view('daily_events', [
         'me'        => $me,
         'feed'      => $feed,
         'permalink' => $permalink,
+        'only_post' => $only_post,
     ]);
 }
 
@@ -181,6 +195,14 @@ function wall_post_listAction()
     $hashtag = (string) ($_POST['hashtag'] ?? '');
     $keyword = (string) ($_POST['keyword'] ?? '');
     de_json(['success' => true] + dew_post_list($me['id'], $page, $hashtag, $me['is_admin'], $keyword));
+}
+
+/** Mục "Gắn thẻ bạn" trên điện thoại: bài gắn thẻ mình mà chưa gắn vào tường (chỉ đọc). */
+function wall_tagged_listAction()
+{
+    $me = de_ctl_user();
+    $page = max(1, (int) ($_POST['page'] ?? 1));
+    de_json(['success' => true] + dew_tagged_list($me['id'], $page, $me['is_admin']));
 }
 
 /** Poll realtime: đồng bộ cảm xúc/bình luận cho các bài đang hiển thị trên máy client. */

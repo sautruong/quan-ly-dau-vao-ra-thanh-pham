@@ -91,6 +91,7 @@ $pn_json_flags = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX
         window.PN_CONFIG = {
             baseUrl: '?mod=production_norm&controllers=production_norm&action=',
             canEdit: <?php echo $pn_can_edit ? 'true' : 'false'; ?>,
+            formulaUrl: <?php echo json_encode($pn_formula_url, $pn_json_flags); ?>,
             products: <?php echo json_encode($pn_products, $pn_json_flags); ?>,
             company: <?php echo json_encode($pn_company, $pn_json_flags); ?>
         };
@@ -100,6 +101,10 @@ $pn_json_flags = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX
     <script src="<?php echo asset_ver('public/js/production_norm/production_norm.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/shared/check_database.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/shared/app_shell.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_app.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_receipt.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/admin_factory/catalog_mobile.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/production_norm/production_norm_mobile.js'); ?>"></script>
 </body>
 
 </html>

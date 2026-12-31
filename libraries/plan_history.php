@@ -156,7 +156,7 @@ if (!function_exists('phs_ensure_table')) {
     /**
      * Cất (hoặc cập nhật) bản lưu của $planDate từ kế hoạch hiện hành.
      *
-     * $source: 'publish' (đổ từ dài ngày — nút XUẤT KH / công bố) | 'auto' (lịch 16:50) |
+     * $source: 'publish' (đổ từ dài ngày — nút XUẤT KH / công bố) | 'auto' (lịch 16:50, đã bỏ 30/12/2026, còn ở bản lưu cũ) |
      *          'edit' (điều chỉnh trên trang hằng ngày) | 'init' (lần đầu thấy kế hoạch đang chạy).
      * Trả true nếu đã ghi, false nếu bỏ qua/lỗi (không bao giờ ném lỗi ra ngoài).
      */
@@ -261,6 +261,22 @@ if (!function_exists('phs_ensure_table')) {
             'source'         => (string) $r['last_source'],
             'save_count'     => (int) $r['save_count'],
         ];
+    }
+
+    /**
+     * Kế hoạch của ngày này có chỗ sửa mà nhân viên CHƯA nhận chuông? (lần cất cuối là "điều chỉnh" và mới hơn lần đẩy chuông gần nhất).
+     * Điện thoại cần biết từ máy chủ: trình duyệt hay tự bỏ trang nền, mở lại thì cờ "có thay đổi" ở trang đã mất.
+     */
+    function phs_has_unsent_edit($planDate)
+    {
+        $d = phs_norm_date($planDate);
+        if ($d === '') return false;
+        phs_ensure_table();
+        ltpn_ensure_tables();
+        return (bool) phs_rows("SELECT 1 AS x FROM production_plan_history h
+                                LEFT JOIN ltp_share_state s ON s.plan_date = h.plan_date
+                                WHERE h.plan_date = '" . escape_string($d) . "' AND h.last_source = 'edit'
+                                  AND (s.notified_users_at IS NULL OR h.last_saved_at > s.notified_users_at) LIMIT 1");
     }
 
     /** Các ngày CÓ bản lưu trong khoảng [from, to] → map 'Y-m-d' => ['items'=>n, 'tasks'=>n]. */

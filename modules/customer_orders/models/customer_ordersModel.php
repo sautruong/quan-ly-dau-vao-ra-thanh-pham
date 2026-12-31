@@ -158,8 +158,8 @@ function co_date_cond($col, $from, $to)
  * $customer_id: -1 = không thấy gì | 0 = tất cả (chỉ admin) | >0 = đúng 1 khách.
  *
  * "Giá trị hàng hóa" của nhánh phiếu xuất phải lấy SUM(stock_exports.total_amount) và LOẠI
- * dòng marker thiếu tồn; KHÔNG dùng cột goods_value làm tiền vì nó lưu theo TRIỆU và đã làm
- * tròn 2 số lẻ — chỉ dùng làm phương án dự phòng khi subquery trả NULL.
+ * dòng marker thiếu tồn; KHÔNG dùng cột goods_value làm tiền vì phiếu ghi trước bản sửa 29/12/2026 lưu
+ * theo TRIỆU và đã làm tròn 2 số lẻ — chỉ dùng làm phương án dự phòng khi subquery trả NULL (số dưới 1.000 là TRIỆU).
  */
 function co_get_orders($from = '', $to = '', $customer_id = 0)
 {
@@ -201,7 +201,7 @@ function co_get_orders($from = '', $to = '', $customer_id = 0)
                            AND e.created_at  = s.created_at
                            AND e.type_export = 'sales_issue'
                            AND e.interpretation <> '{$shortage}'),
-                        s.goods_value * 1000000
+                        IF(s.goods_value < 1000, s.goods_value * 1000000, s.goods_value)
                     ) AS value, s.created_at,
                     c.name AS customer_name, c.short_name AS customer_short_name,
                     c.secondary_color AS customer_color,

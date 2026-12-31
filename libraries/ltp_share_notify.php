@@ -10,18 +10,16 @@
  *   3. Admin bổ sung/đổi kế hoạch rồi công bố lại → đẩy chuông lại "kế hoạch đã thay đổi".
  *
  * ==============================================================================
- * "SHARE" LÀ GÌ — và vì sao gộp với auto-export 16:50
+ * "SHARE" LÀ GÌ
  * ==============================================================================
  * "Công bố/Share" = đưa kế hoạch của một ngày thành "Kế hoạch sản xuất hằng ngày" ĐANG CHẠY
- * (ghi vào production_plans/additional_tasks). Có đúng HAI đường tới trạng thái đó, cả hai đều
- * móc vào ltpn_mark_and_notify():
- *    · Tay : nút "XUẤT KH" trên card long_term_production_plan → save_planAction().
- *    · Tự động : lịch 16:50 (libraries/plan_auto_export.php) → plan_auto_export_runAction().
- * Nhờ gộp ở một điểm móc, auto 16:50 chạy xong CŨNG tự bắn chuông cho user; lời nhắc 17:00 chỉ
- * nổ khi tới giờ mà kế hoạch ngày mai VẪN chưa được công bố bằng bất kỳ đường nào.
+ * (ghi vào production_plans/additional_tasks): nút "XUẤT KH" trên long_term_production_plan
+ * → export_plan_by_dateAction(), hoặc save_planAction(). Mọi đường đều móc vào ltpn_mark_and_notify().
+ * Lịch tự xuất + tự gửi ảnh lúc 16:50 đã BỎ (chủ chốt 30/12/2026): qua giờ mà chưa công bố thì lời nhắc
+ * 17:00 dưới đây báo chuông cho admin, admin tự bấm "XUẤT KH".
  *
  * ==============================================================================
- * VÌ SAO KHÔNG CẦN POLLER RIÊNG (giống production_reminder / plan_auto_export)
+ * VÌ SAO KHÔNG CẦN POLLER RIÊNG (giống production_reminder)
  * ==============================================================================
  * Lời nhắc 17:00 thuần server (đọc DB + tạo thông báo), nên ltpn_reminder_sweep() được gọi ĐI NHỜ
  * trong endpoint poll toàn cục report/auto_report_due_check — endpoint đó đã được poller
@@ -32,7 +30,7 @@
  * Prefix ltpn_* (KHÔNG dùng ltp_* vì production_staffModel.php đã giữ prefix đó). Bảng tự tạo.
  */
 
-// Mọi so sánh giờ/ngày theo giờ VN (giống notifications.php / plan_auto_export.php).
+// Mọi so sánh giờ/ngày theo giờ VN (giống notifications.php).
 if (date_default_timezone_get() !== 'Asia/Ho_Chi_Minh') {
     date_default_timezone_set('Asia/Ho_Chi_Minh');
 }
@@ -62,8 +60,7 @@ if (!function_exists('ltpn_ensure_tables')) {
         $done = true;
 
         /* Sự thật về "đã công bố kế hoạch cho ngày nào" — 1 dòng / plan_date.
-           Độc lập với plan_auto_export (lịch auto chỉ tồn tại khi admin bật), vì công bố tay phải
-           ghi nhận được kể cả khi chưa cấu hình lịch nào. */
+           Lời nhắc 17:00 dựa vào bảng này để biết có phải nhắc không. */
         db_query("CREATE TABLE IF NOT EXISTS ltp_share_state (
             plan_date          DATE NOT NULL,
             shared_at          DATETIME DEFAULT NULL,
@@ -242,7 +239,7 @@ if (!function_exists('ltpn_ensure_tables')) {
         if ((string) $cfg['last_reminded_date'] === ltpn_today()) return;          // mỗi ngày đúng 1 lần
         if (time() < strtotime(ltpn_today() . ' ' . $cfg['remind_time'])) return;  // chưa tới giờ
 
-        // Đã công bố KH ngày mai (bằng tay hoặc auto 16:50) → không nhắc, và chốt luôn để các nhịp
+        // Đã công bố KH ngày mai → không nhắc, và chốt luôn để các nhịp
         // poll sau trong buổi tối không phải kiểm lại.
         if (ltpn_is_shared(ltpn_tomorrow())) {
             db_update('ltp_share_reminder_configs',

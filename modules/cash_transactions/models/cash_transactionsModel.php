@@ -62,14 +62,33 @@ function ct_format_history_row($r, $pr_map = null, $photo_map = null)
     ];
 }
 
-/** Lấy lịch sử thu chi (mới → cũ), tối đa $limit dòng (JS phân trang 5/trang). */
-function ct_get_history($limit = 100)
+/** Điều kiện SQL lấy phiếu trong khoảng ngày. $from, $to: 'YYYY-MM-DD'; bỏ trống hoặc sai dạng = không chặn đầu đó. */
+function ct_date_where($from, $to)
+{
+    $ok = static fn($d) => (bool) preg_match('/^\d{4}-\d{2}-\d{2}$/D', (string) $d);
+    $w  = [];
+    if ($ok($from)) $w[] = "created_at >= '{$from} 00:00:00'";
+    if ($ok($to))   $w[] = "created_at <= '{$to} 23:59:59'";
+    return $w ? implode(' AND ', $w) : '1';
+}
+
+/** Số phiếu thu chi trong khoảng ngày (xem ct_date_where). */
+function ct_count_history($from, $to)
+{
+    $row = db_fetch_row('SELECT COUNT(*) AS n FROM cash_transactions WHERE ' . ct_date_where($from, $to));
+    return (int) ($row['n'] ?? 0);
+}
+
+/** Lấy lịch sử thu chi (mới → cũ), tối đa $limit dòng (JS phân trang 5/trang). Có $from / $to thì chỉ lấy trong khoảng ngày đó. */
+function ct_get_history($limit = 100, $from = '', $to = '')
 {
     $limit = (int) $limit;
     if ($limit <= 0) $limit = 100;
+    $where = ct_date_where($from, $to);
     $rows = db_fetch_array("SELECT id, description, transaction_type, account_name,
                                    account_number, amount, created_at
                             FROM cash_transactions
+                            WHERE $where
                             ORDER BY created_at DESC, id DESC
                             LIMIT $limit") ?: [];
     require_once __DIR__ . '/../../../libraries/purchase_request.php';

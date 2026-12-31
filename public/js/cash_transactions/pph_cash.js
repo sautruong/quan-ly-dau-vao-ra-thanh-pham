@@ -28,7 +28,7 @@
             opt.headers = { 'Content-Type': 'application/x-www-form-urlencoded' };
         }
         return fetch(CFG.baseUrl + action, opt).then(function (r) { return r.json(); }).catch(function () {
-            return { ok: false, message: 'Mất kết nối hoặc phiên đăng nhập đã hết — hãy tải lại trang.' };
+            return { ok: false, offline: true, message: 'Mất kết nối hoặc phiên đăng nhập đã hết — hãy tải lại trang.' };
         });
     }
 
@@ -52,19 +52,15 @@
         return fd;
     }
 
-    /** Tải các ảnh đang chờ trong form lên cho khoản thu chi $cashId. KHÔNG bao giờ reject: lỗi chỉ báo, phiếu thu chi đã ghi rồi. */
+    /** Tải các ảnh đang chờ trong form lên cho khoản thu chi cashId. KHÔNG bao giờ reject. Chưa lên được thì trả { ok: false, message }, ảnh vẫn nằm trong ô để gửi lại. */
     function upload(cashId) {
         if (!dz || !dz.count() || !cashId) return Promise.resolve(null);
         return Promise.all(dz.getFiles().map(T.downscale)).then(function (files) {
             return post('photos_upload', filesToFormData(cashId, files), true);
-        }).then(function (res) {
-            if (res && res.ok) {
-                dz.clear();
-                if (res.errors && res.errors.length) T.toast('Có ảnh bị bỏ qua: ' + res.errors.join('; '), 'warn', 5000);
-            } else {
-                T.toast('Phiếu đã ghi nhưng tải ảnh lỗi: ' + ((res && res.message) || 'không rõ'), 'err', 6000);
-            }
-            return res;
+        }).catch(function () { return null; }).then(function (res) {
+            if (res && res.ok) dz.clear();
+            if (res && res.offline) res.message = 'mất kết nối, hoặc phiên đăng nhập đã hết.';      // tải lại trang lúc này là mất ảnh đang chờ
+            return res || { ok: false, message: 'không đọc được ảnh.' };
         });
     }
 
@@ -274,6 +270,8 @@
         hasStaged: function () { return !!(dz && dz.count() > 0); },
         upload: upload,
         clear: function () { if (dz) dz.clear(); },
+        /** Lấy các ảnh đang chờ ra khỏi ô tải (bản điện thoại nhận phiếu đang nhập khi xoay máy). */
+        take: function () { var ds = dz ? dz.getFiles() : []; if (dz) dz.clear(); return ds; },
         cellHtml: cellHtml
     };
 })();

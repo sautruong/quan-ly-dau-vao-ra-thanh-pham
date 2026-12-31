@@ -12,12 +12,16 @@
     var materials = [];         // NVL của NCC đang chọn
     var matPage = 1;            // trang hiện tại bảng NVL
     var matPageSize = 10;       // số dòng / trang (mặc định 10)
-    var docItems = [];          // [{ material_id, name, unit, qty, origUnit }] trong phiếu
+    var hiddenList = [];        // NVL đang "tạm ẩn" của NCC đang chọn
+    var matLoad = null;         // lượt tải danh sách NVL của NCC đang chọn (Promise); null = chưa tải hoặc tải hỏng
+    // Dòng trên phiếu: { material_id, name, unit, qty, origUnit, per }. Đặt theo đơn vị khác đơn vị kho thì per = 1 đơn vị đó bằng bao nhiêu đơn vị kho (1 bao = 25 kg).
+    var docItems = [];
     var convertItem = null;     // dòng đang quy đổi đơn vị
     var analysis = null;        // dữ liệu modal phân tích đang mở
     var supList = [];           // dropdown NCC hiện tại
     var supActive = -1;         // chỉ số đang highlight trong dropdown
     var editingOrderId = 0;     // id đơn đang "Sửa đơn" (0 = phiếu hiện tại là đơn MỚI)
+    var held = null;            // điện thoại đang sửa đơn đã lưu: đơn soạn dở cất ở đây, bản nhớ trong máy không bị ghi đè
 
     /* ---------- DOM ---------- */
     var $ = function (id) { return document.getElementById(id); };
@@ -30,12 +34,16 @@
     var matPrev = $('om-mat-prev'), matNext = $('om-mat-next'), matPageInfo = $('om-mat-pageinfo');
     var saveOrderBtn = $('om-btn-save-order'), saveOrderBtnDefaultHtml = saveOrderBtn.innerHTML;
 
-    /** Đổi nhãn nút "Lưu đơn" <-> "Cập nhật đơn" theo trạng thái đang sửa 1 đơn đã lưu hay không. */
-    function updateSaveBtnUI() {
-        if (editingOrderId) {
+    /** id = đơn đã lưu đang sửa, 0 = phiếu là đơn MỚI. Đổi luôn nhãn nút "Lưu đơn" <-> "Cập nhật đơn".
+     *  Nhớ qua lần tải lại trang như phiếu đang soạn, kẻo bấm Lưu thì thành đơn thứ hai. */
+    function setEditing(id) {
+        editingOrderId = id;
+        if (!held) try { localStorage.setItem(LS_EDITING_KEY, id); } catch (e) { }
+        if (id) {
             saveOrderBtn.innerHTML = '<i class="fa-solid fa-pen-to-square"></i> Cập nhật đơn';
             saveOrderBtn.classList.add('is-editing');
         } else {
+            held = null;
             saveOrderBtn.innerHTML = saveOrderBtnDefaultHtml;
             saveOrderBtn.classList.remove('is-editing');
         }
@@ -70,12 +78,23 @@
         return v.toLocaleString('vi-VN', { maximumFractionDigits: dec });
     }
     function money(n) { return Math.round(Number(n) || 0).toLocaleString('en-US') + ' đ'; }
-    function parseNum(s) { var v = parseFloat(String(s).replace(/\./g, '').replace(',', '.')); return isFinite(v) ? v : 0; }
+    /** Đọc số người dùng gõ: "12,5" và "12.5" là 12,5 · "1.250" và "1.250,5" có chấm hàng nghìn. Không đọc được -> 0. */
+    function parseNum(s) {
+        var t = (/^-?[\d.,]+/.exec(String(s == null ? '' : s).replace(/\s/g, '')) || [''])[0];
+        var comma = t.lastIndexOf(','), dot = t.lastIndexOf('.');
+        if (comma >= 0 && dot >= 0) t = comma > dot ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
+        else if (comma >= 0) t = t.indexOf(',') === comma ? t.replace(',', '.') : t.replace(/,/g, '');
+        else if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
+        var v = parseFloat(t);
+        return isFinite(v) ? v : 0;
+    }
 
     /* ---------- Ghi nhớ NCC đang chọn + phiếu đang soạn qua reload (localStorage) ---------- */
     var LS_SUPPLIER_KEY = 'om_selected_supplier';
     var LS_DOC_ITEMS_KEY = 'om_doc_items';
+    var LS_EDITING_KEY = 'om_editing_order';
     function saveSupplier(s) {
+        if (held) return;
         try {
             if (s && s.supplier_name) localStorage.setItem(LS_SUPPLIER_KEY, JSON.stringify({ id: s.id, supplier_name: s.supplier_name }));
             else localStorage.removeItem(LS_SUPPLIER_KEY);
@@ -88,7 +107,7 @@
         } catch (e) { return null; }
     }
     function clearSupplierStorage() { try { localStorage.removeItem(LS_SUPPLIER_KEY); } catch (e) { } }
-    function saveDocItems() { try { localStorage.setItem(LS_DOC_ITEMS_KEY, JSON.stringify(docItems)); } catch (e) { } }
+    function saveDocItems() { if (!held) try { localStorage.setItem(LS_DOC_ITEMS_KEY, JSON.stringify(docItems)); } catch (e) { } }
     function loadDocItems() {
         try {
             var arr = JSON.parse(localStorage.getItem(LS_DOC_ITEMS_KEY) || '[]');
@@ -216,6 +235,8 @@
     function resetSupplierSelection() {
         supplier = null;
         materials = [];
+        hiddenList = [];
+        matLoad = null;
         matPage = 1;
         btnMin.disabled = true;
         btnSupInfo.disabled = true;
@@ -224,8 +245,9 @@
         faqBody.innerHTML = '<div class="om-faq-empty">Chọn nhà cung cấp để xem các nguyên vật liệu nên đặt.</div>';
         hiddenBody.innerHTML = '<div class="om-faq-empty">Chọn nhà cung cấp để xem các thành phần đang tạm ẩn.</div>';
         clearSupplierStorage();
-        // Đổi NCC -> phiếu đang soạn (KHỐI 2) cũng thuộc về NCC cũ -> reset luôn.
+        // Đổi NCC -> phiếu đang soạn (KHỐI 2) cũng thuộc về NCC cũ -> reset luôn. Đang sửa đơn đã lưu thì thôi sửa: đơn đó giữ nguyên.
         docItems = [];
+        setEditing(0);
         docSupplier.textContent = OM_DOC_SUPPLIER_PLACEHOLDER;
         renderDoc();
     }
@@ -273,33 +295,37 @@
             return;
         }
         if (supplier) resetSupplierSelection();
-        selectSupplier(s);
+        setSupplier(s);
+        closeSupDrop();
+        loadMaterials();
     }
 
-    function selectSupplier(s) {
+    /** Đặt NCC cho cả 2 khối (chưa tải danh sách NVL). */
+    function setSupplier(s) {
         supplier = s;
-        supInput.value = s.supplier_name;
-        closeSupDrop();
-        docSupplier.textContent = s.supplier_name;
+        supInput.value = s.supplier_name || '';
+        docSupplier.textContent = s.supplier_name || '';
         btnMin.disabled = false;
         btnSupInfo.disabled = false;
         saveSupplier(s);
-        loadMaterials();
     }
 
     /* =====================================================================
      *  KHỐI 1 — Danh sách NVL của NCC
      * ===================================================================== */
     function loadMaterials() {
-        if (!supplier) return;
+        if (!supplier) return Promise.resolve();
+        var s = supplier;
         matPage = 1;
         matTbody.innerHTML = '<tr class="om-mat-empty"><td colspan="4">Đang tải...</td></tr>';
-        post('supplier_materials', { supplier_id: supplier.id }).then(function (res) {
+        var p = matLoad = Promise.all([post('supplier_materials', { supplier_id: s.id }).then(function (res) {
+            if (s !== supplier) return;     // đã đổi NCC: danh sách của NCC cũ về trễ thì bỏ
             materials = (res && res.data) || [];
             renderMaterials();
             renderFaq();
-        });
-        loadHidden();
+        }), loadHidden()]);
+        p.catch(function () { if (p === matLoad) matLoad = null; });
+        return p;
     }
 
     function renderMaterials() {
@@ -400,28 +426,36 @@
      * ===================================================================== */
     var hiddenBody = $('om-hidden-body');
 
+    function yes() { return true; }     // đã ghi xong; danh sách tải lại bị rớt mạng thì lần mở sau tải tiếp
     function hideMaterial(m) {
         if (!supplier) return;
-        post('hide_material', { material_id: m.id, supplier_id: supplier.id }).then(function (res) {
-            if (!res || !res.success) return;
+        return post('hide_material', { material_id: m.id, supplier_id: supplier.id }).then(function (res) {
+            if (!res || !res.success) return false;
             materials = materials.filter(function (x) { return x.id !== m.id; });
             renderMaterials();
             renderFaq();
-            loadHidden();
+            return loadHidden().then(yes, yes);
+        });
+    }
+    function unhideMaterial(mid) {
+        if (!supplier) return;
+        return post('unhide_material', { material_id: mid, supplier_id: supplier.id }).then(function (res) {
+            if (!res || !res.success) return false;
+            // tải lại danh sách + FAQ + "Thành phần tạm ẩn" (loadHidden() bên trong)
+            return loadMaterials().then(yes, yes);
         });
     }
 
     function loadHidden() {
-        if (!supplier) {
-            hiddenBody.innerHTML = '<div class="om-faq-empty">Chọn nhà cung cấp để xem các thành phần đang tạm ẩn.</div>';
-            return;
-        }
-        post('hidden_materials', { supplier_id: supplier.id }).then(function (res) {
-            renderHidden((res && res.data) || []);
+        var s = supplier;
+        if (!s) return Promise.resolve();
+        return post('hidden_materials', { supplier_id: s.id }).then(function (res) {
+            if (s === supplier) renderHidden((res && res.data) || []);
         });
     }
 
     function renderHidden(list) {
+        hiddenList = list;
         if (!list.length) {
             hiddenBody.innerHTML = '<div class="om-faq-empty">Chưa ẩn thành phần nào của nhà cung cấp này.</div>';
             return;
@@ -436,14 +470,7 @@
         });
         hiddenBody.innerHTML = html;
         Array.prototype.forEach.call(hiddenBody.querySelectorAll('.om-hidden-restore'), function (b) {
-            b.addEventListener('click', function () {
-                if (!supplier) return;
-                var mid = parseInt(b.getAttribute('data-mid'), 10);
-                post('unhide_material', { material_id: mid, supplier_id: supplier.id }).then(function (res) {
-                    if (!res || !res.success) return;
-                    loadMaterials(); // tải lại danh sách + FAQ + "Thành phần tạm ẩn" (loadHidden() bên trong)
-                });
-            });
+            b.addEventListener('click', function () { unhideMaterial(parseInt(b.getAttribute('data-mid'), 10)); });
         });
     }
 
@@ -497,28 +524,34 @@
             && !e.target.closest('#om-cal-menu') && !e.target.closest('.om-faq-cal')) closeCalMenu();
     });
 
-    function scheduleOrderReminder(m, amount, unit, fromBtn) {
+    function pad2(n) { return ('0' + n).slice(-2); }
+    /** Ngày nhắc 'YYYY-MM-DD' tính từ hôm nay. */
+    function reminderDate(amount, unit) {
         var target = new Date();
         if (unit === 'month') target.setMonth(target.getMonth() + amount);
         else target.setDate(target.getDate() + amount);
-        var pad2 = function (n) { return ('0' + n).slice(-2); };
-        var dateStr = target.getFullYear() + '-' + pad2(target.getMonth() + 1) + '-' + pad2(target.getDate());
+        return target.getFullYear() + '-' + pad2(target.getMonth() + 1) + '-' + pad2(target.getDate());
+    }
+    /** Thêm lời nhắc "Order {tên}" vào lịch của người đang dùng. Trả Promise<{ content, date, dup: ngày đó đã có lời nhắc y vậy, ok }>. */
+    function addReminder(m, amount, unit) {
         var now = new Date();
-        var timeStr = pad2(now.getHours()) + ':' + pad2(now.getMinutes());
-        var content = 'Order ' + (m.common_name || m.display_name);
-
-        // Nhận diện trùng: nếu ngày đó đã có lời nhắc cùng nội dung -> không thêm nữa.
-        postHome('evcalDay', { date: dateStr }).then(function (res) {
-            var existed = (res && res.data) || [];
-            var dup = existed.some(function (ev) {
-                return String(ev.content || '').trim().toLowerCase() === content.trim().toLowerCase();
+        var r = { content: 'Order ' + (m.common_name || m.display_name), date: reminderDate(amount, unit), dup: false, ok: false };
+        return postHome('evcalDay', { date: r.date }).then(function (res) {
+            r.dup = ((res && res.data) || []).some(function (ev) {
+                return String(ev.content || '').trim().toLowerCase() === r.content.trim().toLowerCase();
             });
-            if (dup) { alert('Lời nhắc "' + content + '" đã có trong ngày ' + dateStr + ' — không thêm trùng.'); return; }
-
-            postHome('evcalCreate', { date: dateStr, time: timeStr, content: content }).then(function (res2) {
-                if (!res2 || !res2.ok) { alert('Không thêm được lời nhắc lịch.'); return; }
-                flyToHeaderCalendar(fromBtn);
+            if (r.dup) return r;
+            return postHome('evcalCreate', { date: r.date, time: pad2(now.getHours()) + ':' + pad2(now.getMinutes()), content: r.content }).then(function (res2) {
+                r.ok = !!(res2 && res2.ok);
+                return r;
             });
+        });
+    }
+    function scheduleOrderReminder(m, amount, unit, fromBtn) {
+        addReminder(m, amount, unit).then(function (r) {
+            if (r.dup) alert('Lời nhắc "' + r.content + '" đã có trong ngày ' + r.date + ' — không thêm trùng.');
+            else if (!r.ok) alert('Không thêm được lời nhắc lịch.');
+            else flyToHeaderCalendar(fromBtn);
         });
     }
     function postHome(action, data) {
@@ -568,39 +601,46 @@
 
     function renderAnalysis(d) {
         $('om-an-name').textContent = d.display_name;
+        $('om-an-summary').innerHTML = summaryHtml(d);
+        $('om-an-products').innerHTML = productsHtml(d);
+    }
+    function summaryHtml(d) {
         var u = d.unit || '';
         var imp = d.last_import
             ? (formatDate(d.last_import.date) + ' — ' + num(d.last_import.qty, 2) + ' ' + u)
             : 'Chưa có';
-        $('om-an-summary').innerHTML =
-            card('Tồn hiện tại', num(d.stock, 2) + ' ' + u, 'stock')
+        return card('Tồn hiện tại', num(d.stock, 2) + ' ' + u, 'stock')
             + card('ĐM dùng 1 tháng', num(d.use_1m, 2) + ' ' + u, 'use')
             + card('ĐM dùng 3 tháng', num(d.use_3m, 2) + ' ' + u, 'use')
             + card('ĐM dùng 6 tháng', num(d.use_6m, 2) + ' ' + u, 'use')
             + card('Lần nhập kho gần đây', imp, 'import');
-
-        // Sắp xếp theo xuất 6 tháng: nhiều nhất xếp đầu tiên.
-        var prods = (d.products || []).slice().sort(function (a, b) {
+    }
+    /** Sản phẩm dùng NVL này, xuất nhiều nhất trong 6 tháng xếp đầu tiên. */
+    function sortedProducts(d) {
+        return (d.products || []).slice().sort(function (a, b) {
             return (b.sale_6m || 0) - (a.sale_6m || 0);
         });
-
+    }
+    function productsHtml(d) {
+        var u = d.unit || '';
+        var prods = sortedProducts(d);
         var ph = '';
         if (!prods.length) {
             ph = '<div class="om-faq-empty">Chưa có sản phẩm nào dùng nguyên vật liệu này.</div>';
         } else {
             prods.forEach(function (p) {
-                // SL sản xuất tối đa = tồn NVL hiện tại / định mức 1 SP (làm tròn xuống — không thể
+                // SL sản xuất tối đa = tồn NVL hiện tại / định mức 1 SP theo công thức (làm tròn xuống — không thể
                 // sản xuất phần lẻ). Bỏ qua khi định mức = 0 (tránh chia cho 0 / vô nghĩa).
-                var norm = Number(p.norm) || 0;
-                var maxProduce = norm > 0 ? Math.floor((Number(d.stock) || 0) / norm) : null;
+                var norm = Number(p.bom_norm) || 0;
+                var maxProduce = maxOutput(Math.max(0, d.stock), norm);
                 var maxHtml = maxProduce !== null
                     ? ' - Sản xuất tối đa: <span class="om-an-prod-max">' + num(maxProduce, 0) + ' ' + esc(p.unit || '') + '</span>'
                     : '';
                 ph += '<div class="om-an-prod">'
                     + '<div class="om-an-prod-name">' + esc(p.name) + maxHtml + '</div>'
                     + '<div class="om-an-prod-grid">'
-                    + cell('ĐM', num(p.norm, 3) + ' ' + u)
-                    + cell('Thành phẩm', num(p.produced, 0) + ' ' + esc(p.unit || ''))
+                    + cell('Định mức 1 ' + (p.unit || 'sản phẩm'), num(norm, 6) + ' ' + u)
+                    + cell('Mẻ gần nhất', num(p.produced, 0) + ' ' + esc(p.unit || ''))
                     + cell('Tồn hiện tại', num(p.stock, 0) + ' ' + esc(p.unit || ''))
                     + cell('Xuất 1 tháng', num(p.sale_1m, 0), 'out')
                     + cell('Xuất 3 tháng', num(p.sale_3m, 0), 'out')
@@ -608,7 +648,11 @@
                     + '</div></div>';
             });
         }
-        $('om-an-products').innerHTML = ph;
+        return ph;
+    }
+    /** Tồn NVL đủ làm tối đa bao nhiêu sản phẩm (null: chưa có định mức). */
+    function maxOutput(stock, norm) {
+        return norm > 0 ? Math.floor((Number(stock) || 0) / norm) : null;
     }
     function card(label, val, mod) {
         return '<div class="om-an-card' + (mod ? ' om-an-card--' + mod : '') + '">'
@@ -668,7 +712,7 @@
             var opts = WIN_OPTS.map(function (o) {
                 return '<option value="' + o[0] + '"' + (m.usage_window === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
             }).join('');
-            html += '<tr data-mid="' + m.id + '">'
+            html += '<tr data-mid="' + m.id + '"' + (m.has_setting ? ' data-had="1"' : '') + '>'
                 + '<td>' + esc(m.display_name) + '</td>'
                 + '<td class="om-mn-min"><input type="text" class="om-mn-min-in" inputmode="decimal" value="' + (m.has_setting ? num(m.min_quantity, 3) : '') + '"></td>'
                 + '<td class="om-mn-lead"><input type="text" class="om-mn-lead-in" inputmode="numeric" value="' + (m.has_setting ? m.lead_days : '') + '"></td>'
@@ -683,21 +727,20 @@
         var items = [];
         Array.prototype.forEach.call($('om-min-tbody').querySelectorAll('tr'), function (tr) {
             var minRaw = tr.querySelector('.om-mn-min-in').value.trim();
-            if (minRaw === '') return; // bỏ trống = không thiết lập
+            if (minRaw === '' && !tr.getAttribute('data-had')) return;      // chưa thiết lập, vẫn để trống
             items.push({
                 material_id: parseInt(tr.getAttribute('data-mid'), 10),
-                min_quantity: parseNum(minRaw),
+                min_quantity: minRaw === '' ? null : parseNum(minRaw),      // xóa trắng số cũ = bỏ thiết lập
                 lead_days: parseInt(tr.querySelector('.om-mn-lead-in').value, 10) || 0,
                 usage_window: tr.querySelector('.om-mn-win-in').value
             });
         });
         var btn = this; btn.disabled = true;
-        post('save_min_settings_bulk', { items: JSON.stringify(items) }).then(function (res) {
-            btn.disabled = false;
-            if (res && res.success) { closeModal('om-modal-min'); loadMaterials(); }
-            else alert('Lưu thiết lập thất bại.');
-        });
+        saveMins(items).then(function () { closeModal('om-modal-min'); loadMaterials(); }, function () { alert('Lưu thiết lập thất bại.'); })
+            .then(function () { btn.disabled = false; });
     });
+    /** items: [{ material_id, min_quantity (null = bỏ thiết lập), lead_days, usage_window }]. */
+    function saveMins(items) { return post('save_min_settings_bulk', { items: JSON.stringify(items) }).then(must); }
 
     /* =====================================================================
      *  KHỐI 1 — Thông tin nhà cung cấp
@@ -796,8 +839,12 @@
 
     var OM_MIN_ROWS = 4;   // tối thiểu 4 dòng trên phiếu
     function renderDoc() {
-        docTbody.innerHTML = '';
-        docItems.forEach(function (it, i) {
+        renderDocRows(docTbody, docItems);
+        saveDocItems();
+    }
+    function renderDocRows(tbody, items) {
+        tbody.innerHTML = '';
+        items.forEach(function (it, i) {
             var tr = docRowTpl.content.firstElementChild.cloneNode(true);
             tr.setAttribute('data-mid', it.material_id);
             tr.querySelector('.om-dc-stt').innerHTML = '<span class="om-stt-badge">' + (i + 1) + '</span>';
@@ -808,21 +855,34 @@
             inp.addEventListener('input', function () { it.qty = parseNum(inp.value); saveDocItems(); });
             tr.querySelector('.om-qty-convert').addEventListener('click', function () { openConvert(it); });
             tr.querySelector('.om-doc-del').addEventListener('click', function () { removeFromDoc(it.material_id); });
-            docTbody.appendChild(tr);
+            tbody.appendChild(tr);
         });
         // Bù dòng trống để luôn có tối thiểu 6 dòng; STT của dòng trống được làm mờ.
-        for (var k = docItems.length; k < OM_MIN_ROWS; k++) {
+        for (var k = items.length; k < OM_MIN_ROWS; k++) {
             var er = document.createElement('tr');
             er.className = 'om-doc-row is-empty-row';
             er.innerHTML = '<td class="om-dc-stt"><span class="om-stt-badge is-empty">' + (k + 1) + '</span></td>'
                 + '<td class="om-dc-name"></td><td class="om-dc-unit"></td>'
                 + '<td class="om-dc-qty"></td><td class="om-dc-act"></td>';
-            docTbody.appendChild(er);
+            tbody.appendChild(er);
         }
-        saveDocItems();
     }
 
     /* Quy đổi đơn vị (chỉ cho đơn hàng, không đổi gốc trong DB) */
+    /** Số lượng 1 dòng tính theo đơn vị kho (4 bao -> 100 kg). 0 = chưa rõ quy đổi. */
+    function stockQty(it) {
+        return it.unit === it.origUnit ? it.qty : Math.round(it.qty * (it.per || 0) * 1000) / 1000;
+    }
+    /** Đổi đơn vị, số lượng ghi trên đơn. Đổi đơn vị thì lượng tính theo đơn vị kho giữ nguyên (100 kg thành 4 bao: 1 bao = 25 kg);
+     *  chỉ đổi số lượng thì 1 bao vẫn bằng bấy nhiêu kg. stock: người dùng tự ghi lượng theo đơn vị kho (0 = chưa rõ). */
+    function convertUnit(it, unit, qty, stock) {
+        if (stock !== undefined || unit !== it.unit) {
+            if (stock === undefined) stock = stockQty(it);
+            it.per = stock > 0 && qty > 0 ? stock / qty : 0;
+        }
+        it.unit = unit;
+        it.qty = qty;
+    }
     function openConvert(it) {
         convertItem = it;
         $('om-convert-name').innerHTML = esc(it.name)
@@ -834,8 +894,7 @@
     }
     $('om-convert-apply').addEventListener('click', function () {
         if (!convertItem) return;
-        convertItem.unit = $('om-convert-unit').value.trim();
-        convertItem.qty = parseNum($('om-convert-qty').value);
+        convertUnit(convertItem, $('om-convert-unit').value.trim(), parseNum($('om-convert-qty').value));
         convertItem = null;
         closeModal('om-modal-convert');
         renderDoc();
@@ -848,7 +907,7 @@
 
     function collectOrder() {
         var items = docItems
-            .map(function (it) { return { material_id: it.material_id, name: it.name, unit: it.unit, qty: it.qty, orig_unit: it.origUnit }; })
+            .map(function (it) { return { material_id: it.material_id, name: it.name, unit: it.unit, qty: it.qty, orig_unit: it.origUnit, orig_qty: stockQty(it) }; })
             .filter(function (it) { return it.qty > 0; });
         return {
             supplier_id: supplier ? supplier.id : 0,
@@ -858,43 +917,41 @@
         };
     }
 
+    /** Có món chưa có số lượng (đơn lưu ra sẽ thiếu món đó) thì nói tên, đưa con trỏ vào ô đầu tiên rồi trả true. */
+    function lacksQty() {
+        var none = docItems.filter(function (it) { return !(it.qty > 0); });
+        if (!none.length) return false;
+        alert('Chưa có số lượng: ' + none.map(function (it) { return it.name; }).join(', ') + '.\nNhập số lượng, hoặc xóa dòng đó khỏi đơn.');
+        docTbody.querySelector('tr[data-mid="' + none[0].material_id + '"] .om-qty-input').focus();
+        return true;
+    }
+
+    /** Ghi phiếu lên máy chủ. Trả Promise<{ success, id, duplicate, message }>.
+     *  Đang "Sửa đơn" -> CẬP NHẬT đúng đơn đã lưu (không tạo mới, không kiểm tra trùng). */
+    function submitOrder() {
+        var payload = collectOrder();
+        if (editingOrderId) payload.id = editingOrderId;
+        return postJSON(editingOrderId ? 'update_order' : 'save_order', payload).then(function (res) {
+            if (res && res.success) CFG.orders = res.orders || [];
+            return res || {};
+        });
+    }
+
     $('om-btn-save-order').addEventListener('click', function () {
         var btn = this;
-        if (!supplier) { shakeBtn(btn); return; }
-        var payload = collectOrder();
-        if (!payload.items.length) { shakeBtn(btn); return; }
+        if (!supplier || !docItems.length) { shakeBtn(btn); return; }
+        if (lacksQty()) return;
         btn.disabled = true;
-
-        // Đang "Sửa đơn" -> CẬP NHẬT đúng đơn đã lưu (không tạo mới, không kiểm tra trùng).
-        if (editingOrderId) {
-            payload.id = editingOrderId;
-            postJSON('update_order', payload).then(function (res) {
-                btn.disabled = false;
-                if (res && res.success) {
-                    CFG.orders = res.orders || [];
-                    editingOrderId = 0;
-                    updateSaveBtnUI();
-                    flashBtn(btn);
-                    flyToSaved(btn);
-                } else {
-                    shakeBtn(btn);
-                }
-            });
-            return;
-        }
-
-        postJSON('save_order', payload).then(function (res) {
+        submitOrder().then(function (res) {
             btn.disabled = false;
-            if (res && res.success) {
-                CFG.orders = res.orders || [];
-                flashBtn(btn);            // nhấp nháy nút Lưu đơn
-                flyToSaved(btn);          // icon bay vào "Đơn đã lưu"
-            } else if (res && res.duplicate) {
-                shakeBtn(btn);            // đơn trùng -> không lưu
-                markDuplicate(btn);
-            } else {
+            if (!res.success) {
                 shakeBtn(btn);
+                if (res.duplicate) markDuplicate(btn);      // đơn trùng -> không lưu
+                return;
             }
+            if (editingOrderId) setEditing(0);
+            flashBtn(btn);            // nhấp nháy nút Lưu đơn
+            flyToSaved(btn);          // icon bay vào "Đơn đã lưu"
         });
     });
 
@@ -946,23 +1003,26 @@
     $('om-btn-clear-order').addEventListener('click', function () {
         if (!docItems.length) return;
         if (!confirm('Xóa toàn bộ nội dung đơn hiện tại?')) return;
+        clearDoc();
+    });
+    function clearDoc() {
         docItems = [];
-        editingOrderId = 0;
-        updateSaveBtnUI();
+        setEditing(0);
         renderDoc();
         markAdded();
-    });
+    }
 
     /* =====================================================================
      *  KHỐI 2 — Chụp & chia sẻ (html2canvas -> clipboard)
      * ===================================================================== */
     $('om-btn-share-order').addEventListener('click', function () {
         if (!docItems.length) { alert('Chưa có mặt hàng để chia sẻ.'); return; }
+        if (lacksQty()) return;
         var btn = this;
         var doShare = function () { captureAndShare($('om-doc-sheet'), btn, 'don-dat-hang-nvl.png'); };
         var payload = collectOrder();
         // Đang "Sửa đơn" -> phiếu này vốn đã là 1 đơn đã lưu (đang chỉnh sửa), khỏi hỏi lưu lại.
-        if (editingOrderId || !supplier || !payload.items.length) { doShare(); return; }
+        if (editingOrderId || !supplier) { doShare(); return; }
         // Xét đơn hiện tại đã có trong "Đơn đã lưu" chưa (cùng NCC + cùng tập mặt hàng, trong ngày).
         postJSON('check_order_saved', payload).then(function (res) {
             if (res && res.exists) { doShare(); return; }
@@ -977,16 +1037,14 @@
         }).catch(doShare); // lỗi mạng -> vẫn cho chụp, không chặn thao tác chính
     });
 
-    /** Chụp 1 vùng "phiếu" bằng html2canvas rồi copy ảnh vào clipboard (dùng chung cho phiếu đặt hàng + báo cáo). */
-    function captureAndShare(sheet, btn, filename) {
-        if (typeof window.html2canvas !== 'function') { alert('Không nạp được html2canvas.'); return; }
-        var orig = btn.innerHTML;
-        btn.innerHTML = 'Đang xử lý...'; btn.disabled = true;
-        sheet.classList.add('is-capturing');   // ẩn nút xóa khỏi ảnh
-
+    /** Chụp 1 vùng "phiếu" bằng html2canvas (dùng chung cho phiếu đặt hàng + báo cáo). opts: tùy chọn thêm cho html2canvas. Trả Promise<canvas>. */
+    function captureSheet(sheet, opts) {
         var SCALE = 2;
         // backgroundColor:null -> nền trong suốt quanh góc bo, để tự vẽ bóng đổ theo hình đơn.
-        window.html2canvas(sheet, { scale: SCALE, backgroundColor: null, useCORS: true }).then(function (docCanvas) {
+        var o = { scale: SCALE, backgroundColor: null, useCORS: true };
+        for (var k in opts) o[k] = opts[k];
+        sheet.classList.add('is-capturing');   // ẩn nút xóa khỏi ảnh
+        return window.html2canvas(sheet, o).then(function (docCanvas) {
             sheet.classList.remove('is-capturing');
 
             // html2canvas KHÔNG render box-shadow -> tự vẽ lại bóng đổ bằng Canvas API,
@@ -1003,8 +1061,16 @@
             ctx.shadowOffsetX = -1 * SCALE;
             ctx.shadowOffsetY = -1 * SCALE;
             ctx.drawImage(docCanvas, M, M);                  // vẽ đơn + bóng đổ của nó
-            var canvas = out;
+            return out;
+        }, function (err) { sheet.classList.remove('is-capturing'); throw err; });
+    }
 
+    /** Chụp rồi copy ảnh vào clipboard. */
+    function captureAndShare(sheet, btn, filename) {
+        if (typeof window.html2canvas !== 'function') { alert('Không nạp được html2canvas.'); return; }
+        var orig = btn.innerHTML;
+        btn.innerHTML = 'Đang xử lý...'; btn.disabled = true;
+        captureSheet(sheet).then(function (canvas) {
             canvas.toBlob(function (blob) {
                 function restore() { btn.innerHTML = orig; btn.disabled = false; }
                 if (navigator.clipboard && window.ClipboardItem) {
@@ -1014,7 +1080,30 @@
                     }).catch(function () { downloadCanvas(canvas, filename); restore(); });
                 } else { downloadCanvas(canvas, filename); restore(); }
             }, 'image/png');
-        }).catch(function (err) { sheet.classList.remove('is-capturing'); alert('Lỗi tạo ảnh: ' + err.message); btn.innerHTML = orig; btn.disabled = false; });
+        }).catch(function (err) { alert('Lỗi tạo ảnh: ' + err.message); btn.innerHTML = orig; btn.disabled = false; });
+    }
+
+    /** Ảnh PNG của 1 tờ dựng riêng ngoài màn hình, đúng bề ngang ở bản máy tính (điện thoại gửi ảnh). Trả Promise<Blob>. */
+    function sheetPng(sheet, width) {
+        if (typeof window.html2canvas !== 'function') return Promise.reject(new Error('Không nạp được công cụ chụp ảnh. Kiểm tra mạng rồi mở lại màn này.'));
+        var box = document.createElement('div');
+        box.style.cssText = 'position:fixed;left:-10000px;top:0;z-index:-1;width:' + width + 'px';
+        box.appendChild(sheet);
+        document.body.appendChild(box);
+        return captureSheet(sheet, { windowWidth: 1200, scrollX: 0, scrollY: 0, onclone: window.NVM && window.NVM.duKieu }).then(function (canvas) {
+            box.remove();
+            return new Promise(function (ok, bad) {
+                canvas.toBlob(function (b) { if (b) ok(b); else bad(new Error('Không tạo được ảnh. Thử lại.')); }, 'image/png');
+            });
+        }, function (err) { box.remove(); throw err; });
+    }
+    /** Ảnh phiếu của 1 đơn: { supplier_name, order_items, created_at }. */
+    function orderPng(o) {
+        var sheet = $('om-doc-sheet').cloneNode(true);
+        sheet.querySelector('#om-doc-supplier').textContent = o.supplier_name;
+        sheet.querySelector('.om-doc-date').textContent = vnDate(o.created_at);
+        renderDocRows(sheet.querySelector('#om-doc-tbody'), o.order_items.map(toDocItem));
+        return sheetPng(sheet, 648);
     }
     function downloadCanvas(canvas, filename) {
         var a = document.createElement('a');
@@ -1028,28 +1117,38 @@
      * ===================================================================== */
     $('om-btn-open-report').addEventListener('click', function () {
         if (!analysis) return;
+        fillReport($('om-report-sheet'), analysis);
+        openModal('om-modal-report');
+    });
+    function fillReport(sheet, d) {
         // Mượn nguyên cụm logo + cụm liên hệ đang hiển thị trên phiếu đặt hàng (đã phản ánh mọi chỉnh sửa hover-to-edit).
         var headerEl = document.querySelector('#om-doc-sheet .om-doc-header');
-        var reportHeader = $('om-report-header');
-        reportHeader.innerHTML = '';
+        var part = function (id) { return sheet.querySelector('#om-report-' + id); };
+        part('header').innerHTML = '';
         if (headerEl) {
             var clone = headerEl.cloneNode(true);
             Array.prototype.forEach.call(clone.querySelectorAll('.om-edit-btn'), function (b) { b.remove(); });
-            reportHeader.appendChild(clone);
+            part('header').appendChild(clone);
         }
-        $('om-report-mat-name').textContent = analysis.display_name;
-        $('om-report-supplier').textContent = supplier ? supplier.supplier_name : '—';
-        $('om-report-summary').innerHTML = $('om-an-summary').innerHTML;
-        $('om-report-products').innerHTML = $('om-an-products').innerHTML;
-        $('om-report-date').textContent = vnToday();
-        openModal('om-modal-report');
-    });
+        part('mat-name').textContent = d.display_name;
+        part('supplier').textContent = supplier ? supplier.supplier_name : '—';
+        part('summary').innerHTML = summaryHtml(d);
+        part('products').innerHTML = productsHtml(d);
+        part('date').textContent = vnDate();
+    }
+    /** Ảnh báo cáo định mức dùng 1 NVL. */
+    function reportPng(d) {
+        var sheet = $('om-report-sheet').cloneNode(true);
+        fillReport(sheet, d);
+        return sheetPng(sheet, 716);
+    }
     $('om-btn-share-report').addEventListener('click', function () {
         captureAndShare($('om-report-sheet'), this, 'bc-dinh-muc-nvl.png');
     });
-    function vnToday() {
-        var d = new Date();
-        return 'Ngày ' + d.getDate() + ' tháng ' + ('0' + (d.getMonth() + 1)).slice(-2) + ' năm ' + d.getFullYear();
+    /** 'Ngày 29 tháng 12 năm 2026'. s: 'YYYY-MM-DD…', bỏ trống = hôm nay. */
+    function vnDate(s) {
+        var d = s ? new Date(String(s).slice(0, 10) + 'T00:00') : new Date();
+        return 'Ngày ' + d.getDate() + ' tháng ' + pad2(d.getMonth() + 1) + ' năm ' + d.getFullYear();
     }
 
     /* =====================================================================
@@ -1103,16 +1202,14 @@
         } else if (btn.classList.contains('om-oc-reorder')) {
             post('order_detail', { id: id }).then(function (res) {
                 if (!res || !res.success) { alert('Không tải được đơn.'); return; }
-                editingOrderId = 0; // "Đặt lại" luôn tạo đơn MỚI khi lưu, khác với "Sửa đơn"
-                updateSaveBtnUI();
+                setEditing(0); // "Đặt lại" luôn tạo đơn MỚI khi lưu, khác với "Sửa đơn"
                 loadOrderIntoDoc(res.data);
                 closeModal('om-modal-orders');
             });
         } else if (btn.classList.contains('om-oc-edit')) {
             post('order_detail', { id: id }).then(function (res) {
                 if (!res || !res.success) { alert('Không tải được đơn.'); return; }
-                editingOrderId = id; // Lưu đơn tiếp theo sẽ CẬP NHẬT đúng đơn này, không tạo mới
-                updateSaveBtnUI();
+                setEditing(id); // Lưu đơn tiếp theo sẽ CẬP NHẬT đúng đơn này, không tạo mới
                 loadOrderIntoDoc(res.data);
                 closeModal('om-modal-orders');
             });
@@ -1121,19 +1218,18 @@
 
     function loadOrderIntoDoc(o) {
         // Đặt lại: nạp NCC + danh sách mặt hàng vào phiếu hiện tại (lưu thành đơn MỚI).
-        supplier = { id: o.supplier_id, supplier_name: o.supplier_name };
-        supInput.value = o.supplier_name || '';
-        docSupplier.textContent = o.supplier_name || '';
-        btnMin.disabled = false; btnSupInfo.disabled = false;
-        saveSupplier(supplier);
-        docItems = (o.order_items || []).map(function (it) {
-            return {
-                material_id: it.material_id, name: it.name, unit: it.unit,
-                origUnit: it.orig_unit || it.unit, qty: parseFloat(it.qty) || 0
-            };
-        });
+        setSupplier({ id: o.supplier_id, supplier_name: o.supplier_name });
+        docItems = (o.order_items || []).map(toDocItem);
         renderDoc();
         if (o.supplier_id) loadMaterials();
+    }
+    /** Dòng hàng trong đơn đã lưu -> dòng trên phiếu. */
+    function toDocItem(it) {
+        var qty = parseFloat(it.qty) || 0;
+        return {
+            material_id: it.material_id, name: it.name, unit: it.unit,
+            origUnit: it.orig_unit || it.unit, qty: qty, per: qty > 0 ? (it.orig_qty || 0) / qty : 0
+        };
     }
 
     /* =====================================================================
@@ -1337,15 +1433,121 @@
     docItems = loadDocItems();
     renderDoc();
 
+    var savedEditing = 0;
+    try { savedEditing = Number(localStorage.getItem(LS_EDITING_KEY)); } catch (e) { }
+    if (docItems.length && (CFG.orders || []).some(function (o) { return o.id === savedEditing; })) setEditing(savedEditing);
+
     var savedSupplier = loadSupplier();
     if (savedSupplier) {
-        supplier = savedSupplier;
-        supInput.value = savedSupplier.supplier_name;
-        docSupplier.textContent = savedSupplier.supplier_name;
-        btnMin.disabled = false;
-        btnSupInfo.disabled = false;
+        setSupplier(savedSupplier);
         loadMaterials();
     }
 
     renderSigns();
+
+    /* =====================================================================
+     *  Bản điện thoại (order_material_mobile.js) dùng chung số liệu, cách tính, lệnh ghi và tờ phiếu ở trên.
+     *  Hàm gọi máy chủ trả Promise, không ghi được thì ném lỗi.
+     * ===================================================================== */
+    function must(res) {
+        if (!res || !res.success) throw new Error((res && res.message) || 'Máy chủ chưa ghi được. Thử lại.');
+        return res;
+    }
+    function docItem(mid) { return docItems.filter(function (it) { return it.material_id === mid; })[0]; }
+    function setOrders(res) { must(res); CFG.orders = res.orders || res.data; }
+    function orderDetail(id) { return post('order_detail', { id: id }).then(function (res) { return must(res).data; }); }
+    function headerText(name) { return document.querySelector('#om-doc-sheet [data-key="order_material.' + name + '"] .om-etext'); }
+    function saveSetting(name, value) { return post('save_setting', { key: 'order_material.' + name, value: value }).then(must); }
+
+    window.OM_CORE = {
+        windows: WIN_OPTS,              // khoảng thời gian dùng: [mã, chữ]
+        reminders: CAL_OPTIONS,         // [chữ, số, 'day' | 'month']
+        reminderDate: reminderDate,
+        stockQty: stockQty,
+        maxOutput: maxOutput,
+        sortedProducts: sortedProducts,
+
+        /* ----- Nhà cung cấp, danh sách NVL ----- */
+        supplier: function () { return supplier; },
+        materials: function () { return materials; },
+        hidden: function () { return hiddenList; },
+        suppliers: function () { return post('search_suppliers', { keyword: '' }).then(function (res) { return res.data || []; }); },
+        /** Chọn NCC, tải danh sách NVL mới nhất. Khác NCC đang chọn thì phiếu đang soạn bị bỏ. */
+        pick: function (s) {
+            if (!supplier || Number(supplier.id) !== Number(s.id)) {
+                if (supplier) resetSupplierSelection();
+                setSupplier(s);
+            }
+            return loadMaterials();
+        },
+        /** Chờ danh sách NVL của NCC đang chọn; chưa có (hay tải hỏng) thì tải lại. */
+        ready: function () { return matLoad || loadMaterials(); },
+        hide: function (mid) { return hideMaterial({ id: mid }).then(function (ok) { must({ success: ok }); }); },
+        unhide: function (mid) { return unhideMaterial(mid).then(function (ok) { must({ success: ok }); }); },
+        /** min null = bỏ thiết lập. */
+        saveMin: function (mid, min, lead, win) {
+            return saveMins([{ material_id: mid, min_quantity: min, lead_days: lead, usage_window: win }])
+                .then(function () { return loadMaterials().catch(yes); });
+        },
+        remind: addReminder,
+        analysis: function (mid) { return post('material_analysis', { material_id: mid }).then(function (res) { return must(res).data; }); },
+        reportPng: reportPng,
+        info: function (id) { return post('supplier_info', { supplier_id: id }).then(function (res) { return must(res).data || {}; }); },
+        saveInfo: function (id, data) {
+            return post('update_supplier', Object.assign({ supplier_id: id }, data)).then(function (res) {
+                must(res);
+                if (!data.supplier_name || !supplier || Number(supplier.id) !== Number(id)) return;
+                supplier.supplier_name = data.supplier_name;
+                setSupplier(supplier);
+            });
+        },
+
+        /* ----- Phiếu đang soạn ----- */
+        items: function () { return docItems; },
+        add: function (mid) { addToDoc(materials.filter(function (m) { return m.id === mid; })[0]); },
+        remove: removeFromDoc,
+        setQty: function (mid, qty) { docItem(mid).qty = qty; renderDoc(); },
+        convert: function (mid, unit, qty, stock) { convertUnit(docItem(mid), unit, qty, stock); renderDoc(); },
+        clear: clearDoc,
+        submit: submitOrder,
+        orderPng: orderPng,
+
+        /* ----- Đơn đã lưu ----- */
+        orders: function () { return CFG.orders || []; },
+        reloadOrders: function () { return post('list_orders', {}).then(setOrders); },
+        setReceived: function (id, on) { return post('set_received', { id: id, received: on ? 1 : 0 }).then(setOrders); },
+        removeOrder: function (id) { return post('delete_order', { id: id }).then(setOrders); },
+        /** Đặt lại: phiếu đang soạn thành bản chép của đơn này. */
+        reorder: function (id) { return orderDetail(id).then(function (o) { setEditing(0); loadOrderIntoDoc(o); }); },
+        /** Sửa đơn đã lưu. Đơn soạn dở cất vào held, thôi sửa (endEdit) thì lấy lại. */
+        editing: function () { return editingOrderId; },
+        edit: function (id) {
+            return orderDetail(id).then(function (o) {
+                held = held || { supplier: supplier, items: docItems };
+                setEditing(id);
+                loadOrderIntoDoc(o);
+            });
+        },
+        endEdit: function () {
+            var h = held;
+            setEditing(0);
+            if (!h) { clearDoc(); return; }
+            if (!h.supplier) { resetSupplierSelection(); return; }
+            setSupplier(h.supplier);
+            docItems = h.items;
+            renderDoc();
+            loadMaterials();
+        },
+
+        /* ----- Thông tin in trên phiếu. name: company_name, company_enname, company_address, company_phone, company_email ----- */
+        header: function (name) { return headerText(name).textContent; },
+        saveHeader: function (name, value) { return saveSetting(name, value).then(function () { headerText(name).textContent = value; }); },
+        roles: function () { return signRoles; },
+        signs: function () { return signs; },       // [{ role, name }] đang in, trái sang phải
+        saveSigns: function (roles, list) {
+            var jobs = [saveSetting('signs', JSON.stringify(list))];
+            if (roles.join('\n') !== signRoles.join('\n')) jobs.push(saveSetting('sign_roles', JSON.stringify(roles)));
+            return Promise.all(jobs).then(function () { signRoles = roles; signs = list; renderSigns(); });
+        }
+    };
 })();

@@ -524,6 +524,81 @@ function ir_save_material_purchase_price($material_id, $price, $price_incl = nul
     return (int) db_insert('material_purchase_prices', $data);
 }
 
+/* ============================================================
+ *  GIÁ MUA TRONG DANH MỤC = giá của phiếu nhập có NGÀY mới nhất (sửa 30/12/2026).
+ *  Ghi lùi ngày, lưu lại hay xóa một phiếu cũ thì giá không quay về giá của phiếu cũ đó.
+ * ============================================================ */
+
+/** Phiếu nhập mua có ngày mới nhất của 1 hàng: ['id', 'at', 'price', 'pit' (giá đã gồm thuế, phí)]; chưa có phiếu nào thì null. */
+function ir_newest_import($type, $id)
+{
+    $id = (int) $id;
+    if ($id <= 0) return null;
+    $where = $type === 'product'
+        ? "product_id = $id AND type_import = 'fg_receipt_purchase'"
+        : "material_id = $id AND type_import = 'row_material_receiving'";
+    $r = db_fetch_row("SELECT id, quantity, unit_price, created_at FROM stock_imports
+                       WHERE $where ORDER BY created_at DESC, id DESC LIMIT 1");
+    if (!$r) return null;
+    return ['id' => (int) $r['id'], 'at' => (string) $r['created_at'], 'price' => (float) $r['unit_price'], 'pit' => mic_pit_of_import_row($r)];
+}
+
+/** 'loại:id' => phiếu mới nhất LÚC NÀY của từng hàng trong $items. Gọi trước khi sửa / xóa phiếu. */
+function ir_newest_import_map($items)
+{
+    $out = [];
+    foreach ((array) $items as $it) {
+        $type = ir_item_type($it);
+        $id   = (int) ($it[$type . '_id'] ?? 0);
+        if ($id > 0 && !array_key_exists("$type:$id", $out)) $out["$type:$id"] = ir_newest_import($type, $id);
+    }
+    return $out;
+}
+
+/** 'loại:id' => giá trước khi có phiếu ghi lúc $at, lấy từ dòng biến động giá của phiếu đó. Gọi trước khi sửa / xóa phiếu. */
+function ir_price_before_batch($items, $at)
+{
+    ppc_ensure_table();
+    $key = escape_string((string) $at);
+    $out = [];
+    foreach ((array) $items as $it) {
+        $type = ir_item_type($it);
+        $id   = (int) ($it[$type . '_id'] ?? 0);
+        if ($id <= 0 || isset($out["$type:$id"])) continue;
+        $r = db_fetch_row("SELECT old_price FROM purchase_price_changes
+                           WHERE {$type}_id = $id AND DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') = '$key'
+                           ORDER BY id ASC LIMIT 1");
+        if ($r) $out["$type:$id"] = (float) $r['old_price'];
+    }
+    return $out;
+}
+
+/**
+ * Sau khi sửa / xóa phiếu: hàng nào đổi phiếu mới nhất, hoặc phiếu mới nhất đổi giá, thì giá trong danh mục theo phiếu mới nhất
+ * hiện nay. Hàng không đổi thì giữ nguyên, kể cả giá đã chỉnh tay ở danh mục. Không còn phiếu nào thì về giá trước phiếu vừa bỏ.
+ *   $before : ir_newest_import_map()   $prices : ir_price_before_batch()
+ *   $fresh  : stock_imports.id => [đơn giá, giá gồm thuế phí] của các dòng vừa ghi (đúng số người dùng nhập)
+ */
+function ir_follow_newest_import($before, $prices, $fresh = [])
+{
+    foreach ($before as $key => $was) {
+        list($type, $id) = explode(':', $key);
+        $id  = (int) $id;
+        $now = ir_newest_import($type, $id);
+        if ($now) {
+            if ($was && $was['at'] === $now['at'] && abs($was['price'] - $now['price']) < 1e-8 && abs($was['pit'] - $now['pit']) < 1e-6) continue;
+            $price = isset($fresh[$now['id']]) ? $fresh[$now['id']][0] : $now['price'];
+            $pit   = isset($fresh[$now['id']]) ? $fresh[$now['id']][1] : $now['pit'];
+        } elseif ($was && isset($prices[$key])) {
+            $price = $pit = $prices[$key];
+        } else {
+            continue;
+        }
+        if ($type === 'product') im_save_latest_purchase_price($id, $price, $now ? $now['at'] : null, $pit);
+        else                     ir_save_material_purchase_price($id, $price, $pit);
+    }
+}
+
 /** Cộng `delta` (có thể âm) vào material_inventory; tạo dòng mới nếu chưa có. */
 function ir_adjust_material_inventory($material_id, $delta)
 {
@@ -813,19 +888,22 @@ function ir_record_batch($items, $supplier_id, $created_at = null, $je = null)
         }
 
         $pit = $qty > 0 ? ($total / $qty) : $price;
+        $newest    = ir_newest_import($type, $id);
+        // Ghi lùi ngày: giá trong danh mục giữ theo phiếu có ngày mới hơn, còn biến động thì so với lần nhập ngay trước ngày đó.
+        $is_newest = $newest && $newest['id'] === $si_id;
         if ($type === 'product') {
             $product_items[] = $it;
             ir_adjust_product_inventory($id, $qty);
-            $old_pit = im_get_price_incl($id);
-            im_save_latest_purchase_price($id, $price, $ca, $pit);
+            $old_pit = $is_newest ? im_get_price_incl($id) : im_prev_price_incl_before($id, $ca);
+            if ($is_newest) im_save_latest_purchase_price($id, $price, $ca, $pit);
             ppc_record($id, null, $old_pit, round($pit, 2), $ca, im_get_product_name($id));
         } else {
             $material_items[] = $it;
             ir_adjust_material_inventory($id, $qty);
             // Biến động: old = purchase_price_includes_purchase_cost đang lưu (đọc TRƯỚC upsert);
             //            new = pit (= total / quantity). Khác nhau → ghi purchase_price_changes.
-            $old_pit = ir_get_price_incl($id);
-            ir_save_material_purchase_price($id, $price, $pit);
+            $old_pit = $is_newest ? ir_get_price_incl($id) : ir_prev_price_incl_before($id, $ca);
+            if ($is_newest) ir_save_material_purchase_price($id, $price, $pit);
             ppc_record(null, $id, $old_pit, round($pit), $ca, ir_get_material_name($id));
         }
     }
@@ -1046,6 +1124,8 @@ function ir_edit_batch($group_key, $items, $supplier_id, $created_at = null, $je
                 : ir_prev_price_incl_before($id, $group_key);
         }
     }
+    $newest_before = ir_newest_import_map(array_merge($old['items'], (array) $items));
+    $prices_before = ir_price_before_batch($old['items'], $old_created_at);
     ppc_delete_for_batch('material_id', array_column($old_material_items, 'material_id'), $old_created_at);
     ppc_delete_for_batch('product_id',  array_column($old_product_items,  'product_id'),  $old_created_at);
 
@@ -1113,6 +1193,7 @@ function ir_edit_batch($group_key, $items, $supplier_id, $created_at = null, $je
 
     $new_material_items = [];
     $new_product_items  = [];
+    $fresh_prices       = [];   // stock_imports.id => [đơn giá, giá gồm thuế phí]
     foreach ((array) $items as $it) {
         $type   = ir_item_type($it);
         $qty    = (float) ($it['quantity']  ?? 0);
@@ -1146,20 +1227,20 @@ function ir_edit_batch($group_key, $items, $supplier_id, $created_at = null, $je
         }
 
         $pit = $qty > 0 ? ($total / $qty) : $price;
+        $fresh_prices[$si_id] = [$price, $pit];
         $key2 = $type . ':' . $id;
         $old_pit = $old_pit_map[$key2] ?? null;
         if ($type === 'product') {
             $new_product_items[] = $it;
             ir_adjust_product_inventory($id, $qty);
-            im_save_latest_purchase_price($id, $price, $ca, $pit);
             ppc_record($id, null, $old_pit, round($pit, 2), $ca, im_get_product_name($id));
         } else {
             $new_material_items[] = $it;
             ir_adjust_material_inventory($id, $qty);
-            ir_save_material_purchase_price($id, $price, $pit);
             ppc_record(null, $id, $old_pit, round($pit), $ca, ir_get_material_name($id));
         }
     }
+    ir_follow_newest_import($newest_before, $prices_before, $fresh_prices);
 
     // 6) Transactions: xóa + insert lại
     ir_delete_transactions_for_invoice($invoice_id);
@@ -1218,6 +1299,8 @@ function ir_delete_batch($group_key)
     im_pfp_delete_batch($product_items, $supplier_id, $created_at_key);
 
     // 1c) purchase_price_changes: xoá các dòng biến động của batch này.
+    $newest_before = ir_newest_import_map($batch['items']);
+    $prices_before = ir_price_before_batch($batch['items'], $created_at_key);
     ppc_delete_for_batch('material_id', array_column($material_items, 'material_id'), $created_at_key);
     ppc_delete_for_batch('product_id',  array_column($product_items,  'product_id'),  $created_at_key);
 
@@ -1232,11 +1315,15 @@ function ir_delete_batch($group_key)
     db_query("DELETE FROM stock_imports
               WHERE DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') = '$key'
                 AND type_import IN ('row_material_receiving','fg_receipt_purchase')");
+    ir_follow_newest_import($newest_before, $prices_before);
 
     // 3) Xóa transactions + invoice
     if ($invoice_id > 0) {
         ir_delete_transactions_for_invoice($invoice_id);
         db_query("DELETE FROM stock_import_invoices WHERE id = $invoice_id");
+        // Đơn đặt hàng được phiếu này xác nhận "Đã nhận" thì trở lại chưa nhận.
+        om_unreceive_by_invoice($invoice_id);
+        oc_unreceive_by_invoice($invoice_id);
     }
 
     // 4) RECOST (Phần 2): xóa 1 phiếu nhập = bỏ 1 lớp giá → tính lại giá vốn các phiếu

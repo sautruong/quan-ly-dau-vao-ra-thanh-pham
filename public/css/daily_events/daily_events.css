@@ -232,6 +232,22 @@
     border-radius: 8px; padding: 6px 12px; font-size: 13px; margin-bottom: 8px;
 }
 
+/* Mở từ chuông mà bài không còn. */
+.dew-gone {
+    display: flex; align-items: flex-start; gap: 12px;
+    background: #fff7e6; color: #7c4a03; border: 1px solid #fde68a;
+    border-radius: 12px; padding: 12px 14px; font-size: 14px; line-height: 1.5;
+}
+.dew-gone > i { margin-top: 3px; font-size: 16px; }
+.dew-gone > div { flex: 1; min-width: 0; }
+.dew-gone b, .dew-gone span { display: block; }
+.dew-gone-close {
+    border: none; background: none; cursor: pointer; color: inherit;
+    font-size: 20px; line-height: 1; padding: 2px 8px; border-radius: 6px;
+}
+.dew-gone-close:hover { background: #fdeec7; }
+.dew-only-post .dew-gone-close { display: none; } /* chỉ được xem một bài: đóng câu báo đi thì trang trống trơn */
+
 /* ---------- Feed / thẻ bài viết ---------- */
 .dew-feed { display: flex; flex-direction: column; gap: 16px; }
 .dew-empty { text-align: center; color: #9ca3af; padding: 40px 0; }
@@ -271,6 +287,13 @@
 .dew-edit-input:focus { outline: none; box-shadow: 0 0 0 2px #dcfce7; }
 .dew-edit-tagpicker { margin-top: 8px; }
 .dew-edit-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+/* Ảnh, tệp đang có của bài trong khung sửa: bấm × để bỏ, bấm Lưu mới xóa. Đang sửa thì ẩn cụm ảnh lớn cho khỏi hiện hai lần. */
+.dew-edit-old { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+.dew-edit-old .iu-thumb img, .dew-edit-old .iu-thumb .iu-file-ico { cursor: default; }
+.dew-edit-old .iu-thumb .iu-file-ico { color: #6b7280; }
+.dew-edit-old .iu-thumb .iu-remove { width: 22px; height: 22px; line-height: 22px; font-size: 14px; }
+.dew-edit-old .is-dropped { display: none; }
+.dew-post.is-editing > .dew-media { display: none; }
 .dew-hashtag { color: #2e9e57; text-decoration: none; font-weight: 600; }
 .dew-hashtag:hover { text-decoration: underline; }
 
@@ -308,6 +331,20 @@
     background: #e5e7eb; color: #374151; font-size: 11px; font-weight: 700;
     border: 2px solid #fff; box-shadow: 0 0 0 1px #e6e8ec;
 }
+
+/* Ảnh, tệp kèm chưa gửi xong: đang gửi, hoặc mất mạng / máy chủ không nhận. Nằm ở đúng bài, bình luận đó. */
+.dew-pending {
+    display: flex; align-items: flex-start; gap: 10px;
+    max-width: 480px; margin-top: 8px; padding: 10px 12px; box-sizing: border-box;
+    border: 1px solid #e6e8ec; border-radius: 10px; background: #f9fafb;
+    font-size: 13px; line-height: 1.5; color: #374151;
+}
+.dew-pending > i { margin-top: 3px; color: #6b7280; }
+.dew-pending b, .dew-pending span { display: block; }
+.dew-pending.is-err { background: #fff5f5; border-color: #f5c2c2; }
+.dew-pending.is-err > i, .dew-pending.is-err b { color: #b42318; }
+.dew-pending-actions { display: flex; gap: 8px; margin-top: 8px; }
+.dew-pending-actions .dew-btn { padding: 5px 12px; font-size: 13px; }
 
 .dew-pin-bar { margin-top: 10px; }
 .dew-pin-btn { font-size: 13px; padding: 6px 12px; }
@@ -448,6 +485,13 @@
 .dew-comment-compose-body.is-tools-open .dew-comment-tools { display: inline-flex; }
 .dew-comment-compose-body.is-tools-open .dew-comment-tools-toggle { color: #1f6f3d; background: #e5e7eb; }
 .dew-comment-input:focus { outline: none; }
+/* Đang chờ máy chủ nhận bình luận: chờ quá 0,3 giây thì chữ mờ đi, ba chấm xoay (không đổi bề ngang ô viết). */
+.dew-comment-compose.is-sending .dew-comment-input { opacity: .45; transition: opacity .15s ease .3s; }
+.dew-comment-compose.is-sending .dew-comment-send { opacity: .35; pointer-events: none; }
+.dew-comment-compose.is-sending .dew-comment-tools-toggle i { animation: dew-spin 1s linear .3s infinite; }
+@keyframes dew-spin { to { transform: rotate(360deg); } }
+/* Quản trị xem bài người khác: không có ô viết, chỉ có câu nhắc. */
+.dew-readonly-note { font-size: 13px; line-height: 1.5; color: #6b7280; }
 /* Ô bình luận = contenteditable (không phải textarea) để định dạng chữ (đậm/nghiêng/
    gạch chân/màu) hiển thị TRỰC TIẾP ngay khi gõ, giống ô soạn bài/ô soạn tin nhắn chat. */
 .dew-comment-input-editable {
@@ -547,6 +591,11 @@ body.dew-noscroll { overflow: hidden; }
 .dew-share-foot { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 12px; }
 .dew-share-count { margin-right: auto; font-size: 13px; color: #6b7280; }
 .dew-share-submit:disabled { opacity: .5; cursor: not-allowed; }
+
+/* ---------- Người được gắn thẻ mà chưa được cấp màn này: chỉ thấy đúng bài đó (xem + bình luận) ---------- */
+.dew-only-post .dew-topbar, .dew-only-post .dew-feed, .dew-only-post .dew-empty, .dew-only-post .dew-loadmore,
+.dew-only-post .dew-pin-bar, .dew-only-post .dew-post-sharebtn, .dew-only-post .dew-viewer-tools [data-act="share"] { display: none !important; }
+.dew-only-post .dew-hashtag { pointer-events: none; }
 
 /* ---------- Toast ---------- */
 .dew-toast {

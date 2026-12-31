@@ -8,84 +8,129 @@
     var BASE = '?mod=order_management&controllers=order_management&action=';
     function money(n) { return (Number(n) || 0).toLocaleString('vi-VN', { maximumFractionDigits: 0 }); }
     function wt(n) { return (Number(n) || 0).toLocaleString('vi-VN', { maximumFractionDigits: 2 }); }
+    /** Số lượng người dùng gõ: "12,5" và "12.5" là 12,5 · "1.250" và "1.250,5" có chấm hàng nghìn. Không đọc được -> 0. */
+    function parseNum(s) {
+        var t = (/^-?[\d.,]+/.exec(String(s == null ? '' : s).replace(/\s/g, '')) || [''])[0];
+        var comma = t.lastIndexOf(','), dot = t.lastIndexOf('.');
+        if (comma >= 0 && dot >= 0) t = comma > dot ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
+        else if (comma >= 0) t = t.indexOf(',') === comma ? t.replace(',', '.') : t.replace(/,/g, '');
+        else if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
+        var v = parseFloat(t);
+        return isFinite(v) ? v : 0;
+    }
+    /** Số đang có trong ô Số lượng. Ô còn nguyên số máy điền thì lấy đúng số đó ("1.125" là 1,125 chứ không phải 1125). */
+    function qtyVal($inp) {
+        var el = $inp[0];
+        if (!el) return 0;
+        return el.value === el.defaultValue ? (Number(el.value) || 0) : parseNum(el.value);
+    }
+
+    /** Báo một lệnh không xong (lỗi do call() ném ra): máy chủ từ chối thì nói câu của máy chủ, còn lại là mất mạng hoặc hết phiên đăng nhập. */
+    function sayError(err) {
+        alert(err instanceof TypeError || err instanceof SyntaxError ? 'Chưa làm được: mất kết nối, hoặc phiên đăng nhập đã hết. Kiểm tra mạng rồi thử lại.' : err.message);
+    }
+
+    /* ---------- Thông tin 1 món vừa chọn (giá, khối lượng, tồn) ----------
+     *  Máy chủ trả lời rồi món mới vào bảng. Bấm lưu trong lúc chờ mà lưu luôn thì món đó rơi khỏi đơn, nên nút lưu phải đợi (whenListed). */
+    var looking = [];                       // mở đơn khác thì dọn (fillOrder): món còn chờ của đơn trước không được rơi vào đơn mới
+    function itemInfo(type, id, ok, bad) {
+        var p = call('product_slip_info', { product_id: id, type: type }, 'get').then(function (res) {
+            if (looking.indexOf(p) !== -1) ok(res.data);
+            return true;
+        }, function (err) {
+            if (looking.indexOf(p) !== -1) { sayError(err); bad(); }
+            return false;
+        });
+        looking.push(p);
+        p.then(function () { looking = looking.filter(function (x) { return x !== p; }); });
+    }
+    /** Chạy save() khi mọi món vừa chọn đã vào bảng. Có món không lấy được thông tin (đã báo ở trên) thì thôi, không lưu. */
+    function whenListed($btn, save) {
+        if (!looking.length) { save(); return; }
+        $btn.prop('disabled', true);
+        Promise.all(looking).then(function (all) {
+            $btn.prop('disabled', false);
+            if (all.every(Boolean)) save();
+        });
+    }
 
     /* ---------- Xóa đơn ---------- */
     $(document).on('click', '.om-card-del', function () {
-        var $card = $(this).closest('.om-card');
-        if (!confirm('Xóa đơn này? Thao tác không thể hoàn tác.')) return;
-        $.post(BASE + 'delete_order', { id: $card.data('id') }, function (res) {
-            if (res && res.ok) $card.fadeOut(150, function () { $(this).remove(); });
-            else alert('Không xóa được.');
-        }, 'json');
+        var $card = $(this).closest('.om-card'), $slip = $card.find('.om-send-picking');
+        var kho = $card.hasClass('is-picked') ? '' : $slip.hasClass('is-doing') ? 'Kho đang soạn đơn này. Xóa đơn thì phiếu soạn ở kho cũng bị hủy.\n\n'
+                : $slip.hasClass('is-done') ? 'Kho đã soạn xong đơn này, nhớ báo kho cất hàng lại.\n\n' : '';
+        if (!confirm(kho + 'Xóa đơn này? Thao tác không thể hoàn tác.')) return;
+        call('delete_order', { id: $card.data('id') }).then(function () { $card.fadeOut(150, function () { $(this).remove(); }); }, sayError);
     });
+
+    /** Ô tích trên thẻ: gửi lệnh rồi done($card, on). Không gửi được thì ô trở về như cũ và báo. */
+    function sendCheck(box, action, field, done) {
+        var $card = $(box).closest('.om-card'), on = box.checked, data = { id: $card.data('id') };
+        data[field] = flag(on);
+        box.disabled = true;
+        call(action, data).then(function () { done($card, on); }, function (err) { box.checked = !on; sayError(err); })
+            .then(function () { box.disabled = false; });
+    }
 
     /* ---------- Xác nhận đơn hàng (check -> báo bán hàng; bỏ check -> không báo) ---------- */
     $(document).on('change', '.om-confirm-check', function () {
-        var $card = $(this).closest('.om-card');
-        var confirmed = $(this).is(':checked');
-        $.post(BASE + 'set_confirmed', { id: $card.data('id'), confirmed: confirmed ? 1 : '' }, function (res) {
-            if (!res || !res.ok) return;
-            $card.toggleClass('is-confirmed', confirmed);
-        }, 'json');
+        sendCheck(this, 'set_confirmed', 'confirmed', function ($card, on) { $card.toggleClass('is-confirmed', on); });
     });
 
     /* ---------- Đánh dấu đã bốc ---------- */
-    $(document).on('change', '.om-picked-check', function () {
-        var $card = $(this).closest('.om-card');
-        var picked = $(this).is(':checked');
-        $.post(BASE + 'set_picked', { id: $card.data('id'), picked: picked ? 1 : '' }, function (res) {
-            if (res && res.ok) {
-                $card.toggleClass('is-picked', picked);
-                if (picked && !$card.find('.om-picked-flag').length) {
-                    $card.find('.om-card-del').after('<span class="om-picked-flag"><i class="fa-solid fa-circle-check"></i> Đã bốc</span>');
-                } else if (!picked) {
-                    $card.find('.om-picked-flag').remove();
-                }
-            }
-        }, 'json');
-    });
+    function paintPicked($card, picked) {
+        $card.toggleClass('is-picked', picked);
+        if (picked && !$card.find('.om-picked-flag').length) {
+            $card.find('.om-card-del').after('<span class="om-picked-flag"><i class="fa-solid fa-circle-check"></i> Đã bốc</span>');
+        } else if (!picked) {
+            $card.find('.om-picked-flag').remove();
+        }
+    }
+    $(document).on('change', '.om-picked-check', function () { sendCheck(this, 'set_picked', 'picked', paintPicked); });
 
     /* ---------- Khóa / mở khóa ---------- */
     $(document).on('click', '.om-lock-btn', function () {
         var $btn = $(this), $card = $btn.closest('.om-card');
         var lock = !$btn.hasClass('is-on');
-        $.post(BASE + 'set_lock', { id: $card.data('id'), locked: lock ? 1 : '' }, function (res) {
-            if (!res || !res.ok) return;
+        $btn.prop('disabled', true);
+        call('set_lock', { id: $card.data('id'), locked: flag(lock) }).then(function () {
             $btn.toggleClass('is-on', lock);
             $card.toggleClass('is-locked', lock);
             $btn.find('i').attr('class', 'fa-solid ' + (lock ? 'fa-lock' : 'fa-lock-open'));
             $btn.attr('title', lock ? 'Đã khóa' : 'Khóa đơn');
             // đồng bộ payload
             var d = $card.data('order'); if (d) { d.locked = lock ? 1 : 0; $card.data('order', d); }
-        }, 'json');
+        }).catch(sayError).then(function () { $btn.prop('disabled', false); });
     });
 
     /* ---------- Hẹn bốc + gửi thông báo ---------- */
     $(document).on('click', '.om-send-pickup', function () {
-        var $card = $(this).closest('.om-card');
-        var val = $card.find('.om-pickup-input').val();
+        var $btn = $(this), $card = $btn.closest('.om-card'), $inp = $card.find('.om-pickup-input');
+        var val = $inp.val(), own = !!($card.data('order') || {}).admin_made;       // own: đơn nhà máy tự nhập, không có ai nhận thông báo
         if (!val) { alert('Chọn ngày giờ bốc trước.'); return; }
-        $.post(BASE + 'set_pickup', { id: $card.data('id'), pickup_time: val }, function (res) {
-            if (res && res.ok) alert('Đã gửi thông báo lịch bốc cho bán hàng.');
-            else alert('Không gửi được.');
-        }, 'json');
+        if (new Date(val) < new Date()) { alert('Giờ này đã qua, chọn giờ khác.'); return; }
+        if (val === $inp[0].defaultValue) {                                         // đúng giờ đang lưu
+            if (own) { alert('Đơn đang hẹn bốc đúng giờ này rồi.'); return; }
+            if (!confirm('Đơn đang hẹn bốc đúng giờ này rồi. Gửi thông báo cho bán hàng lần nữa?')) return;
+        }
+        $btn.prop('disabled', true);
+        call('set_pickup', { id: $card.data('id'), pickup_time: val }).then(function () {
+            $inp[0].defaultValue = val;
+            alert(own ? 'Đã lưu giờ hẹn bốc. Đơn nhà máy tự nhập nên không có ai nhận thông báo.' : 'Đã gửi thông báo lịch bốc cho bán hàng.');
+        }).catch(sayError).then(function () { $btn.prop('disabled', false); });
     });
 
     /* ---------- Xác nhận xuất kho: tích đã bốc + báo bán hàng + đẩy sang phiếu xuất kho ----------
-     * Nếu đơn chưa tích "Đã bốc" -> hỏi qua modal trước; chọn OK thì tự tích "Đã bốc" (tái dùng handler
-     * .om-picked-check ở trên) rồi mới thực hiện. Đã tích sẵn -> chạy thẳng, không hỏi lại. */
+     * Nếu đơn chưa tích "Đã bốc" -> hỏi qua modal trước. Đã tích sẵn -> chạy thẳng, không hỏi lại.
+     * confirm_outbound tự đánh dấu đã bốc và báo chi nhánh: đừng gọi set_picked trước, kẻo máy chủ tưởng đã báo rồi. */
     var pendingOutbound = null; // { $card, $btn }
     function runConfirmOutbound($card, $btn) {
         $btn.prop('disabled', true);
-        $.post(BASE + 'confirm_outbound', { id: $card.data('id') }, function (res) {
-            if (res && res.ok) {
-                try { sessionStorage.setItem('wo_prefill_order', JSON.stringify(res.prefill || {})); } catch (e) {}
-                window.location.href = '?mod=warehouse_outbound&controllers=warehouse_outbound&action=sales_delivery_note';
-            } else {
-                alert((res && res.msg) || 'Không xử lý được.');
-                $btn.prop('disabled', false);
-            }
-        }, 'json').fail(function () { alert('Lỗi mạng/Server.'); $btn.prop('disabled', false); });
+        window.BO_CORE.outbound($card.data('id')).then(function (url) {
+            $card.find('.om-picked-check').prop('checked', true);
+            paintPicked($card, true);
+            window.location.href = url;
+        }, function (err) { sayError(err); $btn.prop('disabled', false); });
     }
     $(document).on('click', '.om-confirm-outbound', function () {
         var $card = $(this).closest('.om-card'), $btn = $(this);
@@ -100,7 +145,6 @@
         if (!pendingOutbound) { $('#om-outbound-confirm-modal').fadeOut(120); return; }
         var p = pendingOutbound; pendingOutbound = null;
         $('#om-outbound-confirm-modal').fadeOut(120);
-        p.$card.find('.om-picked-check').prop('checked', true).trigger('change'); // tự tích "Đã bốc" (đồng bộ AJAX qua handler sẵn có)
         runConfirmOutbound(p.$card, p.$btn);
     });
 
@@ -108,12 +152,14 @@
      * Mở dạng VIEW CHỒNG LÊN (#om-order-view, khung .app-ov-* của app_shell.css) thay cho modal:
      * phủ vùng nội dung, nút × trên thanh đầu đưa về danh sách card. */
     var curId = 0, curItems = [], curRemoved = [], curAdminMade = false;
-    $(document).on('click', '.om-view-order', function () {
-        var data = $(this).closest('.om-card').data('order');
-        if (!data) return;
+    var curOrder = null;                    // đơn đang mở, đúng như lúc đổ vào view: để biết đã sửa gì, và có ai khác vừa sửa không
+    /** Đổ 1 đơn (dạng data-order của thẻ) vào view Xem đơn. */
+    function fillOrder(data) {
+        curOrder = data;
         curId = data.id;
         curItems = data.items || [];
         curRemoved = [];
+        looking = [];
         curAdminMade = !!Number(data.admin_made);
         // Đơn gắn khách con: "PLHCM › Khách A" (khách mẹ trước) — chữ này cũng là tiêu đề ảnh "Chụp" và modal Hàng thiếu.
         $('#om-modal-cust').text((data.customer || '') + (data.sub ? ' › ' + data.sub : ''));
@@ -133,6 +179,46 @@
             $('#om-order-note').prop('hidden', noteTxt === '');
         }
         renderModal();
+    }
+    /** Đơn viết thành một chuỗi, để biết hai lần đọc có khác nhau không. items: dòng hàng dạng data-order. */
+    function orderMark(note, items) {
+        return JSON.stringify([note, items.map(function (i) { return [i.type, i.pid, i.qty, i.price]; })]);
+    }
+    /** Đọc lại 1 đơn từ máy chủ và nhớ vào thẻ của nó. */
+    function freshOrder(id) {
+        return window.BO_CORE.one(id).then(function (o) {
+            if (!o) throw new Error('Đơn này vừa bị xóa ở nơi khác. Tải lại trang để xem danh sách mới nhất.');
+            $('.om-card[data-id="' + id + '"]').data('order', o);
+            return o;
+        });
+    }
+    /** Dòng hàng đang có trong bảng: dòng cũ của đơn trước, dòng mới thêm (hoặc vừa đổi hàng) sau, đúng thứ tự máy chủ sẽ lưu. */
+    function tableItems() {
+        var rows = $('#om-modal-body tr').map(function () {
+            var $tr = $(this);
+            return { isNew: !!$tr.attr('data-new'), type: $tr.attr('data-type') || 'product', pid: Number($tr.attr('data-pid')) || 0,
+                     qty: qtyVal($tr.find('.om-qty-input')), price: Number($tr.attr('data-price')) || 0 };
+        }).get();
+        return rows.filter(function (r) { return !r.isNew; }).concat(rows.filter(function (r) { return r.isNew; }));
+    }
+    /** Đơn như đang hiện trong view, kể cả chỗ vừa sửa chưa lưu. */
+    function viewMark() {
+        return orderMark(curAdminMade ? $('#om-order-note-edit').val().trim() : curOrder.note, tableItems());
+    }
+    function orderEdited() {
+        return $('#om-order-view').is(':visible') && (looking.length > 0 || viewMark() !== orderMark(curOrder.note, curOrder.items));
+    }
+
+    $(document).on('click', '.om-view-order', function () {
+        var data = $(this).closest('.om-card').data('order');
+        if (!data) return;
+        fillOrder(data);
+        // Trang có thể mở từ lâu mà chi nhánh vừa sửa đơn: hỏi lại máy chủ. Mất mạng thì vẫn xem được, lúc Lưu sẽ hỏi lần nữa.
+        freshOrder(data.id).then(function (o) {
+            if (curOrder !== data || orderEdited() || orderMark(o.note, o.items) === orderMark(data.note, data.items)) return;
+            fillOrder(o);
+            omToast('Đơn vừa được sửa ở nơi khác, đây là số mới nhất.', 'warn');
+        }).catch(function () {});
         $('#om-add-search').val('');
         $('#om-add-suggest').empty().hide();
         $('#om-order-view').scrollTop(0).find('.app-ov-scroll').scrollTop(0);
@@ -192,9 +278,7 @@
         if ($('#om-modal-body tr[data-pid="' + id + '"][data-type="' + type + '"]').length) {
             omToast('Sản phẩm này đã có trong đơn — vẫn thêm thành dòng mới.', 'warn');
         }
-        $.getJSON(BASE + 'product_slip_info', { product_id: id, type: type }, function (res) {
-            if (!res || !res.ok || !res.data) { alert('Không lấy được thông tin hàng hóa.'); refocus(); return; }
-            var d = res.data;
+        itemInfo(type, id, function (d) {
             var name = d.product_name || '', unit = d.unit || '';
             var price = Number(d.system_price) || 0, weight = Number(d.weight_kg) || 0;
             var hasStock = (type !== 'material');
@@ -217,7 +301,7 @@
             var sc = $('#om-order-view .app-ov-scroll')[0];
             if (sc) sc.scrollTop = sc.scrollHeight;
             refocus(); // chọn xong -> sẵn sàng nhập thêm
-        });
+        }, refocus);
     }
 
     // Xóa 1 dòng: dòng cũ -> ghi nhận idx để báo backend bỏ khỏi đơn; dòng mới -> chỉ gỡ khỏi DOM.
@@ -279,7 +363,7 @@
         var tot = {};
         $('#om-modal-body tr').each(function () {
             var $tr = $(this), k = rowKey($tr);
-            tot[k] = (tot[k] || 0) + (Number($tr.find('.om-qty-input').val()) || 0);
+            tot[k] = (tot[k] || 0) + qtyVal($tr.find('.om-qty-input'));
         });
         return tot;
     }
@@ -301,7 +385,7 @@
         var tot = qtyTotals();
         $('#om-modal-body tr').each(function () { updateStatus($(this), tot); paintOnHand($(this)); });
         markDupes();
-        updateWarn(tot);
+        updateWarn();
         recalc();
     }
 
@@ -342,22 +426,31 @@
         });
     }
 
-    // Banner cảnh báo tổng hợp các sản phẩm vượt tồn (mỗi sản phẩm 1 dòng, SL đã cộng dồn).
-    function updateWarn(tot) {
-        tot = tot || qtyTotals();
-        var lines = [], seen = {};
-        $('#om-modal-body tr').each(function () {
-            var $tr = $(this), k = rowKey($tr);
-            var stockAttr = $tr.attr('data-stock');
-            if (seen[k] || stockAttr === '' || stockAttr == null) return;
-            seen[k] = true;
-            var stock = Number(stockAttr);
-            var qty = tot[k] || 0;
-            if (qty > stock) {
-                lines.push({ name: $tr.attr('data-name') || '', unit: $tr.attr('data-unit') || '',
-                             stock: stock, lack: Math.round((qty - stock) * 100) / 100 });
-            }
+    /** Các sản phẩm vượt tồn trong những dòng { key, name, unit, qty, stock } (stock null: không so tồn, như NVL). 1 sản phẩm nằm nhiều dòng thì
+     *  cộng dồn, liệt kê 1 lần: { key, name, unit, qty, stock, lack }. */
+    function shortsOf(lines) {
+        var by = {}, order = [];
+        lines.forEach(function (l) {
+            if (by[l.key]) { by[l.key].qty += l.qty; return; }
+            if (l.stock == null) return;
+            by[l.key] = { key: l.key, name: l.name, unit: l.unit, qty: l.qty, stock: l.stock };
+            order.push(by[l.key]);
         });
+        return order.filter(function (s) { s.lack = Math.round((s.qty - s.stock) * 100) / 100; return s.qty > s.stock; });
+    }
+
+    /** Sản phẩm vượt tồn theo số ĐANG hiện trong bảng, kể cả chỗ vừa sửa chưa lưu. */
+    function tableShorts() {
+        return shortsOf($('#om-modal-body tr').map(function () {
+            var $tr = $(this), stockAttr = $tr.attr('data-stock');
+            return { key: rowKey($tr), name: $tr.attr('data-name') || '', unit: $tr.attr('data-unit') || '', qty: qtyVal($tr.find('.om-qty-input')),
+                     stock: (stockAttr === '' || stockAttr == null) ? null : Number(stockAttr) };
+        }).get());
+    }
+
+    // Banner cảnh báo tổng hợp các sản phẩm vượt tồn (mỗi sản phẩm 1 dòng, SL đã cộng dồn).
+    function updateWarn() {
+        var lines = tableShorts();
         var $w = $('#om-modal-warn');
         if (!lines.length) { $w.hide().empty(); return; }
         var html = '<div class="om-warn-head"><i class="fa-solid fa-triangle-exclamation"></i> Vượt tồn — điều chỉnh quá tồn hiện có:</div><ul>';
@@ -368,11 +461,12 @@
         $w.html(html).show();
     }
 
+    // Giá / khối lượng đọc từ ATTRIBUTE chứ không dùng .data(): jQuery nhớ .data() từ lần đọc đầu, đổi hàng trong dòng thì vẫn ra số của hàng cũ.
     $(document).on('input', '.om-qty-input', function () {
         var $tr = $(this).closest('tr');
-        var qty = Number($(this).val()) || 0;
-        var price = Number($tr.data('price')) || 0;
-        var weight = Number($tr.data('weight')) || 0;
+        var qty = qtyVal($(this));
+        var price = Number($tr.attr('data-price')) || 0;
+        var weight = Number($tr.attr('data-weight')) || 0;
         $tr.find('.om-line-value').text(money(qty * price));
         $tr.find('.om-line-weight').text(wt(qty * weight));
         refreshRows();
@@ -391,21 +485,31 @@
     function recalc() {
         var val = 0, wgt = 0;
         $('#om-modal-body tr').each(function () {
-            var qty = Number($(this).find('.om-qty-input').val()) || 0;
-            val += qty * (Number($(this).data('price')) || 0);
-            wgt += qty * (Number($(this).data('weight')) || 0);
+            var qty = qtyVal($(this).find('.om-qty-input'));
+            val += qty * (Number($(this).attr('data-price')) || 0);
+            wgt += qty * (Number($(this).attr('data-weight')) || 0);
         });
         $('#om-modal-value').text(money(val) + ' đ');
         $('#om-modal-weight').text(money(wgt) + ' kg');
     }
 
-    $(document).on('click', '#om-save-qty', function () {
+    /** Dòng đã chọn hàng mà chưa có số lượng: nói tên hàng, đưa con trỏ vào ô đầu tiên. Trả true nếu có dòng như vậy. */
+    function lacksQty($rows, input) {
+        var $no = $rows.filter(function () { return qtyVal($(this).find(input)) <= 0; });
+        if (!$no.length) return false;
+        alert('Chưa có số lượng: ' + $no.map(function () { return $(this).attr('data-name'); }).get().join(', ') + '.\nNhập số lượng, hoặc xóa dòng đó khỏi đơn.');
+        $no.first().find(input).trigger('focus').trigger('select');
+        return true;
+    }
+
+    var leaving = false;                    // vừa lưu xong, trang tự tải lại: đừng hỏi "còn chỗ chưa lưu"
+    $(document).on('click', '#om-save-qty', function () { whenListed($(this), saveOrder); });
+    function saveOrder() {
         var q = {}, additions = [];
         $('#om-modal-body tr').each(function () {
             var $tr = $(this);
-            var qty = Number($tr.find('.om-qty-input').val()) || 0;
+            var qty = qtyVal($tr.find('.om-qty-input'));
             if ($tr.attr('data-new')) {
-                if (qty <= 0) return; // dòng mới SL 0 -> bỏ qua
                 additions.push({
                     type: $tr.attr('data-type') || 'product',
                     product_id: Number($tr.attr('data-pid')) || 0,
@@ -420,47 +524,63 @@
             }
         });
         if (!$('#om-modal-body tr').length) { alert('Đơn phải còn ít nhất 1 sản phẩm.'); return; }
-        var $btn = $(this).prop('disabled', true);
+        if (lacksQty($('#om-modal-body tr[data-new]'), '.om-qty-input')) return;
+        if (!orderEdited()) { close(); omToast('Đơn không có gì thay đổi nên không gửi thông báo.'); return; }
+        var $btn = $('#om-save-qty').prop('disabled', true);
         var body = { id: curId, quantities: q, additions: additions, removed: curRemoved };
         if (curAdminMade) body.note = $('#om-order-note-edit').val();   // chỉ đơn nhà máy tạo mới gửi ghi chú (server cũng chỉ nhận cho loại đơn này)
-        $.ajax({
-            url: BASE + 'update_quantities', method: 'POST',
-            contentType: 'application/json',
-            data: JSON.stringify(body), dataType: 'json'
-        }).done(function (res) {
-            if (res && res.ok) {
+        var was = orderMark(curOrder.note, curOrder.items), mine = viewMark();
+        // Máy chủ sửa đơn theo SỐ THỨ TỰ dòng: chi nhánh vừa thêm bớt dòng mà cứ lưu thì số lượng vào nhầm hàng. Nên đọc lại đơn ngay trước khi lưu.
+        freshOrder(curId).then(function (o) {
+            var now = orderMark(o.note, o.items);
+            if (now !== was && now !== mine) {      // khớp chỗ đang lưu: lần bấm trước đã ghi được, chỉ mất câu trả lời
+                if (confirm('Đơn này vừa được sửa ở nơi khác (chi nhánh, hoặc người khác ở nhà máy) nên chưa lưu.\n\nOK: mở số mới nhất, chỗ bạn vừa sửa phải làm lại.\nHủy: ở lại xem chỗ mình đang sửa.')) fillOrder(o);
+                return;
+            }
+            return (now === mine ? Promise.resolve() : call('update_quantities', body, 'json')).then(function () {
                 // Không hỏi xác nhận -> ẩn modal, ghi nhớ id đơn để chớp sáng card sau khi
                 // trang tải lại (dùng chung flashNewOrderCard() ở cuối file).
                 try { sessionStorage.setItem('om_new_order_id', String(curId)); } catch (e) {}
+                leaving = true;
                 close();
                 location.reload();
-            } else { alert('Không lưu được.'); $btn.prop('disabled', false); }
-        }).fail(function () { alert('Lỗi mạng/Server.'); $btn.prop('disabled', false); });
-    });
+            });
+        }).catch(sayError).then(function () { $btn.prop('disabled', false); });
+    }
 
     /* ---------- Đóng view "Xem đơn hàng" -> về danh sách card ---------- */
     function close() {
         $('#om-add-suggest').empty().hide();
         $('#om-order-view').fadeOut(120, function () { $('body').removeClass('app-ov-open'); });
     }
-    $(document).on('click', '#om-order-close', close);
+    $(document).on('click', '#om-order-close', function () {
+        if (orderEdited() && !confirm('Chỗ vừa sửa trong đơn chưa lưu, đóng thì mất. Đóng?')) return;
+        close();
+    });
+    // Tải lại trang, đóng tab lúc còn chỗ chưa lưu: trình duyệt hỏi lại.
+    window.addEventListener('beforeunload', function (e) {
+        if (leaving || !(orderEdited() || $('#om-new-order-view').is(':visible') && newOrderHasRows())) return;
+        e.preventDefault();
+        e.returnValue = '';
+    });
 
     /* ---------- "Chụp" đơn hàng -> copy ảnh vào clipboard để gửi khách (giống Chụp hàng thiếu) ----------
      * Bảng giờ nằm trong vùng cuộn có chiều cao cố định, chụp thẳng thì đơn dài bị cắt theo khung.
      * Nên dựng BẢN SAO đầy đủ (tiêu đề + cảnh báo + bảng) vào #om-order-capture — nằm trong sân
      * khấu vô hình .om-capture-stage — rồi chụp khối đó. Bản sao bỏ sẵn phần .no-capture (nút xoá
-     * dòng, cột Trạng thái, nhãn Trùng SP) và thay ô nhập SL bằng chữ; gỡ id để không trùng id thật. */
-    function buildOrderCapture() {
+     * dòng, cột Trạng thái, nhãn Trùng SP) và thay ô nhập SL bằng chữ; gỡ id để không trùng id thật.
+     * withWarn: chỉ bản điện thoại truyền (true = kèm khung Vượt tồn, false = không); máy tính thì ảnh giống như đang hiện. */
+    function buildOrderCapture(withWarn) {
         var $cap = $('#om-order-capture').empty();
         $('<h3 class="om-modal-title"><i class="fa-solid fa-receipt"></i> </h3>')
             .append(document.createTextNode($('#om-modal-cust').text()))
             .appendTo($cap);
-        if ($('#om-modal-warn').is(':visible')) {
+        if (withWarn === undefined ? $('#om-modal-warn').is(':visible') : withWarn && $('#om-modal-warn').children().length) {
             $('#om-modal-warn').clone().removeAttr('id').removeAttr('style').appendTo($cap);
         }
         var $tbl = $('#om-order-table').clone();
         // .clone() không mang theo giá trị ô nhập user vừa gõ (chỉ thuộc tính value ban đầu) -> đọc từ bảng thật theo thứ tự.
-        var qtys = $('#om-order-table .om-qty-input').map(function () { return this.value; }).get();
+        var qtys = $('#om-order-table .om-qty-input').map(function () { return withWarn === undefined ? this.value : wt(qtyVal($(this))); }).get();
         $tbl.find('.om-qty-input').each(function (i) {
             $(this).replaceWith($('<span class="om-cap-qty"></span>').text(qtys[i] != null ? qtys[i] : ''));
         });
@@ -591,13 +711,11 @@
         if (dupe.length) omToast('Sản phẩm này đã có ở dòng khác trong đơn — vẫn đổi, đơn sẽ có 2 dòng.', 'warn');
 
         $inp.prop('disabled', true);
-        $.getJSON(BASE + 'product_slip_info', { product_id: id, type: type }, function (res) {
-            if (!res || !res.ok || !res.data) { alert('Không lấy được thông tin hàng hóa.'); omRestoreSwapName($wrap, origName); return; }
-            var d = res.data;
+        itemInfo(type, id, function (d) {
             var name = d.product_name || '', unit = d.unit || '';
             var price = Number(d.system_price) || 0, weight = Number(d.weight_kg) || 0;
             var hasStock = (type !== 'material');
-            var qty = Number($tr.find('.om-qty-input').val()) || 0;
+            var qty = qtyVal($tr.find('.om-qty-input'));
 
             // Dòng CŨ (idx thật) -> báo backend bỏ dòng cũ, biến dòng này thành dòng "mới" mang SP mới.
             var oldIdx = $tr.attr('data-idx');
@@ -608,21 +726,19 @@
                .attr('data-stock', hasStock ? (Number(d.stock) || 0) : '')
                .attr('data-onhand', onHandAttr(d.stock))
                .attr('data-name', name).attr('data-unit', unit)
-               .data('price', price).data('weight', weight);
+               .attr('data-price', price).attr('data-weight', weight);
             $tr.find('.om-unit').text(unit);
             $tr.find('.om-line-price').text(money(price));
             $tr.find('.om-line-value').text(money(qty * price));
             $tr.find('.om-line-weight').text(wt(qty * weight));
             omRestoreSwapName($wrap, name);
             refreshRows();
-        }).fail(function () {
-            alert('Lỗi mạng/Server.'); omRestoreSwapName($wrap, origName);
-        });
+        }, function () { omRestoreSwapName($wrap, origName); });
     }
 
     /* =====================================================================
-     *  XEM HÀNG THIẾU (trong modal Xem đơn hàng) — chỉ các dòng đang thiếu
-     *  tồn (curItems[].short). "Gỡ tạm" + "dự kiến ngày có lại" chỉ tồn tại
+     *  XEM HÀNG THIẾU (trong modal Xem đơn hàng) — chỉ thành phẩm đang thiếu
+     *  tồn (NVL không so tồn). "Gỡ tạm" + "dự kiến ngày có lại" chỉ tồn tại
      *  trong phiên xem hiện tại (không lưu DB) — đóng modal là mất.
      * ===================================================================== */
     var shortageItems = [];
@@ -642,19 +758,22 @@
         return { label: label, unset: false };
     }
 
+    /** 5 ô của 1 dòng hàng thiếu (cả bảng trên màn lẫn ảnh gửi khách). dinfo: cột "Dự kiến ngày có lại" { label, unset }. */
+    function shortageCells(it, dinfo) {
+        var unit = it.unit || '';
+        return '<td class="text-left">' + esc(it.name) + '</td>'
+             + '<td>' + wt(it.qty) + ' ' + esc(unit) + '</td>'
+             + '<td>' + wt(it.stock) + ' ' + esc(unit) + '</td>'
+             + '<td class="om-shortage-lack">' + wt(it.lack) + ' ' + esc(unit) + '</td>'
+             + '<td class="om-shortage-date' + (dinfo.unset ? ' is-unset' : '') + '">' + esc(dinfo.label) + '</td>';
+    }
+
     function renderShortageTable() {
         var rows = '';
         $.each(shortageItems, function (i, it) {
-            var dinfo = fmtShortageDate(it.planDate);
-            var unit = it.unit || '';
-            rows += '<tr data-i="' + i + '">'
-                  + '<td class="text-left">' + esc(it.name) + '</td>'
-                  + '<td>' + wt(it.qty) + ' ' + esc(unit) + '</td>'
-                  + '<td>' + wt(it.stock) + ' ' + esc(unit) + '</td>'
-                  + '<td class="om-shortage-lack">' + wt(it.lack) + ' ' + esc(unit) + '</td>'
-                  + '<td class="om-shortage-date' + (dinfo.unset ? ' is-unset' : '') + '">' + esc(dinfo.label) + '</td>'
+            rows += '<tr data-i="' + i + '">' + shortageCells(it, fmtShortageDate(it.planDate))
                   + '<td class="no-capture">'
-                  + (it.is_material ? '' : '<button type="button" class="om-shortage-row-addplan" title="Thêm sản phẩm này vào lịch sản xuất"><i class="fa-solid fa-calendar-plus"></i></button>')
+                  + '<button type="button" class="om-shortage-row-addplan" title="Thêm sản phẩm này vào lịch sản xuất"><i class="fa-solid fa-calendar-plus"></i></button>'
                   + '<button type="button" class="om-shortage-row-del" title="Gỡ tạm khỏi danh sách">&times;</button></td>'
                   + '</tr>';
         });
@@ -664,22 +783,7 @@
     }
 
     $(document).on('click', '#om-view-shortage-btn', function () {
-        // Gộp các dòng cùng sản phẩm (đơn cho phép 1 SP nhiều dòng): thiếu = tổng SL − tồn, mỗi SP 1 dòng.
-        var byKey = {}, order = [];
-        $.each(curItems || [], function (i, it) {
-            var k = (it.type || 'product') + ':' + it.pid;
-            if (!byKey[k]) {
-                byKey[k] = { pid: it.pid, name: it.name, unit: it.unit, qty: 0, stock: Number(it.stock) || 0,
-                             is_material: !!it.is_material, planDate: '' };
-                order.push(k);
-            }
-            byKey[k].qty += Number(it.qty) || 0;
-        });
-        shortageItems = order.map(function (k) { return byKey[k]; }).filter(function (it) {
-            if (it.is_material) return false; // NVL không so tồn (giống cờ is_short phía server)
-            it.lack = Math.round((it.qty - it.stock) * 100) / 100;
-            return it.lack > 0;
-        });
+        shortageItems = tableShorts().map(function (s) { return $.extend(s, { pid: Number(s.key.split(':')[1]), planDate: '' }); });
         $('#om-shortage-cust').text($('#om-modal-cust').text());
         renderShortageTable();
         $('#om-shortage-modal').fadeIn(120);
@@ -789,7 +893,6 @@
         var i = Number($(this).closest('tr').data('i'));
         var it = shortageItems[i];
         if (!it) return;
-        if (it.is_material) { alert('NVL / bao bì không có công thức sản xuất để đối chiếu.'); return; }
         openRecipeModal(it);
     });
 
@@ -1083,8 +1186,8 @@
     function bumpNewQty($row, by) {
         var $q = $row.find('.om-new-qty-input').first();
         if (!$q.length || !by) return;
-        var cur = parseFloat(String($q.val()).replace(',', '.')) || 0;
-        $q.val(Math.round((cur + by) * 1e6) / 1e6).trigger('input');
+        var n = Math.max(0, Math.round((qtyVal($q) + by) * 1e6) / 1e6);
+        $q.val(String(n).replace('.', ',')).trigger('input');
     }
     // "loại:id" -> {n, t}: số lần bấm phím dồn thêm khi dòng ĐẦU của SP còn chờ máy chủ trả thông tin (bấm nhanh 2-3 lần vẫn ra 1 dòng số lượng 2-3, không ra 2-3 dòng).
     var newKeyPending = {};
@@ -1191,7 +1294,10 @@
         $items.eq(newAddIdx).addClass('active')[0].scrollIntoView({ block: 'nearest' });
     });
 
-    $(document).on('click', '.om-new-row-suggest li', function () { omChooseNewSuggest($(this).closest('tr'), $(this)); });
+    $(document).on('click', '.om-new-row-suggest li', function (e) {
+        e.stopPropagation();            // danh sách gợi ý nằm trong ô tên: để lọt xuống thì ô đó tưởng bấm vào để đổi hàng
+        omChooseNewSuggest($(this).closest('tr'), $(this));
+    });
 
     // Dòng nháp bị bỏ trống mà rời focus (click ra ngoài) -> tự ẩn (gọi lại qua nút "+").
     // Dòng đang SỬA (đổi sang SP khác) mà rời focus -> khôi phục lại nội dung cũ.
@@ -1232,14 +1338,7 @@
         }
         var wasEditing = $tr.hasClass('om-new-row-editing');
         $tr.removeClass('om-new-row-draft om-new-row-editing'); // chặn focusout xoá/khôi phục dòng trong lúc chờ AJAX (giữ backup phòng khi lỗi)
-        $.getJSON(BASE + 'product_slip_info', { product_id: id, type: type }, function (res) {
-            if (!res || !res.ok || !res.data) {
-                alert('Không lấy được thông tin hàng hóa.');
-                $tr.addClass(wasEditing ? 'om-new-row-editing' : 'om-new-row-draft');
-                if (!noFocus) $tr.find('.om-new-row-search').focus();
-                return;
-            }
-            var d = res.data;
+        itemInfo(type, id, function (d) {
             var name = d.product_name || '', unit = d.unit || '';
             var price = Number(d.system_price) || 0, weight = Number(d.weight_kg) || 0;
             var hasStock = (type !== 'material');
@@ -1252,7 +1351,8 @@
             // Điền từng ô theo class (không theo thứ tự cột). Ảnh SP bên trái tên (như "Đơn hiện tại"); nút xóa = icon thùng rác ở ô cuối (bên phải dòng).
             var img = hasStock ? (d.image_url || '') : '';
             $tr.find('td.om-c-name').html(omThumbHtml(img) + '<span class="om-row-name">' + esc(name) + '</span>');
-            $tr.find('td.om-c-qty').html('<input type="number" class="om-new-qty-input" min="0" value="1"> <span class="om-unit">' + esc(unit) + '</span>');
+            // Ô chữ chứ không phải ô số: trình duyệt tiếng Anh bỏ mất dấu phẩy trong ô số, gõ "12,5" ra 125.
+            $tr.find('td.om-c-qty').html('<input type="text" inputmode="decimal" autocomplete="off" class="om-new-qty-input" value="1"> <span class="om-unit">' + esc(unit) + '</span>');
             $tr.find('td.om-c-price').text(money(price));
             $tr.find('td.om-c-val').addClass('om-new-line-value').text(money(price));
             $tr.find('td.om-c-status').addClass('om-new-status-cell');
@@ -1262,6 +1362,9 @@
             recalcNew();
             if (!noFocus) $tr.find('.om-new-qty-input').focus().select(); // (#2) chọn xong -> nhảy qua Số lượng
             if (typeof done === 'function') done($tr);
+        }, function () {
+            $tr.addClass(wasEditing ? 'om-new-row-editing' : 'om-new-row-draft');
+            if (!noFocus) $tr.find('.om-new-row-search').focus();
         });
     }
 
@@ -1275,15 +1378,16 @@
     // (attribute đổi) giá trị dòng + tổng vẫn tính theo SP cũ.
     $(document).on('input', '.om-new-qty-input', function () {
         var $tr = $(this).closest('tr');
-        var qty = Number($(this).val()) || 0;
+        var qty = qtyVal($(this));
         var price = Number($tr.attr('data-price')) || 0;
         $tr.find('.om-new-line-value').text(money(qty * price));
         updateStatusNew($tr);
         recalcNew();
     });
 
-    // Enter ở ô Số lượng -> chốt dòng (đã tự cập nhật qua 'input' ở trên) rồi mở dòng nháp kế tiếp để gõ liên tục.
+    // Enter ở ô Số lượng -> chốt dòng (đã tự cập nhật qua 'input' ở trên) rồi mở dòng nháp kế tiếp để gõ liên tục. ↑ / ↓ thêm, bớt 1.
     $(document).on('keydown', '.om-new-qty-input', function (e) {
+        if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); bumpNewQty($(this).closest('tr'), e.key === 'ArrowUp' ? 1 : -1); return; }
         if (e.key !== 'Enter') return;
         e.preventDefault();
         addDraftRow(true);
@@ -1292,7 +1396,7 @@
     // Trạng thái 1 dòng: so SL hiện tại với tồn (data-stock). NVL/không có tồn -> "Đủ".
     function updateStatusNew($tr) {
         var stockAttr = $tr.attr('data-stock');
-        var qty = Number($tr.find('.om-new-qty-input').val()) || 0;
+        var qty = qtyVal($tr.find('.om-new-qty-input'));
         var html, lack = 0;
         if (stockAttr !== '' && stockAttr != null) {
             var stock = Number(stockAttr);
@@ -1312,7 +1416,7 @@
     function recalcNew() {
         var val = 0, kg = 0;
         $('#om-new-modal-body tr').each(function () {
-            var qty = Number($(this).find('.om-new-qty-input').val()) || 0;
+            var qty = qtyVal($(this).find('.om-new-qty-input'));
             val += qty * (Number($(this).attr('data-price')) || 0);
             kg  += qty * (Number($(this).attr('data-weight')) || 0);     // khối lượng 1 đơn vị (kg) lấy từ product_weights lúc chọn SP
         });
@@ -1362,15 +1466,16 @@
         });
     });
 
-    $(document).on('click', '#om-save-new-order', function () {
+    $(document).on('click', '#om-save-new-order', function () { whenListed($(this), createOrder); });
+    function createOrder() {
         var pick = readNewCustomer();
         var customerId = pick.parent;
         if (!customerId) { alert('Chọn chi nhánh trước.'); return; }
-        var items = [];
-        $('#om-new-modal-body tr').each(function () {
+        var items = [], $rows = $('#om-new-modal-body tr[data-pid]');       // dòng nháp chưa chọn hàng thì không có data-pid
+        if (lacksQty($rows, '.om-new-qty-input')) return;
+        $rows.each(function () {
             var $tr = $(this);
-            var qty = Number($tr.find('.om-new-qty-input').val()) || 0;
-            if (qty <= 0) return;
+            var qty = qtyVal($tr.find('.om-new-qty-input'));
             items.push({
                 type: $tr.attr('data-type') || 'product',
                 product_id: Number($tr.attr('data-pid')) || 0,
@@ -1384,18 +1489,19 @@
         if (!items.length) { alert('Thêm ít nhất 1 sản phẩm.'); return; }
         var orderDate = $('#om-new-order-date').val() || '';
         var note = $('#om-new-order-note').val().trim();
-        var $btn = $(this).prop('disabled', true);
+        var $btn = $('#om-save-new-order').prop('disabled', true);
         $.post(BASE + 'create_manual_order', { customer_id: customerId, branch_customer_id: pick.sub, items: JSON.stringify(items), order_date: orderDate, note: note }, function (res) {
             if (res && res.ok) {
                 // Không hỏi xác nhận -> ghi nhớ id đơn vừa tạo để phóng to nhẹ card sau khi
                 // trang tải lại (xem flashNewOrderCard() cuối file).
                 try { sessionStorage.setItem('om_new_order_id', String(res.id)); } catch (e) {}
+                leaving = true;
                 location.reload();
             } else {
                 alert((res && res.msg) || 'Không tạo được đơn.'); $btn.prop('disabled', false);
             }
         }, 'json').fail(function () { alert('Lỗi mạng/Server.'); $btn.prop('disabled', false); });
-    });
+    }
 
     /* =====================================================================
      *  CÀI ĐẶT: tự xóa (ẩn) đơn đã bốc sau X ngày
@@ -1578,28 +1684,43 @@
         $('#om-picking-sum-val').text((sum.text || '—') + (sum.weight ? ' · ' + wt(sum.weight) + ' kg' : ''));
     }
 
-    // Cho lại 1 dòng nhân viên đã gỡ vào phiếu (dùng chung endpoint của module Kho).
+    // Cho lại 1 dòng nhân viên đã gỡ vào phiếu.
     $(document).on('click', '.om-pk-restore', function () {
         var id = Number($(this).data('item-id')) || 0;
         if (!id) return;
-        $.post('?mod=warehouse&controllers=warehouse&action=set_item_removed',
-            { item_id: id, removed: '' }, function (res) {
-                if (!res || !res.ok) { alert((res && res.msg) || 'Không phục hồi được.'); return; }
-                pickingSlip = res.slip;
-                renderPicking();
-            }, 'json').fail(function () { alert('Lỗi mạng/Server.'); });
+        window.BO_CORE.restoreLine(id).then(function (slip) {
+            pickingSlip = slip;
+            renderPicking();
+        }, sayError);
     });
 
+    /** Chỗ đơn đã được sửa SAU khi gửi phiếu xuống kho: phiếu giữ số lúc gửi, nên lấy số của kho là mất những chỗ này. Trả mảng câu chữ. */
+    function editedSinceSent(slip, order) {
+        var by = {}, keys = [];
+        function at(key, name, unit) {
+            if (!by[key]) { by[key] = { name: name, unit: unit, sent: 0, now: 0 }; keys.push(key); }
+            return by[key];
+        }
+        (slip.items || []).forEach(function (i) {
+            if (!i.off_flow && !i.added_by_staff) at(i.item_type + ':' + i.item_id, i.product_name, i.unit).sent += Number(i.qty_order);
+        });
+        order.items.forEach(function (i) { at(i.type + ':' + i.pid, i.name, i.unit).now += i.qty; });
+        return keys.map(function (k) { return by[k]; }).filter(function (v) { return Math.abs(v.sent - v.now) > 0.0001; })
+            .map(function (v) { return '• ' + v.name + ': lúc gửi kho ' + wt(v.sent) + ', nay sửa thành ' + wt(v.now) + ' ' + v.unit; });
+    }
     $(document).on('click', '#om-picking-sync', function () {
         if (!pickingSlip) return;
-        if (!confirm('Lấy số nhân viên kho đã soạn ghi đè lên đơn hàng gốc? Số cũ của đơn sẽ mất.')) return;
-        var $btn = $(this).prop('disabled', true);
-        $.post(BASE + 'sync_picking_slip', { slip_id: pickingSlip.id }, function (res) {
-            $btn.prop('disabled', false);
-            if (!res || !res.ok) { alert((res && res.msg) || 'Không cập nhật được.'); return; }
-            alert('Đã cập nhật đơn hàng: ' + res.lines + ' dòng, ' + wt(res.weight) + ' kg.');
-            location.reload();
-        }, 'json').fail(function () { $btn.prop('disabled', false); alert('Lỗi mạng/Server.'); });
+        var slip = pickingSlip, $btn = $(this).prop('disabled', true);
+        freshOrder(slip.order_id).then(function (order) {
+            var lost = editedSinceSent(slip, order);
+            if (!confirm(lost.length
+                ? 'Đơn đã được sửa sau khi gửi phiếu xuống kho:\n' + lost.join('\n') + '\n\nLấy số của kho thì mất những chỗ sửa này. Muốn giữ thì bấm Hủy rồi báo kho sửa số trên phiếu.\n\nVẫn lấy số của kho?'
+                : 'Lấy số nhân viên kho đã soạn ghi đè lên đơn hàng gốc? Số cũ của đơn sẽ mất.')) return;
+            return call('sync_picking_slip', { slip_id: slip.id }).then(function (res) {
+                alert('Đã cập nhật đơn hàng: ' + res.lines + ' dòng, ' + wt(res.weight) + ' kg.');
+                location.reload();
+            });
+        }).catch(sayError).then(function () { $btn.prop('disabled', false); });
     });
 
     /* Ảnh của hàng ngoài luồng: mở KHUNG XEM ẢNH chồng lên modal Phiếu soạn (PhotoTools.gallery: máy tính lăn chuột phóng/thu, nắm kéo,
@@ -1709,5 +1830,118 @@
     $(document).on('keydown', '.om-fb-text', function (e) {
         if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); fbSend($(this).closest('.om-fb')); }
     });
+
+    /* =====================================================================
+     *  BẢN ĐIỆN THOẠI (branch_orders_mobile.js) dùng chung cách tính, lệnh máy chủ và tờ ảnh với bản máy tính.
+     *  Lệnh nào cũng trả Promise, không làm được thì ném lỗi: mất mạng là TypeError của fetch, máy chủ từ chối là câu máy chủ trả về.
+     * ===================================================================== */
+    /** kind: 'get' = gửi trên địa chỉ · 'json' = thân JSON · bỏ trống = như $.post. */
+    function call(action, data, kind) {
+        var url = BASE + action, o = { credentials: 'same-origin' };
+        if (kind === 'get') url += '&' + new URLSearchParams(data);
+        else {
+            o.method = 'POST';
+            o.body = kind === 'json' ? JSON.stringify(data) : new URLSearchParams(data);
+            if (kind === 'json') o.headers = { 'Content-Type': 'application/json' };
+        }
+        return fetch(url, o).then(function (r) { return r.json(); }).then(function (res) {
+            if (!res || !res.ok) throw new Error((res && (res.msg || res.message)) || 'Máy chủ chưa làm được việc này. Thử lại.');
+            return res;
+        });
+    }
+    function flag(on) { return on ? 1 : ''; }
+
+    var stageBusy = Promise.resolve();      // chỉ có một sân khấu chụp: ảnh sau đợi ảnh trước xong
+    /** Dựng tờ vào sân khấu chụp bằng fill() rồi trả Promise<Blob PNG>. Tờ hẹp (.is-narrow) để khách mở trên điện thoại đọc được ngay;
+        kiểu chữ, màu theo bản máy tính dù đang mở trên điện thoại. */
+    function stagePng(fill) {
+        function run() {
+            var $cap = $('#om-order-capture').addClass('is-narrow');
+            var clear = function () { $cap.empty().removeClass('is-narrow'); };
+            if (typeof window.html2canvas !== 'function') { clear(); throw new Error('Không nạp được công cụ chụp ảnh. Kiểm tra mạng rồi mở lại màn này.'); }
+            fill($cap);
+            // iPhone không vẽ được ảnh trên 16,7 triệu điểm: đơn quá dài thì phóng ít hơn 3 lần.
+            var scale = Math.min(3, Math.sqrt(16000000 / ($cap[0].offsetWidth * $cap[0].offsetHeight)));
+            return window.html2canvas($cap[0], { backgroundColor: '#fff', scale: scale, windowWidth: 1200, scrollX: 0, scrollY: 0, onclone: window.NVM && window.NVM.duKieu }).then(function (canvas) {
+                clear();
+                return new Promise(function (ok, bad) {
+                    canvas.toBlob(function (b) { if (b) ok(b); else bad(new Error('Không tạo được ảnh. Thử lại.')); }, 'image/png');
+                });
+            }, function (err) { clear(); throw err; });
+        }
+        stageBusy = stageBusy.then(run, run);
+        return stageBusy;
+    }
+
+    window.BO_CORE = {
+        /* ----- Tính ----- */
+        shorts: shortsOf,
+        /** Cộng các dòng { qty, price, weight }. */
+        sums: function (lines) {
+            return lines.reduce(function (t, l) { return { value: t.value + l.qty * l.price, weight: t.weight + l.qty * l.weight }; }, { value: 0, weight: 0 });
+        },
+        /** Số lượng đổi ra kiện, ops đơn vị một kiện: { whole: số kiện đủ, rem: số lẻ còn lại }. */
+        packs: function (qty, ops) {
+            var w = ops > 0 && qty >= ops ? Math.floor(qty / ops) : 0;
+            return { whole: w, rem: Math.round((qty - w * ops) * 1000) / 1000 };
+        },
+        fold: foldVi,
+
+        /* ----- Đơn hàng ----- */
+        /** Một trang đơn: o = { nhom, q, page } -> { rows, total, page, pages, dem, ngay } (xem om_orders_list). */
+        list: function (o) { return call('orders_list', o, 'get'); },
+        /** Một đơn, lấy mới từ máy chủ. null = đơn đã bị xóa. */
+        one: function (id) { return call('orders_list', { id: id }, 'get').then(function (r) { return r.rows[0] || null; }); },
+        setConfirmed: function (id, on) { return call('set_confirmed', { id: id, confirmed: flag(on) }); },
+        setPicked: function (id, on) { return call('set_picked', { id: id, picked: flag(on) }); },
+        setLock: function (id, on) { return call('set_lock', { id: id, locked: flag(on) }); },
+        setPickup: function (id, when) { return call('set_pickup', { id: id, pickup_time: when }); },              // 'YYYY-MM-DDTHH:MM'
+        remove: function (id) { return call('delete_order', { id: id }); },
+        /** o = { id, quantities: { idx: số }, additions: [dòng mới], removed: [idx], note } (note: chỉ đơn nhà máy tự nhập). */
+        save: function (o) { return call('update_quantities', o, 'json'); },
+        /** o = { customer_id, branch_customer_id, items, order_date, note } -> mã đơn. */
+        create: function (o) { return call('create_manual_order', $.extend({}, o, { items: JSON.stringify(o.items) })).then(function (r) { return r.id; }); },
+        /** Đánh dấu đã bốc, để sẵn đơn cho màn Xuất kho bán hàng. -> địa chỉ màn đó. */
+        outbound: function (id) {
+            return call('confirm_outbound', { id: id }).then(function (r) {
+                try { sessionStorage.setItem('wo_prefill_order', JSON.stringify(r.prefill || {})); } catch (e) {}
+                return '?mod=warehouse_outbound&controllers=warehouse_outbound&action=sales_delivery_note';
+            });
+        },
+        setAutoDelete: function (days) { return call('set_auto_delete_setting', { days: days }); },
+        addSubCustomer: function (o) { return call('create_branch_customer', o).then(function (r) { return r.row; }); },
+
+        /* ----- Phản hồi ghi chú: trả về phản hồi mới của đơn ----- */
+        react: function (id, emoji) { return call('note_feedback_react', { order_id: id, emoji: emoji }).then(function (r) { return r.fb; }); },
+        reply: function (id, text) { return call('note_feedback_reply', { order_id: id, text: text }).then(function (r) { return r.fb; }); },
+
+        /* ----- Hàng hóa ----- */
+        stock: function () { return call('new_order_stock', {}, 'get').then(function (r) { return r.groups; }); },
+        stockOut: function (kw) { return call('new_order_stock_out', { keyword: kw }, 'get').then(function (r) { return r.data; }); },
+        search: function (kw) { return call('search_product_slip', { keyword: kw }, 'get').then(function (r) { return r.data; }); },
+        info: function (type, id) { return call('product_slip_info', { product_id: id, type: type }, 'get').then(function (r) { return r.data; }); },
+        recipe: function (id, lack) { return call('check_shortage_recipe', { product_id: id, shortage: lack }, 'get'); },
+        /** Đưa vào Kế hoạch sản xuất dài ngày. option: tomorrow, 2d, 3d, nextweek -> 'YYYY-MM-DD'. */
+        plan: function (id, option) { return call('ajax_add_shortage_to_plan', { product_ids: JSON.stringify([id]), option: option }).then(function (r) { return r.plan_date; }); },
+
+        /* ----- Phiếu soạn ----- */
+        sendSlip: function (orderId) { return call('send_picking_slip', { order_id: orderId }); },
+        slip: function (id) { return call('picking_slip_review', { slip_id: id }, 'get').then(function (r) { return r.slip; }); },
+        restoreLine: function (lineId) { return call('restore_picking_item', { item_id: lineId }).then(function (r) { return r.slip; }); },
+        syncSlip: function (id) { return call('sync_picking_slip', { slip_id: id }); },
+
+        /* ----- Ảnh gửi khách ----- */
+        /** Ảnh một đơn (dạng hàng của list). withWarn: kèm khung Vượt tồn. */
+        orderPng: function (order, withWarn) { return stagePng(function () { fillOrder(order); buildOrderCapture(!!withWarn); }); },
+        /** Ảnh hàng thiếu. ds: [{ name, unit, qty, stock, lack, when: { label, unset } }]. */
+        shortagePng: function (title, ds) {
+            return stagePng(function ($cap) {
+                var $tbl = $('#om-shortage-table').clone().removeAttr('id').removeAttr('style');
+                $tbl.find('.no-capture').remove();
+                $tbl.find('tbody').removeAttr('id').html(ds.map(function (it) { return '<tr>' + shortageCells(it, it.when) + '</tr>'; }).join(''));
+                $cap.empty().append($('<h3 class="om-modal-title"><i class="fa-solid fa-triangle-exclamation"></i> </h3>').append(document.createTextNode('Hàng thiếu: ' + title)), $tbl);
+            });
+        }
+    };
 
 })(jQuery);

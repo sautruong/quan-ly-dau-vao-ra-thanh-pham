@@ -330,7 +330,16 @@
         window.INVENTORY_DATA = {
             history:     <?php echo json_encode(ir_get_history_page(1, max(1, (int) ($history_total ?? 0))), JSON_UNESCAPED_UNICODE); ?>,
             historyTotal:<?php echo json_encode($history_total ?? 0); ?>,
-            typeImport:  'row_material_receiving'
+            typeImport:  'row_material_receiving',
+            <?php /* Cờ cho bản điện thoại: ẩn nút người dùng không có quyền bấm (máy chủ vẫn tự chặn khi ghi). */
+                $rmr_user = permission_current_user();
+                $rmr_view = permission_find_view('purchase_photos', 'purchase_photos', 'purchase_photos');
+            ?>
+            userId:      <?php echo json_encode((int) ($rmr_user['id'] ?? 0)); ?>,
+            canEdit:     <?php echo json_encode(permission_user_can_edit('inventory_receiving', 'inventory_receiving', 'row_material_receiving')); ?>,
+            canQuickAdd: <?php echo json_encode(!empty($can_quick_add)); ?>,
+            canPhotos:   <?php echo json_encode(permission_is_admin() || ($rmr_user && $rmr_view && permission_user_has_view((int) $rmr_user['id'], (int) $rmr_view['id']))); ?>
+
         };
         // Thông tin cố định in phiếu (sửa trực tiếp trên modal → lưu lại dùng dài lâu).
         window.PRINT_SETTINGS = <?php echo json_encode($print_settings ?? [], JSON_UNESCAPED_UNICODE); ?>;
@@ -343,6 +352,13 @@
     <script src="<?php echo asset_ver('public/js/shared/check_database.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/shared/datetime_picker.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/shared/app_shell.js'); ?>"></script>
+    <?php /* Bản điện thoại: khung dùng chung + màn này. Trên máy tính không hiện gì. */ ?>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_app.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_draft.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_receipt.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/accounting/journal_entry_mobile.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/inventory_receiving/price_impact_mobile.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/inventory_receiving/row_material_receiving_mobile.js'); ?>"></script>
 </body>
 
 </html>

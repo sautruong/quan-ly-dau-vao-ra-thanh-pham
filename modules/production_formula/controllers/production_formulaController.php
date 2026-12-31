@@ -52,6 +52,7 @@ function get_recipeAction()
         'success'  => true,
         'product'  => $product,
         'recipe'   => pf_get_recipe($pid),
+        'version'  => pf_recipe_version($pid),
         'note'     => pf_get_recipe_note($pid),
         'batches'  => pf_list_batch_recipes($pid),
     ]);
@@ -210,9 +211,13 @@ function update_batch_output_qtyAction()
 {
     permission_require_can_edit('production_formula', 'production_formula', 'production_formula');
     $bid = (int) ($_POST['batch_id'] ?? 0);
-    $qty = $_POST['qty'] ?? '';
+    $qty = str_replace(',', '.', trim((string) ($_POST['qty'] ?? '')));
     if ($bid <= 0) {
         pf_json(['success' => false, 'message' => 'Thiếu batch_id.']);
+    }
+    // Gõ không ra số thì từ chối. Trước đây coi như để trống: xóa mất số cũ mà vẫn báo "Đã lưu".
+    if ($qty !== '' && !is_numeric($qty)) {
+        pf_json(['success' => false, 'message' => 'Không đọc được số.']);
     }
     $value = pf_update_batch_output_qty($bid, $qty);
     pf_json(['success' => true, 'output_qty' => $value]);
@@ -420,6 +425,66 @@ function list_recipe_images_galleryAction()
         pf_json(['success' => false, 'message' => 'Thiếu product_id.']);
     }
     pf_json(['success' => true, 'data' => pf_list_recipe_images_gallery($pid)]);
+}
+
+/* ============================================================
+ *  AJAX — Bản điện thoại (production_formula_mobile.js)
+ * ============================================================ */
+
+/** Lệnh đọc trả cả danh mục: chỉ người được cấp màn này. */
+function pf_require_view()
+{
+    if (!pf_can_view('production_formula', 'production_formula', 'production_formula')) {
+        pf_json(['success' => false, 'message' => 'Bạn chưa được cấp màn Công thức sản xuất.']);
+    }
+}
+
+function phone_homeAction()
+{
+    pf_require_view();
+    pf_json(['success' => true, 'products' => pf_phone_products(), 'plan' => pf_phone_plan()]);
+}
+
+function phone_stockAction()
+{
+    pf_require_view();
+    pf_json(['success' => true] + pf_phone_stock());
+}
+
+/** Đọc danh sách dòng gửi lên. Không đọc được thì dừng luôn: coi như danh sách rỗng là xóa sạch công thức. */
+function pf_post_items()
+{
+    $items = json_decode((string) ($_POST['items'] ?? ''), true);
+    if (!is_array($items)) {
+        pf_json(['success' => false, 'message' => 'Dữ liệu gửi lên không đọc được. Thử lại.']);
+    }
+    return $items;
+}
+
+/** Lưu trọn công thức 1 đơn vị: thêm, bỏ, đổi, xếp lại trong một lần. Lệch phiên bản thì trả luôn công thức mới nhất. */
+function save_recipeAction()
+{
+    permission_require_can_edit('production_formula', 'production_formula', 'production_formula');
+    $pid = (int) ($_POST['product_id'] ?? 0);
+    $res = pf_save_recipe($pid, pf_post_items(), (string) ($_POST['version'] ?? ''));
+    if ($res['success'] || $res['conflict']) {
+        $res['recipe']  = pf_get_recipe($pid);
+        $res['version'] = pf_recipe_version($pid);
+    }
+    pf_json($res);
+}
+
+/** Lưu một lượt sửa của mẻ đã lưu. Lệch phiên bản thì trả luôn mẻ mới nhất. */
+function save_batch_editAction()
+{
+    permission_require_can_edit('production_formula', 'production_formula', 'production_formula');
+    $bid = (int) ($_POST['batch_id'] ?? 0);
+    $res = pf_save_batch_edit($bid, pf_post_items(), (string) ($_POST['note'] ?? ''), $_POST['output_qty'] ?? '', (string) ($_POST['version'] ?? ''));
+    if ($res['success'] || $res['conflict']) {
+        $res['data']    = pf_get_batch_recipe($bid);
+        $res['batches'] = pf_list_batch_recipes($res['data']['product_id']);
+    }
+    pf_json($res);
 }
 
 /* ============================================================

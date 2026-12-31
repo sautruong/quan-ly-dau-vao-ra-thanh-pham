@@ -10,6 +10,33 @@ require_once __DIR__ . '/../../../libraries/auto_report.php';
 function construct()
 {
     load_model('report');
+    // Các lệnh daily_dashboard_* không có dòng trong tbl_views nên permission_guard() cho qua hết: kiểm ở đây, một chỗ cho cả nhóm.
+    if (strpos(get_action(), 'daily_dashboard_') === 0) rp_dd_require_access();
+}
+
+/** Chỉ quản trị hoặc người được cấp màn "BC sản xuất trong ngày" mới gọi được lệnh của màn đó. */
+function rp_dd_require_access()
+{
+    $user = permission_current_user();
+    if (permission_is_admin($user)) return;
+    $view = permission_find_view('report', 'report', 'daily_dashboard');
+    if ($view && permission_user_has_view((int) ($user['id'] ?? 0), (int) $view['id'])) return;
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode(['success' => false, 'message' => 'Bạn chưa được cấp quyền xem BC sản xuất trong ngày.'], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+/** Đổi kỳ tính có ghi thành kỳ chung không: người chỉ xem thì chỉ tính cho mình họ xem, không đổi báo cáo của mọi người. */
+function rp_dd_saves_period()
+{
+    return (string) ($_POST['save'] ?? '1') !== '0' && permission_user_can_edit('report', 'report', 'daily_dashboard');
+}
+
+/** Số dòng một trang do màn gửi lên (10, 20, 50, 100); không gửi hoặc số lạ thì dùng $mac_dinh. */
+function rp_dd_post_per_page($mac_dinh = 10)
+{
+    $per = (int) ($_POST['per_page'] ?? 0);
+    return in_array($per, [10, 20, 50, 100], true) ? $per : $mac_dinh;
 }
 
 function finished_goods_inventoryAction()
@@ -290,8 +317,26 @@ function daily_dashboardAction()
     ar_ensure_view_registered(); // để menu "Gửi báo cáo tự động" tự hiện khi admin mở báo cáo ngày
     $data = rp_dd_dashboard_bootstrap();
     load_view('daily_dashboard', [
-        'data' => $data,
+        'data'  => $data,
+        // Trang mở để chụp báo cáo luôn là bố cục máy tính, không kèm bản điện thoại.
+        'phone' => isset($_GET['auto_send']) || isset($_GET['dd2frame']) ? null : rp_dd_phone_state($data),
     ]);
+}
+
+/** AJAX: "Lấy số mới nhất" của bản điện thoại. */
+function daily_dashboard_dataAction()
+{
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode(['success' => true, 'data' => rp_dd_phone_state(rp_dd_dashboard_bootstrap())], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+    exit;
+}
+
+/** AJAX: các tháng cho màn "Nhập số tạm theo tháng" của bản điện thoại (số máy cộng được + số đã đặt tay). */
+function daily_dashboard_monthsAction()
+{
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode(['success' => true, 'data' => rp_dd_month_values()], JSON_UNESCAPED_UNICODE);
+    exit;
 }
 
 /** AJAX: phân trang batch + lọc nhà cung cấp khối "Nhập kho". */
@@ -308,12 +353,12 @@ function daily_dashboard_importsAction()
     exit;
 }
 
-/** AJAX: modal "7 hóa đơn" (field=count) / "CPMH" (field=cost) nhóm theo NCC. */
+/** AJAX: modal "7 hóa đơn" (field=count) / "CPMH" (field=cost) nhóm theo NCC, tháng này. Bản điện thoại gửi thêm from, to để xem kỳ khác. */
 function daily_dashboard_imports_group_modalAction()
 {
     header('Content-Type: application/json; charset=utf-8');
     $field = (string) ($_POST['field'] ?? 'count');
-    echo json_encode(['success' => true, 'data' => rp_dd_imports_group_by_supplier($field)], JSON_UNESCAPED_UNICODE);
+    echo json_encode(['success' => true, 'data' => rp_dd_imports_group_by_supplier($field, $_POST['from'] ?? null, $_POST['to'] ?? null)], JSON_UNESCAPED_UNICODE);
     exit;
 }
 
@@ -382,6 +427,7 @@ function daily_dashboard_sw_detailAction()
 /** AJAX: ẩn / bật lại 1 mục khỏi khối. POST kind, id, hidden (1|0). */
 function daily_dashboard_sw_hideAction()
 {
+    permission_require_can_edit('report', 'report', 'daily_dashboard');
     header('Content-Type: application/json; charset=utf-8');
     $kind   = (string) ($_POST['kind'] ?? '');
     $id     = (int) ($_POST['id'] ?? 0);
@@ -396,6 +442,7 @@ function daily_dashboard_sw_hideAction()
 /** AJAX: đổi mốc thời gian đảm bảo bán/dùng (2 tuần / 3 tuần / 1 tháng / 2 tháng). POST days. */
 function daily_dashboard_sw_save_coverAction()
 {
+    permission_require_can_edit('report', 'report', 'daily_dashboard');
     header('Content-Type: application/json; charset=utf-8');
     $days = (int) ($_POST['days'] ?? 0);
     $ok   = rp_dd_sw_save_cover_days($days);
@@ -418,7 +465,7 @@ function daily_dashboard_price_changesAction()
 {
     header('Content-Type: application/json; charset=utf-8');
     $page = (int) ($_POST['page'] ?? 1);
-    echo json_encode(['success' => true, 'data' => rp_dd_price_changes($page, RP_DD_PRICE_CHANGES_PER_PAGE)], JSON_UNESCAPED_UNICODE);
+    echo json_encode(['success' => true, 'data' => rp_dd_price_changes($page, rp_dd_post_per_page(RP_DD_PRICE_CHANGES_PER_PAGE), $_POST['keyword'] ?? '')], JSON_UNESCAPED_UNICODE);
     exit;
 }
 
@@ -434,6 +481,7 @@ function daily_dashboard_fundAction()
 /** AJAX: lưu "tồn đầu" của Quỹ. */
 function daily_dashboard_save_fund_opening_balanceAction()
 {
+    permission_require_can_edit('report', 'report', 'daily_dashboard');
     header('Content-Type: application/json; charset=utf-8');
     $value = (float) ($_POST['value'] ?? 0);
     rp_dd_save_fund_opening_balance($value);
@@ -455,12 +503,12 @@ function daily_dashboard_product_cost_breakdownAction()
 }
 
 /** AJAX: tính lại chỉ số điều tiết theo kỳ chọn ở modal — POST period: 'month' | '30' | '60' | '90'.
- *  Chọn kỳ là ÁP DỤNG LUÔN cho cả trang nên lưu lại app_settings (trừ khi POST save=0). */
+ *  Chọn kỳ là ÁP DỤNG LUÔN cho cả trang nên lưu lại app_settings (trừ khi POST save=0, hoặc người đang xem chỉ có quyền xem). */
 function daily_dashboard_regulationAction()
 {
     header('Content-Type: application/json; charset=utf-8');
     $period = (string) ($_POST['period'] ?? 'month');
-    if ((string) ($_POST['save'] ?? '1') !== '0') rp_dd_save_regulation_period($period);
+    if (rp_dd_saves_period()) rp_dd_save_regulation_period($period);
     echo json_encode(['success' => true, 'data' => rp_dd_regulation($period)], JSON_UNESCAPED_UNICODE);
     exit;
 }
@@ -469,7 +517,7 @@ function daily_dashboard_regulationAction()
  * AJAX: tính lại chỉ số HIỆU QUẢ theo kỳ chọn ở modal — POST period: 'month' | '30' | '60' | '90'.
  *
  * GIỐNG "Điều tiết": chọn kỳ là ÁP DỤNG LUÔN cho thẻ "Hiệu quả" ngoài trang (và cho ảnh chụp
- * báo cáo), nên lưu lại app_settings — trừ khi POST save=0.
+ * báo cáo), nên lưu lại app_settings — trừ khi POST save=0, hoặc người đang xem chỉ có quyền xem.
  * (Bản đầu 5/8 cố ý KHÔNG áp ra ngoài; user chốt lại ngay trong ngày là phải áp, cho đồng bộ
  * với ô Điều tiết bên cạnh.)
  */
@@ -477,7 +525,7 @@ function daily_dashboard_efficiencyAction()
 {
     header('Content-Type: application/json; charset=utf-8');
     $period = (string) ($_POST['period'] ?? 'month');
-    if ((string) ($_POST['save'] ?? '1') !== '0') rp_dd_save_efficiency_period($period);
+    if (rp_dd_saves_period()) rp_dd_save_efficiency_period($period);
     echo json_encode(['success' => true, 'data' => rp_dd_efficiency_period($period)], JSON_UNESCAPED_UNICODE);
     exit;
 }
@@ -485,11 +533,16 @@ function daily_dashboard_efficiencyAction()
 /** AJAX: lưu cài đặt "Hiệu quả" (ngưỡng sản lượng tối đa/công + danh sách sản phẩm chủ lực). */
 function daily_dashboard_save_settingsAction()
 {
+    permission_require_can_edit('report', 'report', 'daily_dashboard');
     header('Content-Type: application/json; charset=utf-8');
     $maxOutput = (float) ($_POST['max_output'] ?? 0);
-    $raw = (string) ($_POST['items'] ?? '[]');
-    $decoded = json_decode($raw, true);
-    $items = is_array($decoded) ? $decoded : [];
+    $items = json_decode((string) ($_POST['items'] ?? ''), true);
+    // Danh sách rỗng = bỏ hết sản phẩm chủ lực (màn đã hỏi trước). Không đọc được danh sách thì từ chối, đừng coi là rỗng.
+    if ($maxOutput <= 0 || !is_array($items)) {
+        echo json_encode(['success' => false, 'message' => $maxOutput <= 0
+            ? 'Sản lượng tối đa 1 ngày / 1 công phải lớn hơn 0.' : 'Không đọc được danh sách sản phẩm chủ lực.'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
 
     rp_dd_save_max_output_setting($maxOutput);
     rp_dd_save_key_products($items);
@@ -501,6 +554,7 @@ function daily_dashboard_save_settingsAction()
 /** AJAX: lưu "Thiết lập giá trị tạm" (ưu tiên hơn dữ liệu tính từ DB cho từng tháng). */
 function daily_dashboard_save_month_overridesAction()
 {
+    permission_require_can_edit('report', 'report', 'daily_dashboard');
     header('Content-Type: application/json; charset=utf-8');
     $raw = (string) ($_POST['items'] ?? '[]');
     $decoded = json_decode($raw, true);
@@ -515,6 +569,7 @@ function daily_dashboard_save_month_overridesAction()
 /** AJAX: lưu "Thiết lập giá trị tạm" cho Xuất kho (metric='export', dùng chung bảng overrides). */
 function daily_dashboard_save_export_month_overridesAction()
 {
+    permission_require_can_edit('report', 'report', 'daily_dashboard');
     header('Content-Type: application/json; charset=utf-8');
     $decoded = json_decode((string) ($_POST['items'] ?? '[]'), true);
     $items = is_array($decoded) ? $decoded : [];
@@ -526,7 +581,7 @@ function daily_dashboard_save_export_month_overridesAction()
     if ($itemsQty) rp_dd_save_month_overrides($itemsQty, 'export_qty');
 
     // Mốc bắt đầu + bước nhảy trục giá trị (cùng modal, lưu chung 1 lần).
-    rp_dd_save_export_axis_setting($_POST['axis_min'] ?? 0, $_POST['axis_step'] ?? 0);
+    if (isset($_POST['axis_min'], $_POST['axis_step'])) rp_dd_save_export_axis_setting($_POST['axis_min'], $_POST['axis_step']);
 
     $cid = (int) ($_POST['customer_id'] ?? 0);
     echo json_encode([
@@ -542,6 +597,7 @@ function daily_dashboard_save_export_month_overridesAction()
 /** AJAX: lưu chú thích logo trang dashboard này (sửa tại chỗ, chỉ áp dụng riêng trang này). */
 function daily_dashboard_save_logo_captionAction()
 {
+    permission_require_can_edit('report', 'report', 'daily_dashboard');
     header('Content-Type: application/json; charset=utf-8');
     $value = (string) ($_POST['value'] ?? '');
     rp_dd_save_logo_caption($value);
@@ -554,20 +610,20 @@ function daily_dashboard_save_logo_captionAction()
  *  + điều hướng ngày trên card "Sản xuất hôm nay".
  * ============================================================ */
 
-/** AJAX: modal đầy đủ "Nhập kho" (sidebar + nút "..." trong khối Nhập kho). */
+/** AJAX: modal đầy đủ "Nhập kho" (sidebar + nút "..." trong khối Nhập kho). Bản điện thoại gửi thêm from, to và items=1 (tìm cả tên hàng). */
 function daily_dashboard_imports_fullAction()
 {
     header('Content-Type: application/json; charset=utf-8');
     $page = (int) ($_POST['page'] ?? 1);
     $sid  = (int) ($_POST['supplier_id'] ?? 0);
     $kw   = (string) ($_POST['keyword'] ?? '');
-    echo json_encode(['success' => true, 'data' => rp_dd_imports_all($page, 10, $sid ?: null, $kw)], JSON_UNESCAPED_UNICODE);
+    echo json_encode(['success' => true, 'data' => rp_dd_imports_all($page, 10, $sid ?: null, $kw, $_POST['from'] ?? '', $_POST['to'] ?? '', !empty($_POST['items']))], JSON_UNESCAPED_UNICODE);
     exit;
 }
 
 /** AJAX: modal đầy đủ "Xuất kho" (sidebar + nút "Sales Order" trong chart).
  *  per_page/from/to do modal gửi lên (chọn số dòng + lọc từ ngày đến ngày); tổng ở chân
- *  modal tính trên TOÀN BỘ kết quả của chính bộ lọc này. */
+ *  modal tính trên TOÀN BỘ kết quả của chính bộ lọc này. Bản điện thoại gửi thêm items=1 (tìm cả tên hàng). */
 function daily_dashboard_exports_fullAction()
 {
     header('Content-Type: application/json; charset=utf-8');
@@ -576,32 +632,33 @@ function daily_dashboard_exports_fullAction()
     $kw   = (string) ($_POST['keyword'] ?? '');
     $from = (string) ($_POST['from'] ?? '');
     $to   = (string) ($_POST['to'] ?? '');
-    $per  = (int) ($_POST['per_page'] ?? 10);
-    if (!in_array($per, [10, 20, 50, 100], true)) $per = 10;
-    echo json_encode(['success' => true, 'data' => rp_dd_exports_all($page, $per, $cid ?: null, $kw, $from, $to)], JSON_UNESCAPED_UNICODE);
+    echo json_encode(['success' => true, 'data' => rp_dd_exports_all($page, rp_dd_post_per_page(), $cid ?: null, $kw, $from, $to, !empty($_POST['items']))], JSON_UNESCAPED_UNICODE);
     exit;
 }
 
-/** AJAX: modal đầy đủ "Sản lượng" — Ngày | Sản phẩm | Số lượng, tháng hiện tại, mới nhất trước. */
+/** AJAX: modal đầy đủ "Sản lượng" — Ngày | Sản phẩm | Số lượng, tháng hiện tại, mới nhất trước. all=1: cả tháng một lần (bản điện thoại gom theo ngày). */
 function daily_dashboard_output_fullAction()
 {
     header('Content-Type: application/json; charset=utf-8');
     $page = (int) ($_POST['page'] ?? 1);
     $kw   = (string) ($_POST['keyword'] ?? '');
-    echo json_encode(['success' => true, 'data' => rp_dd_output_rows_month($page, 10, $kw)], JSON_UNESCAPED_UNICODE);
+    echo json_encode(['success' => true, 'data' => rp_dd_output_rows_month($page, empty($_POST['all']) ? 10 : 5000, $kw)], JSON_UNESCAPED_UNICODE);
     exit;
 }
 
-/** AJAX: dùng chung cho modal "Sản xuất" (đầy đủ cột) VÀ điều hướng ngày trên card "Sản xuất hôm nay". */
+/** AJAX: dùng chung cho modal "Sản xuất" (đầy đủ cột), điều hướng ngày trên card "Sản xuất hôm nay" và bản điện thoại
+ *  ('last' = ngày có sản xuất gần nhất trước đó, chỉ có khi ngày đang xem chưa ghi món nào). */
 function daily_dashboard_production_fullAction()
 {
     header('Content-Type: application/json; charset=utf-8');
     $date = (string) ($_POST['date'] ?? date('Y-m-d'));
     if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) $date = date('Y-m-d');
+    $rows = rp_dd_production_day_detail($date);
     echo json_encode([
         'success' => true,
         'label'   => rp_dd_production_day_label($date),
-        'rows'    => rp_dd_production_day_detail($date),
+        'rows'    => $rows,
+        'last'    => $rows ? null : rp_dd_production_last($date),
     ], JSON_UNESCAPED_UNICODE);
     exit;
 }
@@ -611,16 +668,19 @@ function daily_dashboard_material_orders_fullAction()
 {
     header('Content-Type: application/json; charset=utf-8');
     $page = (int) ($_POST['page'] ?? 1);
-    echo json_encode(['success' => true, 'data' => rp_dd_material_orders_all($page, 10)], JSON_UNESCAPED_UNICODE);
+    echo json_encode(['success' => true, 'data' => rp_dd_pending_material_orders($page, 10, true)], JSON_UNESCAPED_UNICODE);
     exit;
 }
 
-/** AJAX: modal đầy đủ "Chi nhánh đặt hàng" (kèm giải thích thiếu NVL cho từng SP thiếu tồn). */
+/** AJAX: modal đầy đủ "Chi nhánh đặt hàng" (kèm giải thích thiếu NVL cho từng SP thiếu tồn). Bản điện thoại gửi phone=1 để lấy
+ *  hàng rút gọn, và nhom = 'chua' | 'da' để lọc đơn chưa bốc, đã bốc. */
 function daily_dashboard_branch_fullAction()
 {
     header('Content-Type: application/json; charset=utf-8');
     $page = (int) ($_POST['page'] ?? 1);
-    echo json_encode(['success' => true, 'data' => rp_dd_branch_orders_all($page, 10)], JSON_UNESCAPED_UNICODE);
+    $data = rp_dd_branch_orders_all($page, 10, (string) ($_POST['nhom'] ?? ''));
+    if (!empty($_POST['phone'])) $data['rows'] = array_map('rp_dd_branch_json', $data['rows']);
+    echo json_encode(['success' => true, 'data' => $data], JSON_UNESCAPED_UNICODE);
     exit;
 }
 
@@ -630,7 +690,7 @@ function daily_dashboard_fund_fullAction()
     header('Content-Type: application/json; charset=utf-8');
     $page = (int) ($_POST['page'] ?? 1);
     $type = (string) ($_POST['type'] ?? '');
-    echo json_encode(['success' => true, 'data' => rp_dd_fund_all($page, 10, $type ?: null)], JSON_UNESCAPED_UNICODE);
+    echo json_encode(['success' => true, 'data' => rp_dd_fund_all($page, rp_dd_post_per_page(), $type ?: null)], JSON_UNESCAPED_UNICODE);
     exit;
 }
 

@@ -337,7 +337,7 @@ $ajax_base  = '?mod=admin_factory&controllers=admin&action=';
                             <span class="disc-badge">Ngưng bán</span>
                         </td>
                         <td class="col-common-name">
-                            <input type="text" data-field="common_product_name" value="<?php echo $common_name; ?>" placeholder="Tên thường gọi...">
+                            <input type="text" data-field="common_product_name" value="<?php echo $common_name; ?>" placeholder="Tên thường gọi..." data-own="<?php echo $common_raw !== '' ? 1 : 0; ?>">
                         </td>
                         <td class="col-unit">
                             <input type="text" data-field="unit" value="<?php echo $unit; ?>">
@@ -648,20 +648,27 @@ $ajax_base  = '?mod=admin_factory&controllers=admin&action=';
             }, 600);
         }
 
+        /* Gọi máy chủ, một chỗ cho mọi lệnh của trang. data: đối tượng { tên: giá trị }, hoặc FormData dựng sẵn. */
+        function post(action, data) {
+            var fd = data;
+            if (!(data instanceof FormData)) {
+                fd = new FormData();
+                Object.keys(data).forEach(function (k) { fd.append(k, data[k]); });
+            }
+            return fetch(AJAX_BASE + action, { method: 'POST', body: fd, credentials: 'same-origin' })
+                .then(function (r) { return r.json(); });
+        }
+
+        /* Việc gắn vào từng dòng của bảng: chạy ngay, và chạy lại mỗi khi bảng được lấy mới (reloadRows). */
+        var rowBinders = [];
+        function onRows(f) { rowBinders.push(f); f(); }
+
         function saveField(productId, field, value, cell) {
-            var fd = new FormData();
-            fd.append('product_id', productId);
-            fd.append('field', field);
-            fd.append('value', value);
-            return fetch(AJAX_BASE + 'update_product_field', {
-                method: 'POST',
-                body: fd,
-                credentials: 'same-origin'
-            })
-            .then(function (r) { return r.json(); })
+            return post('update_product_field', { product_id: productId, field: field, value: value })
             .then(function (res) {
                 if (res && res.ok) {
                     flash(cell, true);
+                    if (field === 'common_product_name') cell.querySelector('input').setAttribute('data-own', String(value).trim() === '' ? '0' : '1');
                     // Đổi tên trùng SP khác: vẫn lưu, nhưng nhắc để gộp/đổi tên sớm.
                     if (res.warning) showToast(res.warning, true, 7000);
                 } else {
@@ -682,116 +689,126 @@ $ajax_base  = '?mod=admin_factory&controllers=admin&action=';
         }
 
         // Lưu khi input text/number rời focus (change).
-        document.querySelectorAll('.product-table input[type="text"][data-field], .product-table input[type="number"][data-field]')
-            .forEach(function (input) {
-                input.addEventListener('change', function () {
-                    var pid = rowProductId(input);
-                    var field = input.getAttribute('data-field');
-                    saveField(pid, field, input.value, input.closest('td'));
+        onRows(function () {
+            document.querySelectorAll('.product-table input[type="text"][data-field], .product-table input[type="number"][data-field]')
+                .forEach(function (input) {
+                    input.addEventListener('change', function () {
+                        var pid = rowProductId(input);
+                        var field = input.getAttribute('data-field');
+                        saveField(pid, field, input.value, input.closest('td'));
+                    });
                 });
-            });
+        });
 
         // Checkbox dinh dưỡng.
-        document.querySelectorAll('.product-table input[type="checkbox"][data-field]')
-            .forEach(function (cb) {
-                cb.addEventListener('change', function () {
-                    var pid = rowProductId(cb);
-                    saveField(pid, cb.getAttribute('data-field'), cb.checked ? '1' : '0', cb.closest('td'));
+        onRows(function () {
+            document.querySelectorAll('.product-table input[type="checkbox"][data-field]')
+                .forEach(function (cb) {
+                    cb.addEventListener('change', function () {
+                        var pid = rowProductId(cb);
+                        saveField(pid, cb.getAttribute('data-field'), cb.checked ? '1' : '0', cb.closest('td'));
+                    });
                 });
-            });
+        });
+
+        // Loại "Sản xuất": nhà cung cấp là VAT, không chọn được. "Thương mại": hiện ô tìm nhà cung cấp.
+        function showSupplier(tr, type) {
+            var fixedSpan     = tr.querySelector('.supplier-fixed');
+            var supplierWrap  = tr.querySelector('.supplier-autocomplete');
+            var supplierInput = supplierWrap ? supplierWrap.querySelector('.supplier-input') : null;
+            if (type === 'Sản xuất') {
+                if (fixedSpan)  fixedSpan.style.display  = '';
+                if (supplierWrap) supplierWrap.style.display = 'none';
+                if (supplierInput) {
+                    supplierInput.value = '';
+                    supplierInput.setAttribute('data-supplier-id', '');
+                }
+            } else {
+                if (fixedSpan)  fixedSpan.style.display  = 'none';
+                if (supplierWrap) supplierWrap.style.display = '';
+            }
+        }
 
         // Select danh mục / loại sản phẩm.
-        document.querySelectorAll('.product-table select[data-field]')
-            .forEach(function (sel) {
-                sel.addEventListener('change', function () {
-                    var pid = rowProductId(sel);
-                    var field = sel.getAttribute('data-field');
-                    if (field === 'type') {
-                        var tr = sel.closest('tr');
-                        var fixedSpan     = tr.querySelector('.supplier-fixed');
-                        var supplierWrap  = tr.querySelector('.supplier-autocomplete');
-                        var supplierInput = supplierWrap ? supplierWrap.querySelector('.supplier-input') : null;
-                        if (sel.value === 'Sản xuất') {
-                            if (fixedSpan)  fixedSpan.style.display  = '';
-                            if (supplierWrap) supplierWrap.style.display = 'none';
-                            if (supplierInput) {
-                                supplierInput.value = '';
-                                supplierInput.setAttribute('data-supplier-id', '');
-                            }
-                        } else {
-                            if (fixedSpan)  fixedSpan.style.display  = 'none';
-                            if (supplierWrap) supplierWrap.style.display = '';
-                        }
-                    }
-                    saveField(pid, field, sel.value, sel.closest('td'));
+        onRows(function () {
+            document.querySelectorAll('.product-table select[data-field]')
+                .forEach(function (sel) {
+                    sel.addEventListener('change', function () {
+                        var field = sel.getAttribute('data-field');
+                        if (field === 'type') showSupplier(sel.closest('tr'), sel.value);
+                        saveField(rowProductId(sel), field, sel.value, sel.closest('td'));
+                    });
                 });
-            });
+        });
 
         // Autocomplete nhà cung cấp trên từng dòng (loại SP = Thương mại).
-        document.querySelectorAll('.product-table .supplier-autocomplete').forEach(function (wrap) {
-            var input    = wrap.querySelector('.supplier-input');
-            var dropdown = wrap.querySelector('.supplier-dropdown');
-            if (!input || !dropdown) return;
-            bindSupplierAutocomplete(input, dropdown, {
-                onPick: function (id) {
-                    saveField(rowProductId(input), 'supplier_id', id, wrap.closest('td'));
-                }
+        onRows(function () {
+            document.querySelectorAll('.product-table .supplier-autocomplete').forEach(function (wrap) {
+                var input    = wrap.querySelector('.supplier-input');
+                var dropdown = wrap.querySelector('.supplier-dropdown');
+                if (!input || !dropdown) return;
+                bindSupplierAutocomplete(input, dropdown, {
+                    onPick: function (id) {
+                        saveField(rowProductId(input), 'supplier_id', id, wrap.closest('td'));
+                    }
+                });
             });
         });
 
         // Xem hình ảnh.
-        document.querySelectorAll('.btn-view-image').forEach(function (btn) {
-            btn.addEventListener('click', function () {
-                var url = btn.getAttribute('data-image-url');
-                if (!url) {
-                    showToast('Sản phẩm chưa có hình ảnh', true);
-                    return;
-                }
-                window.open(IMG_BASE + url, '_blank');
+        onRows(function () {
+            document.querySelectorAll('.btn-view-image').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    var url = btn.getAttribute('data-image-url');
+                    if (!url) {
+                        showToast('Sản phẩm chưa có hình ảnh', true);
+                        return;
+                    }
+                    window.open(IMG_BASE + url, '_blank');
+                });
             });
         });
 
         /* ----------- Xoá dòng ----------- */
-        document.querySelectorAll('[data-action="delete-product"]').forEach(function (btn) {
-            btn.addEventListener('click', function () {
-                var pid = rowProductId(btn);
-                if (!pid) return;
-                var tr = btn.closest('tr');
-                var nameInput = tr.querySelector('input[data-field="product_name"]');
-                var name = nameInput ? nameInput.value : ('#' + pid);
-                if (!confirm('Xóa sản phẩm "' + name + '"? Thao tác này không thể hoàn tác.')) return;
-                var fd = new FormData();
-                fd.append('product_id', pid);
-                fetch(AJAX_BASE + 'delete_product', { method: 'POST', body: fd, credentials: 'same-origin' })
-                    .then(function (r) { return r.json(); })
-                    .then(function (res) {
-                        if (res && res.ok) {
-                            // Phiếu soạn / đơn cũ đã xong còn trỏ về SP này: vẫn đọc được vì mỗi dòng tự lưu tên, đơn vị, giá.
-                            var kept = (res.kept || []).length
-                                ? ' — ' + res.kept.join(', ') + ' vẫn giữ tên cũ' : '';
-                            showToast('Đã xóa sản phẩm' + kept, false, kept ? 3500 : 1800);
-                            setTimeout(function () { location.reload(); }, kept ? 2600 : 350);
-                        } else if (res && res.blocked) {
-                            // Đã có phát sinh nghiệp vụ: KHÔNG xóa, dữ liệu giữ nguyên. Gợi ý gộp.
-                            var same = res.same_name || [];
-                            if (same.length) {
-                                var list = same.map(function (s) {
-                                    return '#' + s.id + ' ' + s.product_name + ' (' + (s.category_name || '—') + ', tồn ' + s.stock + ')';
-                                }).join('\n');
-                                if (confirm(res.message + '\n\nĐang có sản phẩm cùng tên:\n' + list +
-                                            '\n\nBấm OK để mở hộp thoại GỘP vào sản phẩm đó (chuyển toàn bộ lịch sử sang, rồi xóa bản này).')) {
-                                    openMerge(pid, parseInt(same[0].id, 10));
+        onRows(function () {
+            document.querySelectorAll('[data-action="delete-product"]').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    var pid = rowProductId(btn);
+                    if (!pid) return;
+                    var tr = btn.closest('tr');
+                    var nameInput = tr.querySelector('input[data-field="product_name"]');
+                    var name = nameInput ? nameInput.value : ('#' + pid);
+                    if (!confirm('Xóa sản phẩm "' + name + '"? Thao tác này không thể hoàn tác.')) return;
+                    post('delete_product', { product_id: pid })
+                        .then(function (res) {
+                            if (res && res.ok) {
+                                // Phiếu soạn / đơn cũ đã xong còn trỏ về SP này: vẫn đọc được vì mỗi dòng tự lưu tên, đơn vị, giá.
+                                var kept = (res.kept || []).length
+                                    ? ' — ' + res.kept.join(', ') + ' vẫn giữ tên cũ' : '';
+                                showToast('Đã xóa sản phẩm' + kept, false, kept ? 3500 : 1800);
+                                setTimeout(function () { location.reload(); }, kept ? 2600 : 350);
+                            } else if (res && res.blocked) {
+                                // Đã có phát sinh nghiệp vụ: KHÔNG xóa, dữ liệu giữ nguyên. Gợi ý gộp.
+                                var same = res.same_name || [];
+                                if (same.length) {
+                                    var list = same.map(function (s) {
+                                        return '#' + s.id + ' ' + s.product_name + ' (' + (s.category_name || '—') + ', tồn ' + s.stock + ')';
+                                    }).join('\n');
+                                    if (confirm(res.message + '\n\nĐang có sản phẩm cùng tên:\n' + list +
+                                                '\n\nBấm OK để mở hộp thoại GỘP vào sản phẩm đó (chuyển toàn bộ lịch sử sang, rồi xóa bản này).')) {
+                                        openMerge(pid, parseInt(same[0].id, 10));
+                                    }
+                                } else {
+                                    alert(res.message + '\n\nSản phẩm đã có chứng từ (hoặc phiếu soạn / đơn còn dang dở) nên không thể xóa. ' +
+                                          'Nếu đây là bản trùng, dùng nút Gộp (biểu tượng ⤵ cạnh nút xóa) để chuyển lịch sử sang sản phẩm đúng. ' +
+                                          'Nếu chỉ muốn ngừng bán, bấm nút Ngưng.');
                                 }
                             } else {
-                                alert(res.message + '\n\nSản phẩm đã có chứng từ (hoặc phiếu soạn / đơn còn dang dở) nên không thể xóa. ' +
-                                      'Nếu đây là bản trùng, dùng nút Gộp (biểu tượng ⤵ cạnh nút xóa) để chuyển lịch sử sang sản phẩm đúng. ' +
-                                      'Nếu chỉ muốn ngừng bán, bấm nút Ngưng.');
+                                showToast((res && res.message) || 'Xóa thất bại', true, 6000);
                             }
-                        } else {
-                            showToast((res && res.message) || 'Xóa thất bại', true, 6000);
-                        }
-                    })
-                    .catch(function () { showToast('Lỗi kết nối', true); });
+                        })
+                        .catch(function () { showToast('Lỗi kết nối', true); });
+                });
             });
         });
 
@@ -806,32 +823,30 @@ $ajax_base  = '?mod=admin_factory&controllers=admin&action=';
             var ic = b.querySelector('i');
             if (ic) ic.className = 'fa-solid ' + (on ? 'fa-rotate-left' : 'fa-ban');
         }
-        document.querySelectorAll('[data-action="toggle-discontinued"]').forEach(function (btn) {
-            btn.addEventListener('click', function () {
-                var pid = rowProductId(btn);
-                if (!pid) return;
-                var tr = btn.closest('tr');
-                var turnOn = !tr.classList.contains('is-discontinued');
-                var nameInput = tr.querySelector('input[data-field="product_name"]');
-                var name = nameInput ? nameInput.value : ('#' + pid);
-                if (turnOn && !confirm('Ngưng bán "' + name + '"?\n\nChỉ gắn thẻ "Ngưng bán" (cùng thẻ với Báo cáo tồn kho thành phẩm). ' +
-                                       'Lịch sử và tồn kho giữ nguyên; bấm "Bán lại" để bỏ thẻ.')) return;
-                btn.disabled = true;
-                var fd = new FormData();
-                fd.append('product_id', pid);
-                fd.append('on', turnOn ? '1' : '0');
-                fetch(AJAX_BASE + 'set_product_discontinued', { method: 'POST', body: fd, credentials: 'same-origin' })
-                    .then(function (r) { return r.json(); })
-                    .then(function (res) {
-                        btn.disabled = false;
-                        if (res && res.ok) {
-                            applyDiscontinued(tr, !!res.discontinued);
-                            showToast(res.discontinued ? 'Đã ngưng bán "' + name + '"' : 'Đã bán lại "' + name + '"');
-                        } else {
-                            showToast((res && res.message) || 'Không thực hiện được', true, 6000);
-                        }
-                    })
-                    .catch(function () { btn.disabled = false; showToast('Lỗi kết nối', true); });
+        onRows(function () {
+            document.querySelectorAll('[data-action="toggle-discontinued"]').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    var pid = rowProductId(btn);
+                    if (!pid) return;
+                    var tr = btn.closest('tr');
+                    var turnOn = !tr.classList.contains('is-discontinued');
+                    var nameInput = tr.querySelector('input[data-field="product_name"]');
+                    var name = nameInput ? nameInput.value : ('#' + pid);
+                    if (turnOn && !confirm('Ngưng bán "' + name + '"?\n\nChỉ gắn thẻ "Ngưng bán" (cùng thẻ với Báo cáo tồn kho thành phẩm). ' +
+                                           'Lịch sử và tồn kho giữ nguyên; bấm "Bán lại" để bỏ thẻ.')) return;
+                    btn.disabled = true;
+                    post('set_product_discontinued', { product_id: pid, on: turnOn ? '1' : '0' })
+                        .then(function (res) {
+                            btn.disabled = false;
+                            if (res && res.ok) {
+                                applyDiscontinued(tr, !!res.discontinued);
+                                showToast(res.discontinued ? 'Đã ngưng bán "' + name + '"' : 'Đã bán lại "' + name + '"');
+                            } else {
+                                showToast((res && res.message) || 'Không thực hiện được', true, 6000);
+                            }
+                        })
+                        .catch(function () { btn.disabled = false; showToast('Lỗi kết nối', true); });
+                });
             });
         });
 
@@ -917,10 +932,12 @@ $ajax_base  = '?mod=admin_factory&controllers=admin&action=';
         mergeSearch.addEventListener('input', renderMergeList);
         document.getElementById('btnCancelMerge').addEventListener('click', function () { mergeModal.classList.remove('show'); });
         mergeModal.addEventListener('click', function (e) { if (e.target === mergeModal) mergeModal.classList.remove('show'); });
-        document.querySelectorAll('[data-action="merge-product"]').forEach(function (btn) {
-            btn.addEventListener('click', function () {
-                var pid = rowProductId(btn);
-                if (pid) openMerge(pid, 0);
+        onRows(function () {
+            document.querySelectorAll('[data-action="merge-product"]').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    var pid = rowProductId(btn);
+                    if (pid) openMerge(pid, 0);
+                });
             });
         });
         btnDoMerge.addEventListener('click', function () {
@@ -930,11 +947,7 @@ $ajax_base  = '?mod=admin_factory&controllers=admin&action=';
             if (!confirm('GỘP "' + mergeFrom.name + '" (#' + mergeFrom.id + ') vào "' + tname + '" (#' + mergeInto + ')?\n\n' +
                          'Sản phẩm #' + mergeFrom.id + ' sẽ bị xóa; toàn bộ lịch sử và tồn kho chuyển sang #' + mergeInto + '.\nKhông thể hoàn tác.')) return;
             btnDoMerge.disabled = true;
-            var fd = new FormData();
-            fd.append('from_id', mergeFrom.id);
-            fd.append('into_id', mergeInto);
-            fetch(AJAX_BASE + 'merge_product', { method: 'POST', body: fd, credentials: 'same-origin' })
-                .then(function (r) { return r.json(); })
+            post('merge_product', { from_id: mergeFrom.id, into_id: mergeInto })
                 .then(function (res) {
                     if (res && res.ok) {
                         mergeModal.classList.remove('show');
@@ -1000,8 +1013,7 @@ $ajax_base  = '?mod=admin_factory&controllers=admin&action=';
             if (!fd.has('has_nutrition_fact')) fd.set('has_nutrition_fact', '0');
             if (!fd.has('is_new_product')) fd.set('is_new_product', '0');
             function submitCreate(formData) {
-                fetch(AJAX_BASE + 'create_product', { method: 'POST', body: formData, credentials: 'same-origin' })
-                    .then(function (r) { return r.json(); })
+                post('create_product', formData)
                     .then(function (res) {
                         if (res && res.ok) {
                             showToast('Đã thêm sản phẩm');
@@ -1025,41 +1037,168 @@ $ajax_base  = '?mod=admin_factory&controllers=admin&action=';
         });
 
         // Chọn hình ảnh => mở file picker, upload, cập nhật url.
-        document.querySelectorAll('.btn-pick-image').forEach(function (btn) {
-            var fileInput = btn.parentNode.querySelector('.file-input');
-            btn.addEventListener('click', function () { fileInput.click(); });
-            fileInput.addEventListener('change', function () {
-                if (!fileInput.files || !fileInput.files[0]) return;
-                var pid = rowProductId(fileInput);
-                var fd = new FormData();
-                fd.append('product_id', pid);
-                fd.append('image', fileInput.files[0]);
-                fetch(AJAX_BASE + 'upload_product_image', { method: 'POST', body: fd, credentials: 'same-origin' })
-                    .then(function (r) { return r.json(); })
-                    .then(function (res) {
-                        if (res && res.ok) {
-                            var viewBtn = btn.parentNode.querySelector('.btn-view-image');
-                            if (viewBtn) viewBtn.setAttribute('data-image-url', res.image_url);
-                            flash(btn.closest('td'), true);
-                            showToast('Đã cập nhật hình ảnh');
-                        } else {
+        onRows(function () {
+            document.querySelectorAll('.btn-pick-image').forEach(function (btn) {
+                var fileInput = btn.parentNode.querySelector('.file-input');
+                btn.addEventListener('click', function () { fileInput.click(); });
+                fileInput.addEventListener('change', function () {
+                    if (!fileInput.files || !fileInput.files[0]) return;
+                    post('upload_product_image', { product_id: rowProductId(fileInput), image: fileInput.files[0] })
+                        .then(function (res) {
+                            if (res && res.ok) {
+                                var viewBtn = btn.parentNode.querySelector('.btn-view-image');
+                                if (viewBtn) viewBtn.setAttribute('data-image-url', res.image_url);
+                                flash(btn.closest('td'), true);
+                                showToast('Đã cập nhật hình ảnh');
+                            } else {
+                                flash(btn.closest('td'), false);
+                                showToast((res && res.message) || 'Upload thất bại', true);
+                            }
+                            fileInput.value = '';
+                        })
+                        .catch(function () {
                             flash(btn.closest('td'), false);
-                            showToast((res && res.message) || 'Upload thất bại', true);
-                        }
-                        fileInput.value = '';
-                    })
-                    .catch(function () {
-                        flash(btn.closest('td'), false);
-                        showToast('Lỗi kết nối', true);
-                        fileInput.value = '';
-                    });
+                            showToast('Lỗi kết nối', true);
+                            fileInput.value = '';
+                        });
+                });
             });
         });
+        /* ----------- Cho bản điện thoại (manage_product_list_mobile.js) -----------
+         * Bảng trên trang là nơi giữ số liệu duy nhất: bản điện thoại đọc từ các dòng của bảng, ghi bằng đúng những lệnh ở trên,
+         * ghi xong thì sửa luôn dòng đó. Nhờ vậy kéo rộng ra khổ máy tính là thấy số mới, không phải tải lại trang. */
+        function rowOf(pid) { return document.querySelector('.product-table tbody tr[data-product-id="' + pid + '"]'); }
+        function fieldOf(tr, name) { return tr.querySelector('[data-field="' + name + '"]'); }
+
+        function readRow(tr) {
+            var o = { id: parseInt(tr.getAttribute('data-product-id'), 10), discontinued: tr.classList.contains('is-discontinued') };
+            tr.querySelectorAll('[data-field]').forEach(function (x) { o[x.getAttribute('data-field')] = x.type === 'checkbox' ? x.checked : x.value; });
+            var cat = fieldOf(tr, 'category_id'), sup = tr.querySelector('.supplier-input');
+            if (fieldOf(tr, 'common_product_name').getAttribute('data-own') !== '1') o.common_product_name = '';   // ô đang hiện nhờ tên sản phẩm
+            o.weight_kg     = Number(o.weight_kg) || 0;
+            o.selling_price = Number(o.selling_price) || 0;
+            o.category_id   = parseInt(cat.value, 10) || 0;
+            o.category_name = o.category_id ? cat.options[cat.selectedIndex].text.trim() : '';
+            o.supplier_id   = parseInt(sup.getAttribute('data-supplier-id'), 10) || 0;
+            o.supplier_name = o.supplier_id ? sup.value : '';
+            o.image_url     = tr.querySelector('.btn-view-image').getAttribute('data-image-url') || '';
+            return o;
+        }
+
+        /** Ghi xong một ô thì đưa giá trị đó vào dòng của bảng, đúng như máy chủ vừa lưu. */
+        function writeRow(tr, name, value) {
+            if (!tr) return;
+            var x = fieldOf(tr, name), v = String(value).trim();
+            if (name === 'supplier_id') {
+                var s = SUPPLIERS.filter(function (m) { return m.id === Number(v); })[0];
+                x = tr.querySelector('.supplier-input');
+                x.value = s ? s.supplier_name : '';
+                x.setAttribute('data-supplier-id', s ? s.id : '');
+            } else if (x.type === 'checkbox') {
+                x.checked = v === '1';
+            } else if (name === 'weight_kg' || name === 'selling_price') {
+                x.value = String(Number(v) || 0);
+            } else {
+                x.value = v;
+            }
+            if (name === 'type') showSupplier(tr, v);
+            var c = fieldOf(tr, 'common_product_name');
+            if (name === 'common_product_name') c.setAttribute('data-own', v === '' ? '0' : '1');
+            if (/product_name$/.test(name) && c.getAttribute('data-own') !== '1') c.value = fieldOf(tr, 'product_name').value;
+        }
+
+        /** Lấy lại cả bảng từ máy chủ mà không tải lại trang. */
+        function reloadRows() {
+            return fetch(location.href, { credentials: 'same-origin' })
+                .then(function (r) { return r.text(); })
+                .then(function (html) {
+                    var fresh = new DOMParser().parseFromString(html, 'text/html').querySelector('.product-table tbody');
+                    if (!fresh) throw new Error('Chưa lấy được danh sách mới. Mở lại màn này; máy hỏi thì đăng nhập lại.');
+                    document.querySelector('.product-table tbody').replaceWith(document.importNode(fresh, true));
+                    rowBinders.forEach(function (f) { f(); });
+                    searchInput.dispatchEvent(new Event('input'));
+                });
+        }
+
+        function must(res, msg) {
+            if (res && res.ok) return res;
+            throw new Error((res && res.message) || msg);
+        }
+
+        window.MPL_CORE = {
+            // đọc
+            products:   function () { return Array.prototype.map.call(document.querySelectorAll('.product-table tbody tr[data-product-id]'), readRow); },
+            product:    function (pid) { var tr = rowOf(pid); return tr ? readRow(tr) : null; },
+            categories: Array.prototype.filter.call(addForm.elements.category_id.options, function (x) { return x.value; })
+                             .map(function (x) { return { id: Number(x.value), name: x.text.trim() }; }),
+            suppliers:  SUPPLIERS,
+            imageUrl:   function (rel) { return IMG_BASE + rel; },
+            reload:     reloadRows,
+            // ghi: lệnh nào hỏng thì Promise báo lỗi kèm câu của máy chủ
+            save:       function (pid, name, value) {
+                return post('update_product_field', { product_id: pid, field: name, value: value }).then(function (res) {
+                    must(res, 'Lưu thất bại');
+                    writeRow(rowOf(pid), name, value);
+                    return res;                                     // res.warning: tên vừa đổi trùng với sản phẩm khác
+                });
+            },
+            upload:     function (pid, file) {
+                return post('upload_product_image', { product_id: pid, image: file }).then(function (res) {
+                    var tr = rowOf(pid);
+                    must(res, 'Chưa lưu được ảnh');
+                    if (tr) tr.querySelector('.btn-view-image').setAttribute('data-image-url', res.image_url);
+                    return res.image_url;
+                });
+            },
+            stop:       function (pid, on) {                        // true = ngưng bán, false = bán lại
+                return post('set_product_discontinued', { product_id: pid, on: on ? '1' : '0' }).then(function (res) {
+                    var tr = rowOf(pid);
+                    must(res, 'Không thực hiện được');
+                    if (tr) applyDiscontinued(tr, !!res.discontinued);
+                });
+            },
+            remove:     function (pid) {                            // { ok, kept } hoặc { blocked, message, usage, same_name }
+                return post('delete_product', { product_id: pid }).then(function (res) {
+                    if (!res || !res.blocked) must(res, 'Xóa thất bại');
+                    var tr = rowOf(pid);
+                    if (res.ok && tr) tr.remove();
+                    return res;
+                });
+            },
+            merge:      function (fromId, intoId) {                 // { moved: { nhãn: số } }; bảng lấy mới xong mới trả lời
+                return post('merge_product', { from_id: fromId, into_id: intoId }).then(function (res) {
+                    must(res, 'Gộp thất bại');
+                    var tr = rowOf(fromId);
+                    if (tr) tr.remove();
+                    return reloadRows().catch(function () { /* đã gộp xong; mất mạng thì lần lấy mới sau sẽ đúng */ }).then(function () { return res; });
+                });
+            },
+            create:     function (data) {                           // { id } hoặc { duplicate, existing }; bảng lấy mới xong mới trả lời
+                return post('create_product', data).then(function (res) {
+                    if (res && res.duplicate) return res;
+                    must(res, 'Thêm thất bại');
+                    return reloadRows().catch(function () { /* như trên */ }).then(function () { return res; });
+                });
+            }
+        };
     })();
     </script>
     <script src="<?php echo asset_ver('public/js/admin_factory/data_export_excel.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/shared/app_shell.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/admin_factory/sticky_table.js'); ?>"></script>
+    <?php /* Bản điện thoại: khung dùng chung + màn này. Trên máy tính không hiện gì. */ ?>
+    <script>
+        <?php $mpl_uid = (int) (permission_current_user()['id'] ?? 0); ?>
+        window.MPL_CONFIG = {
+            canEdit:      <?php echo json_encode(permission_user_can_edit('admin_factory', 'admin', 'manage_product_list')); ?>,
+            canSuppliers: <?php echo json_encode(in_array($mpl_uid, permission_user_ids_for_view('admin_factory', 'admin', 'manage_supplier_list'), true)); ?>,
+            userId:       <?php echo $mpl_uid; ?>
+        };
+    </script>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_app.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_draft.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/admin_factory/catalog_mobile.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/admin_factory/manage_product_list_mobile.js'); ?>"></script>
 </body>
 
 </html>

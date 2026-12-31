@@ -459,7 +459,7 @@ function im_get_recent_batches($limit = 5, $type_import = null)
                       FROM stock_imports si
                       LEFT JOIN products p ON p.id = si.product_id
                       $join_by
-                      WHERE DATE_FORMAT(si.created_at, '%Y-%m-%d %H:%i:%s') = '$key_safe'
+                      WHERE si.created_at = '$key_safe'
                       $where_type_item
                       ORDER BY si.id ASC";
         $items = db_fetch_array($sql_items) ?: [];
@@ -1374,14 +1374,7 @@ function im_record_sales_issue($product_id, $customer_id, $qty, $unit_price = 0,
 
     $eid = db_insert('stock_exports', $data);
 
-    // sales_inventory_issue_data: 1 row / (product, customer, ngày)
-    im_sii_write_item([
-        'id'           => $pid,
-        'type'         => 'product',
-        'quantity'     => $q,
-        'unit_price'   => $unit_price,
-        'total_amount' => $total_amount,
-    ], $cid, $ca !== null ? $ca : $created_at);
+    im_sii_write_item(['id' => $pid, 'type' => 'product'], $cid, $ca);
 
     return ['ok' => true, 'export_id' => (int) $eid];
 }
@@ -1425,9 +1418,10 @@ function im_get_recent_sales_issue_batches($limit = 5)
                              se.unit_price,
                              se.total_amount,
                              se.interpretation,
-                             p.product_name
+                             COALESCE(p.product_name, m.material_name) AS product_name
                       FROM stock_exports se
                       LEFT JOIN products p ON p.id = se.product_id
+                      LEFT JOIN material_information m ON m.id = se.material_id
                       WHERE DATE_FORMAT(se.created_at, '%Y-%m-%d %H:%i:%s') = '$key_safe'
                         AND se.customer_id = $cid
                         AND se.type_export = 'sales_issue'
@@ -1641,6 +1635,7 @@ function im_get_investment_items_for_date($date)
         $sql_m = "SELECT pm.material_id,
                          pm.quantity_required,
                          mi.material_name,
+                         mi.unit,
                          mi.classification,
                          (SELECT COALESCE(mpp.purchase_price_includes_purchase_cost, mpp.purchase_price)
                           FROM material_purchase_prices mpp
@@ -1656,6 +1651,7 @@ function im_get_investment_items_for_date($date)
             return [
                 'material_id'       => (int) $m['material_id'],
                 'material_name'     => $m['material_name'] ?: ('#' . (int) $m['material_id']),
+                'unit'              => (string) ($m['unit'] ?? ''),
                 'classification'    => (string) ($m['classification'] ?? ''),
                 'quantity_required' => (float) $m['quantity_required'],
                 'purchase_price'    => $m['purchase_price'] !== null ? (float) $m['purchase_price'] : 0,
@@ -1778,6 +1774,7 @@ function im_search_materials($keyword)
     $k   = escape_string($kw);
     $sql = "SELECT mi.id,
                    mi.material_name,
+                   mi.unit,
                    mi.classification,
                    (SELECT COALESCE(mpp.purchase_price_includes_purchase_cost, mpp.purchase_price)
                     FROM material_purchase_prices mpp
@@ -1793,6 +1790,7 @@ function im_search_materials($keyword)
         return [
             'id'             => (int) $r['id'],
             'material_name'  => $r['material_name'],
+            'unit'           => (string) ($r['unit'] ?? ''),
             'classification' => (string) ($r['classification'] ?? ''),
             'purchase_price' => $r['purchase_price'] !== null ? (float) $r['purchase_price'] : 0,
         ];
@@ -2075,6 +2073,7 @@ function im_record_investment($items, $cost_price, $goods_value, $created_at = n
 
     $ca      = im_sanitize_datetime($created_at);
     $summary = im_build_investment_interpretation($product_ids);
+    $by_uid  = im_ensure_created_by_column() ? im_current_user_id() : 0;   // người ghi, hiện ở lịch sử
 
     // 1) Insert N stock_imports rows
     $first_si_id = 0;
@@ -2086,6 +2085,7 @@ function im_record_investment($items, $cost_price, $goods_value, $created_at = n
             'type_import'    => 'investment_production',
         ];
         if ($ca !== null) $si_data['created_at'] = $ca;
+        if ($by_uid > 0) $si_data['created_by'] = $by_uid;
         $iid = (int) db_insert('stock_imports', $si_data);
         if ($first_si_id === 0 && $iid > 0) $first_si_id = $iid;
     }
@@ -2224,7 +2224,7 @@ function im_get_pending_fg_batches_for_investment($limit = 100)
                              p.product_name
                       FROM stock_imports si
                       LEFT JOIN products p ON p.id = si.product_id
-                      WHERE DATE_FORMAT(si.created_at, '%Y-%m-%d %H:%i:%s') = '$key_safe'
+                      WHERE si.created_at = '$key_safe'
                         AND si.type_import = 'fg_receipt_production'
                       ORDER BY si.id ASC";
         $items = db_fetch_array($sql_items) ?: [];
@@ -2344,6 +2344,9 @@ function im_get_export_production_rows($group_key)
  *
  * Ở đây quantity_required = stock_exports.quantity / product_quantity (để công thức
  * "qr × qty = total_qty" khớp lại đúng giá trị history).
+ *
+ * saved = số đã ghi trong phiếu (production_receipts): { quantity, total_cost, expected_value }, null nếu phiếu
+ * quá cũ chưa có dòng này. Dùng để XEM phiếu; chế độ Sửa vẫn tính lại như trước.
  */
 function im_get_investment_batch_detail($group_key)
 {
@@ -2376,6 +2379,16 @@ function im_get_investment_batch_detail($group_key)
         $by_product[$pid][] = $r;
     }
 
+    $saved = [];
+    foreach (db_fetch_array("SELECT product_id, quantity, total_cost, expected_value FROM production_receipts
+                             WHERE created_at = '$key' ORDER BY id ASC") ?: [] as $r) {
+        $saved[(int) $r['product_id']] = [
+            'quantity'       => (float) $r['quantity'],
+            'total_cost'     => (float) $r['total_cost'],
+            'expected_value' => (float) $r['expected_value'],
+        ];
+    }
+
     $items = [];
     foreach ($si_rows as $sr) {
         $pid = (int) $sr['product_id'];
@@ -2401,12 +2414,15 @@ function im_get_investment_batch_detail($group_key)
             $total_qty = (float) $m['quantity'];
             $price     = (float) $m['unit_price'];
             $qr        = $product_qty > 0 ? ($total_qty / $product_qty) : 0;
-            $minfo     = db_fetch_row("SELECT material_name FROM material_information WHERE id = $mid LIMIT 1");
+            $minfo     = db_fetch_row("SELECT material_name, unit FROM material_information WHERE id = $mid LIMIT 1");
             $materials[] = [
                 'material_id'       => $mid,
                 'material_name'     => ($minfo && $minfo['material_name']) ? $minfo['material_name'] : ('#' . $mid),
+                'unit'              => (string) ($minfo['unit'] ?? ''),
                 'quantity_required' => $qr,
                 'purchase_price'    => $price,
+                'saved_qty'         => $total_qty,
+                'saved_cost'        => (float) $m['total_amount'],
             ];
         }
 
@@ -2417,6 +2433,7 @@ function im_get_investment_batch_detail($group_key)
             'system_price' => (float) $base['system_price'],
             'materials'    => $materials,
             'exclude_production_cost' => (bool) ($base['exclude_production_cost'] ?? false),
+            'saved'        => $saved[$pid] ?? null,
         ];
     }
     return $items;
@@ -2428,27 +2445,60 @@ function im_get_investment_batch_detail($group_key)
  *       delta = new_total_qty - old_total_qty cho mỗi material.
  *       Trừ delta vào material_inventory (delta>0 nghĩa dùng thêm → tồn giảm).
  *   - Update stock_exports rows tương ứng với new values; chèn rows mới nếu material chưa có.
- *     (Không xoá row cũ — quantity new=0 vẫn được cập nhật để giữ history.)
+ *   - Dòng cũ không còn trong $items (nguyên liệu bị gỡ, hoặc cả sản phẩm bị bỏ khỏi phiếu): cộng trả tồn
+ *     nguyên liệu rồi xoá dòng. Sản phẩm bị bỏ thì ngày đó trở về trạng thái chưa ghi giá vốn cho sản phẩm ấy.
  *   - Update production_costs_daily totals.
+ * $items rỗng → trả false, không đụng gì (muốn bỏ cả phiếu thì dùng im_delete_investment_batch).
  */
 function im_update_investment_batch($group_key, $items, $cost_price, $goods_value, $je = null)
 {
     $key = escape_string($group_key);
     if ($key === '') return false;
 
-    // Locate batch
-    $first_si = db_fetch_row("SELECT id FROM stock_imports
-                              WHERE DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') = '$key'
-                                AND type_import = 'investment_production'
-                              ORDER BY id ASC LIMIT 1");
-    if (!$first_si) return false;
-    $first_si_id = (int) $first_si['id'];
+    $kept_pids = [];
+    foreach ((array) $items as $it) {
+        $pid = (int) ($it['product_id'] ?? 0);
+        if ($pid > 0) $kept_pids[$pid] = $pid;
+    }
+    if (empty($kept_pids)) return false;
 
-    // Snapshot old by (product_id, material_id) → row
+    // Locate batch
+    $si_rows = db_fetch_array("SELECT id, product_id FROM stock_imports
+                               WHERE DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') = '$key'
+                                 AND type_import = 'investment_production'
+                               ORDER BY id ASC") ?: [];
+    if (empty($si_rows)) return false;
+
+    // Sản phẩm đã bỏ khỏi phiếu
+    $kept_ids = $gone_ids = $gone_pids = [];
+    foreach ($si_rows as $r) {
+        if (isset($kept_pids[(int) $r['product_id']])) {
+            $kept_ids[] = (int) $r['id'];
+        } else {
+            $gone_ids[]  = (int) $r['id'];
+            $gone_pids[(int) $r['product_id']] = (int) $r['product_id'];
+        }
+    }
+    if (empty($kept_ids)) return false;
+    $first_si_id = $kept_ids[0];
+    if ($gone_ids) {
+        $gone_csv = implode(',', $gone_ids);
+        // Dòng tổng của phiếu bám vào dòng nhập đầu tiên: dòng đó sắp mất thì chuyển sang dòng còn lại.
+        db_update('production_costs_daily', ['stock_imports_id' => $first_si_id], "stock_imports_id IN ($gone_csv)");
+        db_delete('stock_imports', "id IN ($gone_csv)");
+        foreach ($gone_pids as $pid) {
+            im_fpp_reset_production_cost($pid, $group_key);
+            im_rmpi_delete_for_product($pid, $group_key);
+        }
+        $summary = im_build_investment_interpretation(array_values($kept_pids));
+        db_update('stock_imports', ['interpretation' => $summary], 'id IN (' . implode(',', $kept_ids) . ')');
+    }
+
+    // Snapshot old by (product_id, material_id) → các dòng cũ (một nguyên liệu có thể nằm ở 2 dòng)
     $old_by_key = [];
     foreach (im_get_export_production_rows($key) as $r) {
         $k = (int) $r['product_id'] . ':' . (int) $r['material_id'];
-        $old_by_key[$k] = $r;
+        $old_by_key[$k][] = $r;
     }
 
     // Walk new items
@@ -2464,7 +2514,7 @@ function im_update_investment_batch($group_key, $items, $cost_price, $goods_valu
             $total_cost = (float) ($m['total_cost'] ?? ($new_qty * $unit_price));
 
             $k = $pid . ':' . $mid;
-            $old = $old_by_key[$k] ?? null;
+            $old = !empty($old_by_key[$k]) ? array_shift($old_by_key[$k]) : null;
             $old_qty = $old ? (float) $old['quantity'] : 0;
             $delta   = $new_qty - $old_qty; // > 0 → dùng thêm → tồn giảm
             if ($delta != 0) im_adjust_material_inventory($mid, -$delta);
@@ -2488,6 +2538,14 @@ function im_update_investment_batch($group_key, $items, $cost_price, $goods_valu
                     'created_at'   => $key,
                 ]);
             }
+        }
+    }
+
+    // Dòng cũ không còn trong phiếu: trả lại tồn nguyên liệu rồi xoá
+    foreach ($old_by_key as $rows) {
+        foreach ($rows as $r) {
+            im_adjust_material_inventory((int) $r['material_id'], (float) $r['quantity']);
+            db_delete('stock_exports', 'id = ' . (int) $r['id']);
         }
     }
 
@@ -2935,14 +2993,7 @@ function im_record_sales_issue_material($material_id, $customer_id, $qty, $unit_
 
     $eid = db_insert('stock_exports', $data);
 
-    // sales_inventory_issue_data: 1 row / (material, customer, ngày)
-    im_sii_write_item([
-        'id'           => $mid,
-        'type'         => 'material',
-        'quantity'     => $q,
-        'unit_price'   => $unit_price,
-        'total_amount' => $total_amount,
-    ], $cid, $ca !== null ? $ca : $created_at);
+    im_sii_write_item(['id' => $mid, 'type' => 'material'], $cid, $ca);
 
     return ['ok' => true, 'export_id' => (int) $eid];
 }
@@ -3143,13 +3194,15 @@ function im_subtract_material_stock($material_id, $qty)
  * Sửa 1 batch xuất kho bán hàng:
  *   - $items: [{export_id (0 nếu mới), id, type, quantity, unit_price, total_amount, interpretation}, ...]
  *   - $created_at: group_key mới của batch (datetime picker; có thể trùng $group_key nếu user không đổi).
+ *   - $customer_id: khách ĐANG ghi trên phiếu (cùng $group_key để tìm phiếu); $new_customer_id > 0: đổi phiếu sang khách này.
  *   - Bảng đồng bộ: stock_exports, finished_goods_inventory, material_inventory,
- *                   sales_warehouse_export_invoices, transactions.
- * Trả ['ok'=>bool, 'invoice_id'=>int, 'shortages'=>[...]].
+ *                   sales_warehouse_export_invoices, sales_inventory_issue_data, transactions.
+ * Trả ['ok'=>bool, 'message'=>string, 'invoice_id'=>int, 'shortages'=>[...]].
  */
-function im_edit_sales_issue_batch($group_key, $customer_id, $items, $total_qty, $weight, $goods_value, $created_at, $je = null)
+function im_edit_sales_issue_batch($group_key, $customer_id, $items, $total_qty, $weight, $goods_value, $created_at, $je = null, $new_customer_id = 0)
 {
     $cid = (int) $customer_id;
+    $cid_new = (int) $new_customer_id > 0 ? (int) $new_customer_id : $cid;
     $gk  = trim((string) $group_key);
     if ($cid <= 0 || $gk === '') return ['ok' => false, 'message' => 'Thiếu group_key/customer_id.'];
     if (!is_array($items)) $items = [];
@@ -3160,10 +3213,12 @@ function im_edit_sales_issue_batch($group_key, $customer_id, $items, $total_qty,
     // 1) Wipe sạch batch cũ: rollback tồn (im_rollback_stock_export_row tự bỏ qua
     //    các dòng shortage) + xoá stock_exports + xoá invoice + xoá transactions.
     $invoice_id_old = im_find_sales_delivery_invoice($cid, $gk);
-    $existing = db_fetch_array("SELECT id FROM stock_exports
+    $existing = db_fetch_array("SELECT id, product_id, material_id FROM stock_exports
                                 WHERE DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') = '$gk_safe'
                                   AND customer_id = $cid
                                   AND type_export = 'sales_issue'") ?: [];
+    // Phiếu cũ không còn (máy khác vừa xóa, hoặc lần lưu trước đã đổi ngày / khách rồi mất mạng): ghi tiếp là trừ tồn lần nữa.
+    if (!$existing) return ['ok' => false, 'message' => 'Phiếu này không còn ở ngày giờ cũ. Tải lại trang để xem Lịch sử mới nhất.'];
     foreach ($existing as $r) {
         $eid = (int) $r['id'];
         if ($eid <= 0) continue;
@@ -3177,15 +3232,13 @@ function im_edit_sales_issue_batch($group_key, $customer_id, $items, $total_qty,
         db_query("DELETE FROM sales_warehouse_export_invoices WHERE id = " . (int) $invoice_id_old);
     }
 
-    // 1b) Xoá rows cũ trong sales_inventory_issue_data theo (customer, ngày cũ).
-    //     Sau khi rewrite ở phase 3 (qua im_record_sales_issue/_material),
-    //     rows mới sẽ được insert lại với ngày của $ca_new.
-    im_sii_delete_batch_by_key($gk, $cid);
+    // 1b) sales_inventory_issue_data: tính lại số của ngày cũ cho các hàng vừa gỡ; phase 3 tính tiếp cho ngày mới.
+    im_sii_write_rows($existing, $cid, $gk);
 
     // 2) Chuẩn hoá payload + interp mặc định.
     $interp_dt  = date('d/m/Y', strtotime($ca_new));
-    $cust       = db_fetch_row("SELECT name, short_name FROM customers WHERE id = $cid LIMIT 1");
-    $sn         = $cust ? ($cust['short_name'] ?: $cust['name']) : ('KH#' . $cid);
+    $cust       = db_fetch_row("SELECT name, short_name FROM customers WHERE id = $cid_new LIMIT 1");
+    $sn         = $cust ? ($cust['short_name'] ?: $cust['name']) : ('KH#' . $cid_new);
     $interp_def = 'Bán hàng ' . $sn . ' ngày ' . $interp_dt;
 
     $validated = [];
@@ -3232,18 +3285,18 @@ function im_edit_sales_issue_batch($group_key, $customer_id, $items, $total_qty,
     if (!empty($shortages)) {
         // Batch thiếu tồn: chỉ lưu stock_exports với marker; KHÔNG ghi invoice/transactions.
         foreach ($validated as $iv) {
-            im_record_shortage_export($iv['id'], $iv['type'], $cid, $iv['qty'], $iv['price'], $iv['total'], $ca_new);
+            im_record_shortage_export($iv['id'], $iv['type'], $cid_new, $iv['qty'], $iv['price'], $iv['total'], $ca_new);
         }
     } else {
         foreach ($validated as $iv) {
             if ($iv['type'] === 'material') {
-                im_record_sales_issue_material($iv['id'], $cid, $iv['qty'], $iv['price'], $iv['total'], $iv['interp'], $ca_new);
+                im_record_sales_issue_material($iv['id'], $cid_new, $iv['qty'], $iv['price'], $iv['total'], $iv['interp'], $ca_new);
             } else {
-                im_record_sales_issue($iv['id'], $cid, $iv['qty'], $iv['price'], $iv['total'], $iv['interp'], $ca_new);
+                im_record_sales_issue($iv['id'], $cid_new, $iv['qty'], $iv['price'], $iv['total'], $iv['interp'], $ca_new);
             }
         }
         if (!empty($validated)) {
-            $invoice_id = im_record_sales_delivery_invoice($cid, $total_qty, $weight, $goods_value, $ca_new);
+            $invoice_id = im_record_sales_delivery_invoice($cid_new, $total_qty, $weight, $goods_value, $ca_new);
             if ($invoice_id > 0) {
                 im_record_sales_delivery_transactions($invoice_id, $goods_value, $ca_new, $je);
             }
@@ -3273,7 +3326,7 @@ function im_delete_sales_issue_batch($group_key, $customer_id)
     if ($cid <= 0 || $gk === '') return 0;
     $gk_safe = escape_string($gk);
 
-    $rows = db_fetch_array("SELECT id FROM stock_exports
+    $rows = db_fetch_array("SELECT id, product_id, material_id FROM stock_exports
                             WHERE DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') = '$gk_safe'
                               AND customer_id = $cid
                               AND type_export = 'sales_issue'") ?: [];
@@ -3294,8 +3347,7 @@ function im_delete_sales_issue_batch($group_key, $customer_id)
         db_query("DELETE FROM sales_warehouse_export_invoices WHERE id = $invoice_id");
     }
 
-    // sales_inventory_issue_data: xoá rows theo (customer, ngày của group_key).
-    im_sii_delete_batch_by_key($gk, $cid);
+    im_sii_write_rows($rows, $cid, $gk);
 
     return $removed;
 }
@@ -3307,7 +3359,7 @@ function im_delete_sales_issue_batch($group_key, $customer_id)
  *
  *  created_at lưu DATE-only (Y-m-d 00:00:00) lấy từ #record-datetime.
  *  Nhiều batch trùng (entity, supplier/customer, ngày) sẽ COLLIDE
- *  → coi như UPSERT/REPLACE per (entity, ngày).
+ *  → coi như UPSERT/REPLACE per (entity, ngày). Riêng sales_inventory_issue_data cộng đủ mọi phiếu trong ngày.
  * ============================================================ */
 
 /** Chuẩn hoá chuỗi datetime → 'Y-m-d 00:00:00' (chỉ giữ phần ngày). */
@@ -3490,71 +3542,54 @@ function im_pfp_delete_batch($items, $supplier_id, $created_at)
 }
 
 /* --- sales_inventory_issue_data --------------------------------------
- *   sales_delivery_note: ghi 1 row / item / customer / ngày.
- *   item.type ∈ {product, material} → cột product_id hoặc material_id.
+ *   sales_delivery_note: 1 row / (hàng hóa, khách, NGÀY) = TỔNG số xuất của mọi phiếu trong ngày đó.
+ *   Luôn tính lại từ stock_exports (sửa 30/12/2026). Trước đây phiếu sau ghi đè phiếu trước, còn sửa hay xóa 1 phiếu
+ *   thì xóa luôn số của phiếu kia, dù tồn kho vẫn trừ đủ cả hai.
  */
 
+/** Ghi lại dòng tổng trong ngày của 1 hàng hóa ($item: id, type ∈ {product, material}) cho 1 khách. Phiếu chờ vì thiếu tồn không tính. */
 function im_sii_write_item($item, $customer_id, $created_at)
 {
-    $id   = (int) ($item['id'] ?? $item['product_id'] ?? $item['material_id'] ?? 0);
-    $type = trim((string) ($item['type'] ?? 'product'));
-    $qty  = (float) ($item['quantity'] ?? 0);
-    if ($id <= 0 || $qty <= 0) return;
-    $cid  = (int) $customer_id;
-    $date = im_date_only_dt($created_at);
-    if ($date === null) $date = date('Y-m-d 00:00:00');
-    $date_safe = escape_string($date);
+    $id  = (int) $item['id'];
+    $cid = (int) $customer_id;
+    if ($id <= 0 || $cid <= 0) return;
+    $is_material = $item['type'] === 'material';
+    $id_col = $is_material ? 'material_id' : 'product_id';
+    $date   = im_date_only_dt($created_at) ?: date('Y-m-d 00:00:00');
+    $day    = substr($date, 0, 10);
+    $marker = escape_string(im_shortage_interp_text());
 
-    $price       = (float) ($item['unit_price']   ?? 0);
-    $amount      = (float) ($item['total_amount'] ?? ($qty * $price));
-    $is_material = ($type === 'material');
-    $id_col      = $is_material ? 'material_id' : 'product_id';
-    $cid_cond    = $cid > 0 ? "AND customer_id = $cid" : '';
-
-    /* Bảng này giữ 1 row / (hàng hóa, khách, NGÀY): ghi lại cùng ngày = xoá row cũ rồi insert row
-       mới (đúng ý đồ "phiếu ghi sau thay phiếu ghi trước trong ngày"). Nhưng 1 PHIẾU nay có thể có
-       NHIỀU dòng cùng một hàng hóa (đơn nhà máy cho nhập trùng) -> nếu cứ xoá-rồi-insert thì dòng
-       sau nuốt mất dòng trước, bảng chỉ còn SL của dòng cuối trong khi tồn đã trừ đủ cả hai.
-       Vì vậy chỉ xoá ở LẦN ĐẦU của mỗi (hàng hóa, khách, ngày) TRONG CÙNG MỘT REQUEST; các lần sau
-       cộng dồn vào row vừa ghi. Request sau vẫn xoá-ghi đè như cũ. */
-    static $written = [];
-    $memo = $id_col . '|' . $id . '|' . $cid . '|' . $date;
-    if (isset($written[$memo])) {
-        db_query("UPDATE sales_inventory_issue_data
-                  SET quantity = quantity + " . (float) $qty . ",
-                      amount   = amount   + " . (float) $amount . "
-                  WHERE $id_col = $id $cid_cond AND created_at = '$date_safe'");
-        return;
-    }
-    $written[$memo] = true;
+    $sum = db_fetch_row("SELECT COALESCE(SUM(quantity), 0) AS quantity, COALESCE(SUM(total_amount), 0) AS amount,
+                                MIN(unit_price) AS price_min, MAX(unit_price) AS price_max
+                         FROM stock_exports
+                         WHERE type_export = 'sales_issue' AND customer_id = $cid AND $id_col = $id
+                           AND created_at BETWEEN '$day 00:00:00' AND '$day 23:59:59'
+                           AND TRIM(COALESCE(interpretation, '')) <> '$marker'");
 
     db_query("DELETE FROM sales_inventory_issue_data
-              WHERE $id_col = $id $cid_cond AND created_at = '$date_safe'");
+              WHERE $id_col = $id AND customer_id = $cid AND created_at = '$date'");
+    $qty    = (float) $sum['quantity'];
+    $amount = (float) $sum['amount'];
+    if ($qty <= 0) return;      // ngày đó không còn phiếu nào có hàng này
     db_insert('sales_inventory_issue_data', [
         'product_id'  => $is_material ? null : $id,
         'material_id' => $is_material ? $id  : null,
-        'customer_id' => $cid > 0 ? $cid : null,
+        'customer_id' => $cid,
         'warehouse'   => $is_material ? 'Kho NVL' : 'Kho TP',
         'quantity'    => $qty,
-        'unit_price'  => $price,
+        'unit_price'  => (float) $sum['price_min'] === (float) $sum['price_max'] ? (float) $sum['price_min'] : $amount / $qty,
         'amount'      => $amount,
         'created_at'  => $date,
     ]);
 }
 
-/** Wipe sales_inventory_issue_data rows trùng (customer, ngày-của-group_key). */
-function im_sii_delete_batch_by_key($group_key, $customer_id)
+/** Như im_sii_write_item() cho mọi hàng hóa của 1 phiếu vừa gỡ khỏi stock_exports ($rows: product_id, material_id). */
+function im_sii_write_rows($rows, $customer_id, $created_at)
 {
-    $cid = (int) $customer_id;
-    $key = trim((string) $group_key);
-    if ($key === '') return;
-    $t = strtotime($key);
-    if (!$t) return;
-    $date = date('Y-m-d 00:00:00', $t);
-    $date_safe = escape_string($date);
-    $cid_cond  = $cid > 0 ? "AND customer_id = $cid" : '';
-    db_query("DELETE FROM sales_inventory_issue_data
-              WHERE created_at = '$date_safe' $cid_cond");
+    foreach ((array) $rows as $r) {
+        $mid = (int) ($r['material_id'] ?? 0);
+        im_sii_write_item(['id' => $mid > 0 ? $mid : (int) $r['product_id'], 'type' => $mid > 0 ? 'material' : 'product'], $customer_id, $created_at);
+    }
 }
 
 /* =====================================================================

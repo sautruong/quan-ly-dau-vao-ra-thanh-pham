@@ -34,6 +34,7 @@ function list_namesAction() {
  *   amount_formula
  */
 function saveAction() {
+    permission_write_require_edit_any('accounting', 'save');   // mẫu dùng chung cho mọi người: chỉ có mức "chỉ xem" thì không sửa được
     $group       = isset($_POST['transaction_group'])  ? $_POST['transaction_group']  : '';
     $name        = isset($_POST['transaction_name'])   ? $_POST['transaction_name']   : '';
     $description = isset($_POST['description'])        ? $_POST['description']        : '';

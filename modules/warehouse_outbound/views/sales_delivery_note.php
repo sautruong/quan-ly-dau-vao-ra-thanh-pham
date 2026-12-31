@@ -300,7 +300,16 @@
         window.INVENTORY_DATA = {
             planDate: <?php echo json_encode($plan_date ?? date('d/m/Y')); ?>,
             history: <?php echo json_encode($history ?? [], JSON_UNESCAPED_UNICODE); ?>,
-            typeExport: <?php echo json_encode($type_export ?? 'sales_issue'); ?>
+            typeExport: <?php echo json_encode($type_export ?? 'sales_issue'); ?>,
+            <?php /* Cờ cho bản điện thoại: ẩn nút người dùng không có quyền bấm (máy chủ vẫn tự chặn khi ghi). */
+                $sdn_uid = (int) (permission_current_user()['id'] ?? 0);
+            ?>
+            userId:      <?php echo json_encode($sdn_uid); ?>,
+            canEdit:     <?php echo json_encode(permission_user_can_edit('warehouse_outbound', 'warehouse_outbound', 'sales_delivery_note')); ?>,
+            canQuickAdd: <?php echo json_encode(!empty($can_quick_add)); ?>,
+            canViewNorm: <?php echo json_encode(!empty($can_view_norm)); ?>,
+            canOrders:   <?php echo json_encode(in_array($sdn_uid, permission_user_ids_for_view('order_management', 'order_management', 'branch_orders'), true)); ?>
+
         };
         // Thông tin cố định in phiếu (sửa trực tiếp trên modal → lưu DB dùng dài lâu).
         window.PRINT_SETTINGS = <?php echo json_encode($print_settings ?? [], JSON_UNESCAPED_UNICODE); ?>;
@@ -312,6 +321,12 @@
     <script src="<?php echo asset_ver('public/js/shared/datetime_picker.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/shared/check_database.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/shared/app_shell.js'); ?>"></script>
+    <?php /* Bản điện thoại: khung dùng chung + màn này. Trên máy tính không hiện gì. */ ?>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_app.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_draft.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_receipt.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/accounting/journal_entry_mobile.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/inventory_management/sales_issue_mobile.js'); ?>"></script>
 </body>
 
 </html>

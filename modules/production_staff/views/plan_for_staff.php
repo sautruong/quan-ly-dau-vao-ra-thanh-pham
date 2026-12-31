@@ -61,10 +61,14 @@ $pf_fx_remind = (!empty($pf_is_admin) && isset($pf_fx_remind) && is_array($pf_fx
                     <div class="title">
                         <h1>KẾ HOẠCH SẢN XUẤT</h1>
                     </div>
-                    <div class="header-actions">
+                    <?php /* Reset = xóa toàn bộ kế hoạch: chỉ quản trị (save_plan cũng chặn). Không có Reset thì dùng cụm .cdb-actions,
+                             vì app_shell.js dựng nút "⋮" cho cụm .header-actions dù cụm đã rỗng. */ ?>
+                    <div class="<?php echo $pf_is_admin ? 'header-actions' : 'cdb-actions'; ?>">
+                        <?php if ($pf_is_admin): ?>
                         <button type="button" class="btn-reset" id="btn-reset">
                             <i class="fa-solid fa-rotate-left"></i> Reset
                         </button>
+                        <?php endif; ?>
                         <?php /* Nút "In BC" + "Share KHSX" đã gỡ (không còn cần) — 2026-11-09. */ ?>
                         <?php if (permission_can_check_db('production_staff', 'production_staff', 'plan_for_staff')): ?>
                         <button type="button" class="btn-check-db"
@@ -479,11 +483,25 @@ $pf_fx_remind = (!empty($pf_is_admin) && isset($pf_fx_remind) && is_array($pf_fx
     </div>
 
     <script>window.PF_READONLY = <?php echo $pf_ro ? 'true' : 'false'; ?>;</script>
+    <?php /* Cho bản điện thoại (plan_for_staff_mobile.js). Để dạng JSON riêng: mở lại màn thì đọc lại được từ trang mới tải. */ ?>
+    <script type="application/json" id="pf-data"><?php echo json_encode([
+        'isAdmin'  => $pf_is_admin,
+        'canEdit'  => !$pf_ro,
+        'date'     => date('Y-m-d', $pf_plan_ts),
+        'live'     => $pf_live_date,
+        'hist'     => $pf_hist,
+        'formula'  => (object) ($pf_formula ?? []),
+        'approved' => array_values($formula_approved),
+        'unsent'   => !empty($pf_unsent),
+        'remind'   => $pf_fx_remind,
+    ], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP); ?></script>
     <script src="<?php echo asset_ver('public/js/shared/check_database.js'); ?>"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <script src="<?php echo asset_ver('public/js/production_staff/plan_for_staff.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/production_staff/plan_history_calendar.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/shared/app_shell.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_app.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/production_staff/plan_for_staff_mobile.js'); ?>"></script>
 </body>
 
 </html>

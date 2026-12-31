@@ -583,7 +583,8 @@ $oc_today = 'Ngày ' . date('j') . ' tháng ' . date('m') . ' năm ' . date('Y')
             recipes: <?php echo json_encode($recipes, JSON_UNESCAPED_UNICODE); ?>,
             orders: <?php echo json_encode($orders, JSON_UNESCAPED_UNICODE); ?>,
             signRoles: <?php echo json_encode($doc['sign_roles'], JSON_UNESCAPED_UNICODE); ?>,
-            signs: <?php echo json_encode($doc['signs'], JSON_UNESCAPED_UNICODE); ?>
+            signs: <?php echo json_encode($doc['signs'], JSON_UNESCAPED_UNICODE); ?>,
+            userId: <?php echo (int) (permission_current_user()['id'] ?? 0); ?>
         };
     </script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
@@ -591,6 +592,12 @@ $oc_today = 'Ngày ' . date('j') . ' tháng ' . date('m') . ' năm ' . date('Y')
     <script src="<?php echo asset_ver('public/js/admin_factory/data_export_excel.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/shared/app_shell.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/shared/resizable_split.js'); ?>"></script>
+    <?php /* Bản điện thoại: khung dùng chung + màn này. Trên máy tính không hiện gì. */ ?>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_app.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_draft.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_receipt.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_order.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/order_coffee/order_coffee_mobile.js'); ?>"></script>
 </body>
 
 </html>

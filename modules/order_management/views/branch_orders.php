@@ -69,79 +69,25 @@ if (!function_exists('om_money')) {
 
             <div class="om-cards">
                 <?php foreach ($data['rows'] as $o):
-                    $color   = !empty($o['secondary_color']) ? $o['secondary_color'] : '#16a34a';
-                    // Đơn gắn KHÁCH CON của chi nhánh (Khách A của PLHCM): màu + người nhận + điểm đến theo khách con; tên lớn vẫn là khách mẹ
-                    // (doanh số / xuất kho tính cho khách mẹ). Đơn thường: $sub = null, mọi thứ như cũ.
-                    $sub     = !empty($o['sub']) ? $o['sub'] : null;
-                    if ($sub) $color = (string) $sub['color'];
+                    // Màu, tên hiển thị, khách con, người nhận, ghi chú, hàng thiếu, data-order: dùng chung với bản điện thoại (xem om_order_card).
+                    $card       = om_order_card($o);
+                    $color      = $card['color'];
+                    $sub        = $card['sub'];
+                    $shorts     = $card['shorts'];
+                    $cust_short = $card['short'];
+                    $cust_full  = $card['full'];
+                    $order_note = $card['note'];
                     $stats   = $o['stats'];
                     $picked  = !empty($o['picked']);
                     $locked  = !empty($o['locked']);
                     $rel     = format_time_ago_vi($o['created_at']);
                     $pickup_val = !empty($o['pickup_time']) ? date('Y-m-d\TH:i', strtotime($o['pickup_time'])) : '';
-
-                    // 1 sản phẩm có thể nằm nhiều dòng trong đơn -> so TỔNG SL các dòng với tồn,
-                    // mỗi sản phẩm liệt kê 1 lần (cờ is_short từng dòng của om_enrich_item không đủ).
-                    $shorts = [];
-                    foreach ($o['items'] as $it) {
-                        $pid = (int) ($it['product_id'] ?? 0);
-                        if ($pid <= 0) continue; // NVL không so tồn
-                        if (!isset($shorts[$pid])) {
-                            $shorts[$pid] = ['name' => (string) $it['product_name'], 'qty' => 0.0, 'stock' => (float) $it['stock'], 'unit' => (string) $it['unit']];
-                        }
-                        $shorts[$pid]['qty'] += (float) $it['qt_order'];
-                    }
-                    foreach ($shorts as $pid => $s) {
-                        if ($s['qty'] > $s['stock']) $shorts[$pid]['lack'] = $s['qty'] - $s['stock'];
-                        else unset($shorts[$pid]);
-                    }
-                    // Tên hiển thị: ưu tiên tên viết tắt (PLHCM, PLDN...) — style theo màu thứ cấp.
-                    $cust_short = trim((string) ($o['cust_short'] ?? ''));
-                    $cust_full  = (string) ($o['customer_name'] ?: 'Khách lẻ');
-                    $cust_label = $cust_short !== '' ? $cust_short : $cust_full;
-                    $modal_items = [];
-                    foreach ($o['items'] as $idx => $it) {
-                        $modal_items[] = [
-                            'idx'   => $idx,
-                            'pid'   => !empty($it['material_id']) ? (int) $it['material_id'] : (int) $it['product_id'],
-                            'type'  => !empty($it['material_id']) ? 'material' : 'product',
-                            'name'  => (string) $it['product_name'],
-                            'qty'   => (float) $it['qt_order'],
-                            'unit'  => (string) $it['unit'],
-                            'weight_kg' => (float) ($it['weight_kg'] ?? 0),
-                            'price' => (float) $it['system_price'],
-                            'value' => (float) $it['line_value'],
-                            'short' => !empty($it['is_short']),
-                            'lack'  => !empty($it['is_short']) ? ($it['qt_order'] - $it['stock']) : 0,
-                            'stock' => (float) $it['stock'],
-                            'on_hand' => $it['on_hand'],   // tồn nhà máy (cả NVL) cho cột "Tồn kho" — chỉ để xem
-                            'is_material' => !empty($it['material_id']),
-                        ];
-                    }
-                    // Ghi chú chi nhánh gõ khi đặt hàng ("Ghi chú cho nhà máy...") — hiện ở card + trong view Xem đơn.
-                    // Câu mặc định hệ thống tự gán cho đơn thủ công KHÔNG phải ghi chú của ai nên bỏ qua, khỏi làm rối mọi card đơn thủ công.
-                    $order_note = trim((string) ($o['note'] ?? ''));
-                    if ($order_note === 'Đơn thủ công (nhà máy tự nhập)') $order_note = '';
-                    $payload = [
-                        'id'       => (int) $o['id'],
-                        'note'     => $order_note,
-                        // Đơn do NHÀ MÁY (admin) tự tạo ở "Thêm đơn hàng thủ công" (user_id rỗng): ghi chú là của chính nhà máy nên sửa được ở view Xem đơn.
-                        // Đơn chi nhánh đặt (user_id > 0): ghi chú chỉ xem.
-                        'admin_made' => ((int) ($o['user_id'] ?? 0) <= 0) ? 1 : 0,
-                        'customer' => $cust_label, // ưu tiên tên viết tắt — dùng chung cho cả modal Xem đơn + Hàng thiếu
-                        'sub'      => $sub ? (string) $sub['label'] : '', // khách con (nếu có) — modal Xem đơn ghi "Khách mẹ › Khách con"
-                        'items'    => $modal_items,
-                        'weight'   => (float) $stats['weight_total'],
-                        'value'    => (float) $stats['value_total'],
-                        'locked'   => $locked ? 1 : 0,
-                        'picked'   => $picked ? 1 : 0,
-                    ];
                 ?>
                     <div class="om-card<?= $picked ? ' is-picked' : '' ?><?= $locked ? ' is-locked' : '' ?><?= !empty($o['confirmed']) ? ' is-confirmed' : '' ?>"
                          data-id="<?= (int) $o['id'] ?>"
                          data-customer-id="<?= (int) $o['customer_id'] ?>"
                          style="--om-accent: <?= htmlspecialchars($color, ENT_QUOTES, 'UTF-8') ?>;"
-                         data-order='<?= htmlspecialchars(json_encode($payload, JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8') ?>'>
+                         data-order='<?= htmlspecialchars(json_encode($card['data'], JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8') ?>'>
 
                         <button type="button" class="om-card-del" title="Xóa đơn">&times;</button>
                         <?php if ($picked): ?><span class="om-picked-flag"><i class="fa-solid fa-circle-check"></i> Đã bốc</span><?php endif; ?>
@@ -149,11 +95,11 @@ if (!function_exists('om_money')) {
                         <div class="om-card-top">
                             <span class="om-cust-dot"></span>
                             <div class="om-card-cust<?= $cust_short !== '' ? ' is-short' : '' ?>" title="<?= htmlspecialchars($cust_full, ENT_QUOTES, 'UTF-8') ?>">
-                                <?= htmlspecialchars($cust_label, ENT_QUOTES, 'UTF-8') ?>
+                                <?= htmlspecialchars($card['label'], ENT_QUOTES, 'UTF-8') ?>
                             </div>
                         </div>
 
-                        <?php if ($picked && !empty($o['confirmed']) && !empty($o['branch_reminders'])): ?>
+                        <?php if (!empty($o['branch_reminders'])): // nhắc TRƯỚC khi bốc: đơn đã bốc thì CSS ẩn đi (bỏ tích "Đã bốc" là hiện lại) ?>
                             <div class="om-branch-reminder">
                                 <?php foreach ($o['branch_reminders'] as $rem): ?>
                                     <div class="om-branch-reminder-item"><i class="fa-solid fa-thumbtack"></i> <?= htmlspecialchars((string) $rem['note'], ENT_QUOTES, 'UTF-8') ?></div>
@@ -171,14 +117,8 @@ if (!function_exists('om_money')) {
 
                         <div class="om-card-rows">
                             <div class="om-card-row"><i class="fa-regular fa-clock"></i> <?= htmlspecialchars($rel, ENT_QUOTES, 'UTF-8') ?></div>
-                            <?php
-                            // Người nhận: đơn có khách con thì là liên hệ của khách con (không mượn của khách mẹ).
-                            $card_recv = $sub
-                                ? trim((string) $sub['receiver'] . ((string) $sub['phone'] !== '' ? ' - ' . $sub['phone'] : ''), ' -')
-                                : (string) ($o['receiver'] ?? '');
-                            ?>
-                            <?php if ($card_recv !== ''): ?>
-                                <div class="om-card-row"><i class="fa-solid fa-user"></i> <?= htmlspecialchars($card_recv, ENT_QUOTES, 'UTF-8') ?></div>
+                            <?php if ($card['receiver'] !== ''): ?>
+                                <div class="om-card-row"><i class="fa-solid fa-user"></i> <?= htmlspecialchars($card['receiver'], ENT_QUOTES, 'UTF-8') ?></div>
                             <?php endif; ?>
                         </div>
 
@@ -576,6 +516,18 @@ if (!function_exists('om_money')) {
     <script src="<?php echo asset_ver('public/js/shared/photo_tools.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/order_management/branch_orders.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/shared/app_shell.js'); ?>"></script>
+    <?php /* Bản điện thoại: khung dùng chung + màn này. Trên máy tính không hiện gì. */ ?>
+    <script>
+        window.BO_CONFIG = {
+            userId: <?php echo (int) (permission_current_user()['id'] ?? 0); ?>,
+            subs: <?= json_encode((object) $data['branch_customers'], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?>
+        };
+    </script>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_app.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_draft.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_receipt.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_order.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/order_management/branch_orders_mobile.js'); ?>"></script>
 </body>
 
 </html>

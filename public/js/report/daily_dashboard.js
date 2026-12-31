@@ -37,9 +37,13 @@
     var currentSupplierId = 0;
     // Ngày "hôm nay" phía server (khớp date('Y-m-d') dùng để render bullet lần đầu ở PHP view) — dùng
     // chung cho bullet Nhập kho/Quỹ khi render lại qua AJAX phân trang, tránh lệch múi giờ nếu chỉ dùng Date() phía trình duyệt.
-    var TODAY_ISO = (INITIAL.production_day && INITIAL.production_day.date) || new Date().toISOString().slice(0, 10);
+    var TODAY_ISO = (INITIAL.production_day && INITIAL.production_day.date) || isoDay(new Date());
 
     /* ---------------- Helpers ---------------- */
+    /** Ngày theo GIỜ MÁY, dạng 2026-12-29. Đừng dùng toISOString(): đó là giờ quốc tế, trước 7 giờ sáng ra ngày hôm trước. */
+    function isoDay(d) {
+        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
     function escapeHtml(s) {
         return String(s == null ? '' : s)
             .replace(/&/g, '&amp;').replace(/</g, '&lt;')
@@ -279,7 +283,8 @@
     var exportAxis = (INITIAL.exports && INITIAL.exports.axis) || { min: 0, step: 0 };
     function renderCurrentExportChart() {
         var s = exportChartMode === 'quantity' ? lastExportSeriesQty : lastExportSeries;
-        renderExportChart(s.months, s.current, exportChartMode, exportAxis);
+        // Mốc trục chủ đặt là số tiền của cả xưởng: xem theo số lượng hoặc lọc một khách thì không áp, đường sẽ rơi ra ngoài khung.
+        renderExportChart(s.months, s.current, exportChartMode, exportChartMode === 'quantity' || currentCustomerId ? null : exportAxis);
         renderExportTodayBlock();
     }
 
@@ -747,12 +752,9 @@
     /** Khoảng ngày của 1 kỳ xem nhanh. Trả {from, to} dạng Y-m-d ('' = không giới hạn). */
     function periodRange(period) {
         var d = new Date(), y = d.getFullYear(), m = d.getMonth();
-        var iso = function (dt) {
-            return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0');
-        };
-        if (period === 'this_month') return { from: iso(new Date(y, m, 1)), to: iso(new Date(y, m + 1, 0)) };
-        if (period === 'last_month') return { from: iso(new Date(y, m - 1, 1)), to: iso(new Date(y, m, 0)) };
-        if (period === 'ytd')        return { from: iso(new Date(y, 0, 1)), to: iso(d) };
+        if (period === 'this_month') return { from: isoDay(new Date(y, m, 1)), to: isoDay(new Date(y, m + 1, 0)) };
+        if (period === 'last_month') return { from: isoDay(new Date(y, m - 1, 1)), to: isoDay(new Date(y, m, 0)) };
+        if (period === 'ytd')        return { from: isoDay(new Date(y, 0, 1)), to: isoDay(d) };
         return { from: '', to: '' };   // 'all' và 'custom' (custom giữ nguyên ô ngày user đang chọn)
     }
 
@@ -926,7 +928,7 @@
 
     /* ---------------- Điều hướng ngày — card "Sản xuất..." ---------------- */
     var prodDayOffset = 0;
-    var prodCurrentDate = (INITIAL.production_day && INITIAL.production_day.date) || new Date().toISOString().slice(0, 10);
+    var prodCurrentDate = TODAY_ISO;
 
     // Phân trang 6 SP/trang, ẩn mặc định chỉ hiện khi hover (giống Nhập kho/Quỹ) — vì
     // daily_dashboard_production_full đã trả về TOÀN BỘ SP trong ngày 1 lần, phân trang
@@ -982,9 +984,9 @@
     }
 
     function loadProductionDay(offset) {
-        var d = new Date();
+        var d = new Date(TODAY_ISO + 'T12:00:00');   // tính từ ngày của máy chủ, khớp với số lần bấm lùi
         d.setDate(d.getDate() - offset);
-        var iso = d.toISOString().slice(0, 10);
+        var iso = isoDay(d);
         postForm('daily_dashboard_production_full', { date: iso }).then(function (res) {
             if (!res || !res.success) return;
             prodDayOffset = offset;
@@ -1225,6 +1227,16 @@
         var values = (months || []).map(function (m) { return Number(m.value) || 0; });
         var labels = (months || []).map(function (m) { return m.label; });
         var maxIdx = values.indexOf(Math.max.apply(null, values));
+        // Tháng nào (hoặc đầu tháng này) còn thấp hơn mốc bắt đầu thì hạ mốc xuống cho thấy được điểm đó.
+        var axisMin = Number(axis.min) || 0, lowest = Math.min.apply(null, values.concat(Number(currentValue) || 0));
+        if (axisStep > 0 && lowest < axisMin) axisMin = Math.floor(lowest / axisStep) * axisStep;
+        // Nhãn trục viết gọn cho khỏi chiếm chỗ của đường biểu đồ: 500 tr, 1.5 tỷ.
+        function fmtAxis(v) {
+            var a = Math.abs(v);
+            if (a >= 1e9) return fmtNum(v / 1e9) + ' tỷ';
+            if (a >= 1e6) return fmtNum(v / 1e6) + ' tr';
+            return fmtNum(v);
+        }
 
         // "jan, 2026" cho dòng tháng dưới chỉ số max (ym dạng "2026-01" -> lấy năm; label đã có sẵn "JAN").
         var maxMonthText = '';
@@ -1279,7 +1291,8 @@
                 }
                 var yScale = chart.scales.y;
                 if (yScale) {
-                    var inset = 8;
+                    // Khung biểu đồ tràn khỏi mép phải của thẻ 9px: chừa thêm chỗ cho chấm đỏ khỏi bị cắt đôi.
+                    var inset = 18;
                     var dotX = chart.chartArea.right - inset;
                     var dotY = yScale.getPixelForValue(currentValue);
                     ctx2.save();
@@ -1331,7 +1344,9 @@
                 // Bỏ padding trái/phải: ưu tiên chart full-width sát mép card (không bị bóp lại
                 // để chừa lề tooltip nữa) — cột đầu/cuối đã tự canh lệch trái/phải riêng ở
                 // markerPlugin bên trên, tooltip gốc Chart.js tự lật hướng theo khoảng trống thực tế.
-                layout: { padding: { top: 40 } },
+                // Khi có trục: khung biểu đồ tràn khỏi mép thẻ (xem .dd2-col-export .dd2-chart-box) nên
+                // phải chừa lề trái và đáy, không thì nhãn trục bị mép thẻ cắt mất đầu.
+                layout: { padding: axisStep > 0 ? { top: 40, left: 20, bottom: 18 } : { top: 40 } },
                 plugins: {
                     legend: { display: false },
                     tooltip: {
@@ -1347,13 +1362,13 @@
                     // (modal "Thiết lập giá trị tạm") — bước nhảy = 0 nghĩa là chưa cấu hình -> ẩn.
                     y: axisStep <= 0 ? { display: false, beginAtZero: true } : {
                         display: true,
-                        min: Number(axis.min) || 0,
+                        min: axisMin,
                         border: { display: false },
                         ticks: {
                             stepSize: axisStep,
                             color: '#9ca3af',
                             font: { size: 10 },
-                            callback: function (v) { return fmtVal(v); }
+                            callback: fmtAxis
                         },
                         grid: { color: '#e5e7eb', borderDash: [4, 4], drawTicks: false }
                     }
@@ -1446,16 +1461,40 @@
         });
     }
 
+    /** Lưu cài đặt trong khung `modal`. Trả Promise: kết quả, hoặc null khi không lưu được (đã báo lý do).
+     *  Ô số gõ sai thì trình duyệt trả về chuỗi trống, gửi lên là mất số cũ: báo và không gửi. */
+    function saveForm(modal, action, payload) {
+        var bad = Array.prototype.find.call(modal.querySelectorAll('input[type=number]'), function (i) { return i.validity.badInput; });
+        if (bad) {
+            alert('Chưa lưu: có ô không đọc được số. Gõ số liền, ví dụ 1200000.');
+            bad.focus();
+            return Promise.resolve(null);
+        }
+        return postForm(action, payload).then(function (res) {
+            if (res && res.success) return res;
+            alert('Chưa lưu được. ' + ((res && res.message) || 'Máy chủ không nhận.'));
+            return null;
+        }, function () { alert('Chưa lưu được. Không kết nối được máy chủ.'); return null; });
+    }
+
+    var keyProductCount = document.querySelectorAll('#dd2-key-products-list .dd2-kp-row').length;   // số đang lưu trên máy chủ
     function saveSettings() {
-        var maxOutput = document.getElementById('dd2-max-output-input').value;
+        var maxInput = document.getElementById('dd2-max-output-input');
+        if (!maxInput.validity.badInput && !(Number(maxInput.value) > 0)) {
+            alert('Nhập sản lượng tối đa 1 ngày / 1 công, lớn hơn 0.');
+            maxInput.focus();
+            return;
+        }
         var items = Array.prototype.map.call(document.querySelectorAll('#dd2-key-products-list .dd2-kp-row'), function (row) {
             return {
                 product_id: row.getAttribute('data-product-id'),
                 min_quantity: row.querySelector('.dd2-kp-min').value
             };
         });
-        postForm('daily_dashboard_save_settings', { max_output: maxOutput, items: JSON.stringify(items) }).then(function (res) {
-            if (!res || !res.success) return;
+        if (!items.length && keyProductCount && !confirm('Danh sách không còn sản phẩm chủ lực nào. Lưu là bỏ hết ' + keyProductCount + ' sản phẩm cùng mức tồn tối thiểu đã đặt. Tiếp tục?')) return;
+        saveForm(settingsModal, 'daily_dashboard_save_settings', { max_output: maxInput.value, items: JSON.stringify(items) }).then(function (res) {
+            if (!res) return;
+            keyProductCount = items.length;
             applyOutputBlock(res.data);
             closeSettingsModal();
         });
@@ -1490,13 +1529,30 @@
     function openTempValuesModal() { if (tempValuesModal) { tempValuesModal.classList.add('is-open'); tempValuesModal.setAttribute('aria-hidden', 'false'); } }
     function closeTempValuesModal() { if (tempValuesModal) { tempValuesModal.classList.remove('is-open'); tempValuesModal.setAttribute('aria-hidden', 'true'); } }
 
-    function saveTempValues() {
-        var items = Array.prototype.map.call(document.querySelectorAll('#dd2-temp-values-list .dd2-tv-row'), function (row) {
-            return { ym: row.getAttribute('data-ym'), value: row.querySelector('.dd2-tv-input').value };
+    function tempRows(listId) { return Array.prototype.slice.call(document.querySelectorAll('#' + listId + ' .dd2-tv-row')); }
+    /** Chỉ các tháng vừa sửa: ô trống = tháng lấy từ dữ liệu, không gửi lên để khỏi bị ghim thành số đứng yên. */
+    function changedTempValues(listId) {
+        return tempRows(listId).filter(function (row) {
+            var inp = row.querySelector('.dd2-tv-input');
+            return inp.value !== inp.defaultValue;
+        }).map(function (row) { return { ym: row.getAttribute('data-ym'), value: row.querySelector('.dd2-tv-input').value }; });
+    }
+    /** Lưu xong: số vừa gõ thành số đang lưu, ô trống hiện mờ số tính từ dữ liệu. months = [{ym, value}] của cả xưởng. */
+    function settleTempValues(listId, months) {
+        var byYm = {};
+        months.forEach(function (m) { byYm[m.ym] = m.value; });
+        tempRows(listId).forEach(function (row) {
+            var inp = row.querySelector('.dd2-tv-input'), ym = row.getAttribute('data-ym');
+            inp.defaultValue = inp.value;
+            inp.placeholder = inp.value === '' && ym in byYm ? fmtNum(byYm[ym]) : 'Theo dữ liệu';
         });
-        postForm('daily_dashboard_save_month_overrides', { items: JSON.stringify(items) }).then(function (res) {
-            if (!res || !res.success) return;
+    }
+
+    function saveTempValues() {
+        saveForm(tempValuesModal, 'daily_dashboard_save_month_overrides', { items: JSON.stringify(changedTempValues('dd2-temp-values-list')) }).then(function (res) {
+            if (!res) return;
             applyOutputBlock(res.data);
+            settleTempValues('dd2-temp-values-list', res.data.override_months);
             closeTempValuesModal();
         });
     }
@@ -1526,20 +1582,17 @@
     }
 
     function saveExportTempValues() {
-        var items = Array.prototype.map.call(document.querySelectorAll('#dd2-export-temp-values-list .dd2-tv-row'), function (row) {
-            return { ym: row.getAttribute('data-ym'), value: row.querySelector('.dd2-tv-input').value };
-        });
-        var itemsQty = Array.prototype.map.call(document.querySelectorAll('#dd2-export-qty-temp-values-list .dd2-tv-row'), function (row) {
-            return { ym: row.getAttribute('data-ym'), value: row.querySelector('.dd2-tv-input').value };
-        });
-        var axisMinInp = document.getElementById('dd2-export-axis-min');
-        var axisStepInp = document.getElementById('dd2-export-axis-step');
-        postForm('daily_dashboard_save_export_month_overrides', {
-            items: JSON.stringify(items), items_qty: JSON.stringify(itemsQty), customer_id: currentCustomerId,
-            axis_min: axisMinInp ? axisMinInp.value : 0, axis_step: axisStepInp ? axisStepInp.value : 0
+        saveForm(exportTempValuesModal, 'daily_dashboard_save_export_month_overrides', {
+            items: JSON.stringify(changedTempValues('dd2-export-temp-values-list')),
+            items_qty: JSON.stringify(changedTempValues('dd2-export-qty-temp-values-list')), customer_id: currentCustomerId,
+            axis_min: document.getElementById('dd2-export-axis-min').value || 0, axis_step: document.getElementById('dd2-export-axis-step').value || 0
         }).then(function (res) {
-            if (!res || !res.success) return;
+            if (!res) return;
             applyExportBlock(res);
+            // Đang lọc một khách thì số trả về là của riêng khách đó, không dùng làm số mờ được.
+            var all = function (s) { return currentCustomerId ? [] : s.months.concat({ ym: s.current_ym, value: s.current }); };
+            settleTempValues('dd2-export-temp-values-list', all(res.series));
+            settleTempValues('dd2-export-qty-temp-values-list', all(res.series_qty));
             closeExportTempValuesModal();
         });
     }
@@ -1756,8 +1809,8 @@
         var aEl = document.getElementById('dd2-reg-a');
         if (aEl) aEl.textContent = (Number(d.a) || 0).toFixed(2);
         // b không phụ thuộc kỳ, nhưng vẫn cập nhật để modal không lệch sau khi lưu lại cài đặt SP chủ lực.
-        var belowEl = document.getElementById('dd2-reg-key-below');
-        if (belowEl) belowEl.textContent = Number(d.key_below) || 0;
+        var enoughEl = document.getElementById('dd2-reg-key-enough');
+        if (enoughEl) enoughEl.textContent = Number(d.key_enough) || 0;
         var totalEl = document.getElementById('dd2-reg-key-total');
         if (totalEl) totalEl.textContent = Number(d.key_total) || 0;
         var bEl = document.getElementById('dd2-reg-b');
@@ -1972,10 +2025,9 @@
     function closeImportValueModal() { if (importValueModal) { importValueModal.classList.remove('is-open'); importValueModal.setAttribute('aria-hidden', 'true'); } }
 
     function wireImportValueClick() {
-        var list = document.getElementById('dd2-imports-list');
-        if (!list) return;
-        list.addEventListener('click', function (e) {
-            var el = e.target.closest('.dd2-value');
+        // Cả khối "Nhập kho" lẫn danh sách đầy đủ (rowsImports vẽ cùng một kiểu dòng).
+        document.addEventListener('click', function (e) {
+            var el = e.target.closest && e.target.closest('.dd2-import-row .dd2-value');
             if (!el) return;
             var items = [];
             try { items = JSON.parse(el.getAttribute('data-items') || '[]'); } catch (err) { items = []; }
@@ -2025,8 +2077,8 @@
 
     function saveFundOpening() {
         var value = document.getElementById('dd2-fund-opening-input').value;
-        postForm('daily_dashboard_save_fund_opening_balance', { value: value }).then(function (res) {
-            if (!res || !res.success) return;
+        saveForm(fundOpeningModal, 'daily_dashboard_save_fund_opening_balance', { value: value }).then(function (res) {
+            if (!res) return;
             document.querySelector('.dd2-fund-balance-inline').textContent = fmtMoney(res.balance);
             closeFundOpeningModal();
         });
@@ -2274,7 +2326,7 @@
 
         // Mở bằng ?auto_send=<id> → tự chụp & gửi báo cáo rồi quay lại (xem auto_report_poller.js).
         var __arQs = new URLSearchParams(location.search);
-        if (__arQs.has('auto_send')) {
+        if (__arQs.has('auto_send') && !__arQs.has('dd2frame')) {     // trang trong khung chụp thì không tự gửi
             runAutoSend(parseInt(__arQs.get('auto_send'), 10));
         }
     }
@@ -2334,6 +2386,8 @@
             var el = doc.querySelector(sel);
             if (el) pcExtra = Math.max(pcExtra, el.scrollHeight - el.clientHeight);
         });
+        // iPhone không vẽ được ảnh trên 16,7 triệu điểm (ra ảnh trắng, không báo lỗi): ảnh cao quá thì phóng ít hơn 3 lần. 96 = hai lề.
+        if (laMobile) scale = Math.min(scale, Math.sqrt(16000000 / ((contentEl.offsetWidth + 96) * (contentEl.offsetHeight + overflowH + pcExtra + 96))));
 
         // Chụp riêng nội dung, tự vẽ nền/bo góc/đổ bóng ở bước ghép (html2canvas hay cắt box-shadow).
         var contentCanvas = await window.html2canvas(contentEl, {
@@ -2596,6 +2650,15 @@
                 rows[i].style.height = caoHang + 'px';
                 rows[i].style.flex = '0 0 auto';
             }
+            /* Ngày nhiều dòng thì danh sách dài hơn thẻ, dòng cuối (kể cả dòng "Tổng") bị thẻ hàng dưới che: nới hàng
+               cho vừa nội dung. Chi nhánh và Quỹ chia đôi một cột nên phải nới gấp đôi phần còn thiếu. */
+            caoCu.forEach(function (x) {
+                var thieu = 0;
+                x[0].querySelectorAll('.dd2-list, .dd2-prod-table-wrap').forEach(function (h) {
+                    thieu = Math.max(thieu, (h.scrollHeight - h.clientHeight) * (h.closest('.dd2-col-group') ? 2 : 1));
+                });
+                if (thieu > 0) x[0].style.height = (caoHang + thieu) + 'px';
+            });
         }
 
         return function undoMobileCaptureLayout() {
@@ -2790,9 +2853,10 @@
         frame.style.cssText = 'position:fixed;top:0;left:-' + (CAPTURE_DESKTOP_W + 100) + 'px;'
             + 'width:' + CAPTURE_DESKTOP_W + 'px;height:' + CAPTURE_DESKTOP_H + 'px;'
             + 'border:0;opacity:0;pointer-events:none;z-index:-1;';
-        // URL sạch của chính view này. KHÔNG kéo theo query hiện tại: ?auto_send= sẽ khiến trang
-        // trong iframe tự chụp-gửi rồi điều hướng, thành vòng lặp.
-        frame.src = '?mod=report&controllers=report&action=daily_dashboard&dd2frame=1';
+        // Chỉ mang theo ?auto_send=: người được ủy quyền gửi mà chưa được cấp màn thì cửa quyền chỉ mở cho
+        // địa chỉ có mã đó. Trang trong khung (dd2frame=1) không tự gửi, nên không thành vòng lặp.
+        var maGui = new URLSearchParams(location.search).get('auto_send');
+        frame.src = '?mod=report&controllers=report&action=daily_dashboard&dd2frame=1' + (maGui ? '&auto_send=' + encodeURIComponent(maGui) : '');
         document.body.appendChild(frame);
         try {
             await new Promise(function (resolve, reject) {
@@ -3125,6 +3189,9 @@
             autoReturn();
         }
     }
+
+    // Bản điện thoại (daily_dashboard_mobile.js) chụp tờ ngang bằng đúng cách của nút "Chụp báo cáo".
+    window.DD_CORE = { captureViaFrame: captureViaFrame, captureFileName: captureFileName };
 
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', init);

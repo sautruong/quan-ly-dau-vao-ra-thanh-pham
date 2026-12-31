@@ -124,13 +124,17 @@ function save_min_settings_bulkAction()
     foreach ($items as $it) {
         $mid = (int) ($it['material_id'] ?? 0);
         if ($mid <= 0) continue;
+        $n++;
+        if (!isset($it['min_quantity'])) {      // ô Tồn tối thiểu xóa trắng
+            om_clear_min_setting($mid);
+            continue;
+        }
         om_save_min_setting(
             $mid,
-            (float) ($it['min_quantity'] ?? 0),
+            (float) $it['min_quantity'],
             (int) ($it['lead_days'] ?? 0),
             (string) ($it['usage_window'] ?? 'none')
         );
-        $n++;
     }
     om_json(['success' => true, 'saved' => $n]);
 }

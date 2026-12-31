@@ -14,6 +14,7 @@
     let selectedSupplier = null;          // { id, supplier_name }
     let historyPage = 1;
     let editingGroupKey = null;            // null = chế độ Ghi mới; string = đang Sửa
+    let savedQty = {};                     // đang Sửa: số lượng đã ghi của từng hàng trong phiếu ('m120' / 'p38' → số), tồn trong máy đã gồm số này
     let jeAmountTouched = false;
 
     // dropdown state cho .wp-search (suppliers)
@@ -104,8 +105,11 @@
     const IU_IMG_EXT = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
     function iuIsImg(u) { return IU_IMG_EXT.indexOf(String(u || '').split('.').pop().toLowerCase()) !== -1; }
 
+    let savedInvoices = [];                // ảnh hóa đơn đã có của phiếu đang mở: của chính phiếu + của màn "Hình ảnh mua hàng"
     function renderSavedInvoices(list) {
         list = list || [];
+        savedInvoices = list;
+        document.dispatchEvent(new CustomEvent('rmr:photos'));      // bản điện thoại vẽ lại lưới ảnh
         if (!$invSavedBadge || !$invSavedList) return;
         if (!list.length) {
             $invSavedBadge.style.display = 'none';
@@ -190,9 +194,23 @@
             .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
 
+    /** Số trong chữ do TRANG viết ra ("1,234,567 đ"). Ô người dùng gõ thì đọc bằng readNum. */
     function parseNum(s) {
         return Number(String(s == null ? '' : s).replace(/[^\d.-]/g, '')) || 0;
     }
+
+    /** Đọc ô người dùng gõ: "150.000" là 150000, "12,5" là 12.5 (một cách đọc với ô Giá trị của bút toán).
+     *  Chữ do trang điền sẵn thì lấy đúng số đã điền, nên đơn giá 258.333 đ không bị đọc thành 258333. */
+    function readNum($el) {
+        return $el.dataset.text === $el.value ? Number($el.dataset.num) : window.JE_parseAmt($el.value);
+    }
+    function putNum($el, n, text) {
+        $el.value = text;
+        $el.dataset.num  = String(n);
+        $el.dataset.text = text;
+    }
+    /** Số để gõ tiếp trong ô: đủ 8 số lẻ, không dấu ngăn. */
+    const rawNum = n => String(Number((Number(n) || 0).toFixed(8)));
 
     function fmtMoney(v) {
         const n = Math.round(Number(v) || 0);
@@ -224,11 +242,11 @@
        Datetime picker
        ============================================ */
     function pad2(n) { return String(n).padStart(2, '0'); }
-    function nowLocalValue() {
-        const d = new Date();
+    function localValue(d) {
         return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate())
              + 'T' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
     }
+    function nowLocalValue() { return localValue(new Date()); }
     function pickerToMysql() {
         const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(String($dateTime.value || ''));
         if (!m) return '';
@@ -248,11 +266,18 @@
         const total = parseNum($totalValBill.textContent);
         $jeAmount.value = total > 0 ? Math.round(total).toLocaleString('en-US') : '';
     }
+    /** Dựng lại các cụm bút toán của phiếu đã ghi hoặc phiếu nhập dở. follows: giá trị cụm đầu chạy theo tổng phiếu. */
+    function setJournal(entries, follows) {
+        if (!window.JE || !window.JE.setEntries) return;
+        window.JE.setEntries(entries.map(e => Object.assign({}, e, { amount: Number(e.amount) > 0 ? fmtMoneyPlain(e.amount) : '' })));
+        jeAmountTouched = !follows;
+        jeSyncAmountFromTotal();
+    }
     function jePayload() {
         const p = {
             je_debit:  ($jeDebit  && $jeDebit.value.trim())  || '',
             je_credit: ($jeCredit && $jeCredit.value.trim()) || '',
-            je_amount: parseNum($jeAmount && $jeAmount.value),
+            je_amount: window.JE_parseAmt($jeAmount && $jeAmount.value),
         };
         if (window.JE && window.JE.collectEntries) p.je_entries = JSON.stringify(window.JE.collectEntries());
         return p;
@@ -263,11 +288,11 @@
         if (!$jeCredit.value) $jeCredit.value = JE_DEFAULTS.credit;
         $jeAmount.addEventListener('input', () => { jeAmountTouched = true; });
         $jeAmount.addEventListener('blur', () => {
-            const n = parseNum($jeAmount.value);
+            const n = window.JE_parseAmt($jeAmount.value);
             $jeAmount.value = n > 0 ? Math.round(n).toLocaleString('en-US') : '';
         });
         $jeAmount.addEventListener('focus', () => {
-            const n = parseNum($jeAmount.value);
+            const n = window.JE_parseAmt($jeAmount.value);
             $jeAmount.value = n > 0 ? String(Math.round(n)) : '';
         });
         jeSyncAmountFromTotal();
@@ -333,12 +358,21 @@
     /* ============================================
        Material rows (table)
        ============================================ */
+    let rowSeq = 0;                        // khóa của từng dòng: bản điện thoại gọi đúng dòng cần sửa
     function addRow(prefill) {
         const frag = $rowTpl.content.cloneNode(true);
         const $tr = frag.querySelector('tr');
+        $tr.dataset.key = String(++rowSeq);
         if (prefill) applyRowPrefill($tr, prefill);
         $tbody.appendChild($tr);
         return $tr;
+    }
+
+    /** Bỏ 1 dòng; bảng luôn còn ít nhất 1 dòng trống. */
+    function removeRow($tr) {
+        $tr.remove();
+        if ($tbody.children.length === 0) addRow();
+        recalcTotals();
     }
 
     /** Đổ nhãn "Kho NVL"/"Kho TP" theo loại dòng ('material'|'product'|''). */
@@ -352,7 +386,7 @@
     function updateNoteIconVisibility($tr) {
         const $wrap = $tr.querySelector('.cell-other-cost-wrap');
         if (!$wrap) return;
-        const val = parseNum($tr.querySelector('.cell-other-cost').value);
+        const val = readNum($tr.querySelector('.cell-other-cost'));
         $wrap.classList.toggle('has-note-icon', val > 0);
     }
 
@@ -382,10 +416,10 @@
         inpName.dataset.productId  = itemType === 'product'  ? (p.product_id  || 0) : 0;
         setWarehouseCell($tr, itemType);
         $tr.querySelector('.cell-unit').value       = p.unit || '';
-        $tr.querySelector('.cell-quantity').value   = fmtQty(p.quantity || 0);
-        $tr.querySelector('.cell-price').value      = fmtPrice(p.unit_price || 0);
-        $tr.querySelector('.cell-vat').value        = fmtQty(p.vat_rate || 0);
-        $tr.querySelector('.cell-other-cost').value = fmtMoney(p.other_cost || 0);
+        putNum($tr.querySelector('.cell-quantity'),   p.quantity || 0,   fmtQty(p.quantity || 0));
+        putNum($tr.querySelector('.cell-price'),      p.unit_price || 0, fmtPrice(p.unit_price || 0));
+        putNum($tr.querySelector('.cell-vat'),        p.vat_rate || 0,   fmtQty(p.vat_rate || 0));
+        putNum($tr.querySelector('.cell-other-cost'), Math.round(p.other_cost || 0), fmtMoney(p.other_cost || 0));
         const $vatCheck = $tr.querySelector('.cell-vat-incl-check');
         if ($vatCheck) $vatCheck.checked = !!p.vat_includes_other_cost;
         const $note = $tr.querySelector('.cell-note-input');
@@ -393,25 +427,45 @@
         recalcRow($tr);
     }
 
+    /** Tiền của 1 dòng (chưa làm tròn). MỘT công thức cho bảng, phiếu ghi, phiếu in và bản điện thoại. */
+    function calcLine(v) {
+        const amount    = v.qty * v.price;
+        const vatAmount = (v.incl ? amount + v.other : amount) * (v.vat / 100);
+        return { amount, vatAmount, total: amount + vatAmount + v.other };
+    }
+
+    /** Đọc 1 dòng của bảng: { key, type, id, name, unit, qty, price, vat, other, note, incl, amount, vatAmount, total }. */
+    function readRow($tr) {
+        const $name  = $tr.querySelector('.cell-name');
+        const $note  = $tr.querySelector('.cell-note-input');
+        const $check = $tr.querySelector('.cell-vat-incl-check');
+        const type   = $name.dataset.itemType === 'product' ? 'product' : 'material';
+        const v = {
+            key:   $tr.dataset.key,
+            type:  type,
+            id:    parseInt((type === 'product' ? $name.dataset.productId : $name.dataset.materialId) || '0', 10) || 0,
+            name:  $name.value.trim(),
+            unit:  $tr.querySelector('.cell-unit').value.trim(),
+            qty:   readNum($tr.querySelector('.cell-quantity')),
+            price: readNum($tr.querySelector('.cell-price')),
+            vat:   readNum($tr.querySelector('.cell-vat')),
+            other: readNum($tr.querySelector('.cell-other-cost')),
+            note:  $note ? $note.value.trim() : '',
+            incl:  !!($check && $check.checked),
+        };
+        return Object.assign(v, calcLine(v));
+    }
+
     function recalcRow($tr, opts) {
         opts = opts || {};
-        const qty   = parseNum($tr.querySelector('.cell-quantity').value);
-        const price = parseNum($tr.querySelector('.cell-price').value);
-        const vatR  = parseNum($tr.querySelector('.cell-vat').value);
-        const oth   = parseNum($tr.querySelector('.cell-other-cost').value);
-        const $vatCheck = $tr.querySelector('.cell-vat-incl-check');
-        const inclOther = !!($vatCheck && $vatCheck.checked);
-        const amount     = qty * price;
-        const vatBase    = inclOther ? (amount + oth) : amount;
-        const vatAmount  = vatBase * (vatR / 100);
-        const total      = amount + vatAmount + oth;
-        $tr.querySelector('.cell-amount').textContent = fmtMoney(amount);
+        const v = readRow($tr);
+        $tr.querySelector('.cell-amount').textContent = fmtMoney(v.amount);
         const $vatAmountCell = $tr.querySelector('.cell-vat-amount');
-        $vatAmountCell.textContent = fmtMoney(vatAmount);
-        $tr.querySelector('.cell-total').textContent  = fmtMoney(total);
+        $vatAmountCell.textContent = fmtMoney(v.vatAmount);
+        $tr.querySelector('.cell-total').textContent  = fmtMoney(v.total);
         updateNoteIconVisibility($tr);
         const $vatWrap = $tr.querySelector('.cell-vat-wrap');
-        if ($vatWrap) $vatWrap.classList.toggle('has-vat-toggle', vatR > 0);
+        if ($vatWrap) $vatWrap.classList.toggle('has-vat-toggle', v.vat > 0);
         if (opts.flash) flashCell($vatAmountCell);
         recalcTotals();
     }
@@ -421,7 +475,7 @@
         $tbody.querySelectorAll('tr').forEach($tr => {
             sumTotal        += parseNum($tr.querySelector('.cell-total').textContent);
             sumPurchaseCost += parseNum($tr.querySelector('.cell-vat-amount').textContent)
-                             + parseNum($tr.querySelector('.cell-other-cost').value);
+                             + readNum($tr.querySelector('.cell-other-cost'));
         });
         $totalValBill.textContent = fmtMoney(sumTotal);
         $totalPurCost.textContent = fmtMoney(sumPurchaseCost);
@@ -555,6 +609,16 @@
         }, 3600);
     }
 
+    /** Tạo nguyên vật liệu mới; nhà cung cấp lấy theo phiếu đang nhập. Trả { success, id, name, code } hoặc { message }. */
+    function quickAddMaterial(name, unit, classification) {
+        return postForm('quick_add_material', {
+            material_name:  name,
+            unit:           unit,
+            classification: classification,
+            supplier_id:    selectedSupplier ? selectedSupplier.id : 0,
+        });
+    }
+
     function qamError(msg, field) {
         const $err = $qamForm.querySelector('.qam-error');
         $err.textContent = msg || '';
@@ -597,12 +661,7 @@
             qamBusy = true;
             $ok.disabled = true;
             qamError('');
-            postForm('quick_add_material', {
-                material_name:  name,
-                unit:           f.unit.value.trim(),
-                classification: f.classification.value,
-                supplier_id:    selectedSupplier ? selectedSupplier.id : 0,
-            }).then(res => {
+            quickAddMaterial(name, f.unit.value.trim(), f.classification.value).then(res => {
                 if (!res || !res.success) { qamError((res && res.message) || 'Không thêm được nguyên vật liệu.', f.material_name); return; }
                 $qamMask.hidden = true;
                 let $tr = qamRow && qamRow.isConnected ? qamRow : null;
@@ -618,10 +677,11 @@
         });
     }
 
-    function pickMaterial($tr, id, type) {
+    /** Lấy tên, đơn vị, giá mua gần nhất của 1 hàng rồi điền vào dòng. Trả { ok, message, data }. */
+    function loadItem($tr, id, type) {
         type = type === 'product' ? 'product' : 'material';
         return postForm('get_item_info', { item_type: type, item_id: id }).then(res => {
-            if (!res.success) { alert(res.message || 'Lỗi'); return; }
+            if (!res.success) return { ok: false, message: res.message || 'Lỗi' };
             const d = res.data;
             const $name = $tr.querySelector('.cell-name');
             $name.value = d.material_name;
@@ -630,9 +690,17 @@
             $name.dataset.productId  = type === 'product'  ? d.id : 0;
             setWarehouseCell($tr, type);
             $tr.querySelector('.cell-unit').value = d.unit || '';
-            $tr.querySelector('.cell-price').value = fmtPrice(d.purchase_price || 0);
+            putNum($tr.querySelector('.cell-price'), Number(d.purchase_price) || 0, fmtPrice(d.purchase_price || 0));
             hideMaterialDropdown();
             recalcRow($tr);
+            return { ok: true, data: d };
+        });
+    }
+
+    function pickMaterial($tr, id, type) {
+        return loadItem($tr, id, type).then(r => {
+            if (!r.ok) { alert(r.message); return; }
+            const $name = $tr.querySelector('.cell-name');
             // Chọn bằng Tab: focus đã sang ô kế tiếp trước khi response về — việc set .value ở trên
             // xóa mất vùng bôi đen mặc định của trình duyệt. Bôi đen lại để user gõ đè được ngay.
             const $focused = document.activeElement;
@@ -649,88 +717,116 @@
         const items = [];
         const errors = [];
         $tbody.querySelectorAll('tr').forEach(($tr, idx) => {
-            const $nameInp = $tr.querySelector('.cell-name');
-            const itemType = $nameInp.dataset.itemType === 'product' ? 'product' : 'material';
-            const mid = itemType === 'material' ? parseInt($nameInp.dataset.materialId || '0', 10) : 0;
-            const pid = itemType === 'product'  ? parseInt($nameInp.dataset.productId  || '0', 10) : 0;
-            const name = $nameInp.value.trim();
-            const qty = parseNum($tr.querySelector('.cell-quantity').value);
-            const price = parseNum($tr.querySelector('.cell-price').value);
-            const vatR = parseNum($tr.querySelector('.cell-vat').value);
-            const oth = parseNum($tr.querySelector('.cell-other-cost').value);
-            const note = (($tr.querySelector('.cell-note-input') || {}).value || '').trim();
-            const inclOther = !!(($tr.querySelector('.cell-vat-incl-check') || {}).checked);
-            if ((!mid && !pid) || !name) { errors.push(`Dòng ${idx + 1}: chưa chọn hàng hóa.`); return; }
-            if (qty <= 0)       { errors.push(`Dòng ${idx + 1}: số lượng phải > 0.`); return; }
-            const amount = qty * price;
-            const vatBase = inclOther ? (amount + oth) : amount;
-            const vatAmount = vatBase * (vatR / 100);
-            const total = amount + vatAmount + oth;
+            const v = readRow($tr);
+            const thieu = missingOf(v);
+            if (thieu) { errors.push(`Dòng ${idx + 1}: ${thieu}`); return; }
             items.push({
-                item_type:   itemType,
-                material_id: mid,
-                product_id:  pid,
-                quantity:    qty,
-                unit_price:  price,
-                vat_rate:    vatR,
-                vat_amount:  Math.round(vatAmount),
-                vat_includes_other_cost: inclOther ? 1 : 0,
-                other_cost:  oth,
-                other_cost_note: note,
-                amount:      amount,
-                total:       Math.round(total),
+                item_type:   v.type,
+                material_id: v.type === 'material' ? v.id : 0,
+                product_id:  v.type === 'product'  ? v.id : 0,
+                quantity:    v.qty,
+                unit_price:  v.price,
+                vat_rate:    v.vat,
+                vat_amount:  Math.round(v.vatAmount),
+                vat_includes_other_cost: v.incl ? 1 : 0,
+                other_cost:  v.other,
+                other_cost_note: v.note,
+                amount:      v.amount,
+                total:       Math.round(v.total),
             });
         });
         return { items, errors };
     }
 
-    function doRecord() {
-        if (!selectedSupplier) { alert('Chưa chọn nhà cung cấp.'); return; }
-        const { items, errors } = collectItems();
-        if (errors.length) { alert(errors.join('\n')); return; }
-        if (!items.length)  { alert('Chưa có dòng NVL nào.'); return; }
+    /** Dòng còn thiếu gì thì chưa ghi được; '' = đủ. */
+    function missingOf(v) {
+        if (!v.id || !v.name) return 'chưa chọn hàng hóa.';
+        return v.qty <= 0 ? 'số lượng phải > 0.' : '';
+    }
 
-        const payload = Object.assign({
+    /** Ghi phiếu mới, hoặc lưu phiếu đang sửa. Trả Promise<{ ok, message, res }>; xong thì form trống, lịch sử đã mới. */
+    function saveReceipt() {
+        const no = message => Promise.resolve({ ok: false, message: message });
+        const editing = editingGroupKey;
+        if (!selectedSupplier) return no('Chưa chọn nhà cung cấp.');
+        const { items, errors } = collectItems();
+        if (errors.length) return no(errors.join('\n'));
+        if (!items.length)  return no('Chưa có dòng NVL nào.');
+
+        const payload = Object.assign(editing ? { group_key: editing } : {}, {
             items:       JSON.stringify(items),
             supplier_id: selectedSupplier.id,
             created_at:  pickerToMysql(),
         }, jePayload());
 
-        postForm('record_row_material', payload).then(res => {
-            if (!res.success) { alert(res.message || 'Ghi không thành công.'); return; }
+        return postForm(editing ? 'edit_row_material' : 'record_row_material', payload).then(res => {
+            if (!res.success) return { ok: false, message: res.message || (editing ? 'Sửa không thành công.' : 'Ghi không thành công.') };
             uploadInvoices(res.invoice_id);
             applyHistoryResponse(res);
             clearForm();
-            showPriceChangeModal(res.price_changes || [], res.order_matches || (res.order_match ? [res.order_match] : []));
+            return { ok: true, res: res };
         });
     }
 
-    function doEdit() {
-        if (!editingGroupKey) { alert('Chưa chọn nhóm để sửa.'); return; }
-        if (!selectedSupplier) { alert('Chưa chọn nhà cung cấp.'); return; }
-        const { items, errors } = collectItems();
-        if (errors.length) { alert(errors.join('\n')); return; }
-        if (!items.length)  { alert('Chưa có dòng NVL nào.'); return; }
+    let saving = false;                    // đang gửi phiếu: bấm thêm lần nữa thì bỏ qua
+    let unsure = null;                     // phiếu đã gửi mà rớt mạng, chưa biết máy chủ ghi chưa: { key, supplierId }
 
-        const payload = Object.assign({
-            group_key:   editingGroupKey,
-            items:       JSON.stringify(items),
-            supplier_id: selectedSupplier.id,
-            created_at:  pickerToMysql(),
-        }, jePayload());
-
-        postForm('edit_row_material', payload).then(res => {
-            if (!res.success) { alert(res.message || 'Sửa không thành công.'); return; }
-            uploadInvoices(res.invoice_id);
-            applyHistoryResponse(res);
-            clearForm();
-            showPriceChangeModal(res.price_changes || [], res.order_matches || (res.order_match ? [res.order_match] : []));
+    /** Nút "Ghi" và nút "Sửa" của máy tính. Bấm liền tay hai lần vẫn chỉ ra một phiếu. */
+    function doSave() {
+        if (saving) return;
+        saving = true;
+        const editing = editingGroupKey;
+        (editing ? saveReceipt() : recordNew()).catch(() => ({ ok: false, message: 'Chưa nhận được trả lời của máy chủ nên chưa rõ phiếu đã ' + (editing
+            ? 'lưu được chưa. Có mạng lại thì tải lại trang, xem phiếu trong Lịch sử rồi hãy lưu lần nữa.'
+            : 'ghi được chưa. Có mạng lại thì bấm Ghi lần nữa: máy tự kiểm tra, không ghi trùng.') })).then(r => {
+            saving = false;
+            if (!r) return;
+            if (!r.ok) { alert(r.message); return; }
+            showPriceChangeModal(r.res.price_changes || [], r.res.order_matches || (r.res.order_match ? [r.res.order_match] : []));
         });
     }
 
-    function loadBatchForEdit(groupKey) {
-        postForm('get_batch', { group_key: groupKey }).then(res => {
-            if (!res.success) { alert(res.message || 'Không tìm thấy nhóm.'); return; }
+    /** Ghi phiếu mới. Lần bấm trước rớt mạng thì hỏi máy chủ phiếu đó đã vào sổ chưa rồi mới ghi. Trả null khi không cần ghi thêm. */
+    async function recordNew() {
+        if (unsure) {
+            const res  = await postForm('get_batch', { group_key: unsure.key });
+            const done = res.success && Number(res.data.supplier_id) === unsure.supplierId ? res.data : null;
+            const same = unsure.key === pickerToMysql() && selectedSupplier && Number(selectedSupplier.id) === unsure.supplierId;
+            unsure = null;
+            if (done && same) return recordedBefore(done);
+            if (done && !confirm(`Phiếu "${done.date_display} — ${done.supplier_name}" bấm Ghi lúc mất mạng đã vào sổ rồi.\n\nGhi thêm phiếu đang nhập thành một phiếu nữa?`)) {
+                window.RMR_CORE.reloadHistory().catch(() => {});
+                return null;
+            }
+        }
+        avoidSameSecond();
+        const sent = selectedSupplier && { key: pickerToMysql(), supplierId: Number(selectedSupplier.id) };
+        return saveReceipt().catch(e => { unsure = sent; throw e; });
+    }
+
+    /** Lần bấm trước đã vào máy chủ, chỉ mất câu trả lời: gửi nốt ảnh, dọn form, lấy lại lịch sử. */
+    function recordedBefore(b) {
+        uploadInvoices(b.invoice_id);
+        clearForm();
+        showToast('Phiếu đã ghi được từ lần bấm trước, không ghi thêm.');
+        window.RMR_CORE.reloadHistory().catch(() => {});
+        return null;
+    }
+
+    /** Hai phiếu cùng một giây thì lịch sử gộp làm một: phiếu sau lùi thêm 1 giây. */
+    function avoidSameSecond() {
+        while ((INITIAL.history || []).some(b => b.group_key === pickerToMysql())) {
+            const d = new Date($dateTime.value);
+            if (isNaN(d)) return;
+            d.setSeconds(d.getSeconds() + 1);
+            $dateTime.value = localValue(d);
+        }
+    }
+
+    /** Mở phiếu cũ ra form để sửa, kèm đúng bút toán ĐÃ GHI của phiếu. Trả Promise<{ ok, message, batch }>. */
+    function openBatch(groupKey) {
+        return postForm('get_batch', { group_key: groupKey }).then(res => {
+            if (!res.success) return { ok: false, message: res.message || 'Không tìm thấy nhóm.' };
             const b = res.data;
             // Set state
             editingGroupKey = b.group_key;
@@ -741,25 +837,14 @@
             // Render rows
             $tbody.innerHTML = '';
             b.items.forEach(it => addRow(it));
+            savedQty = {};
+            b.items.forEach(it => { const k = it.item_type === 'product' ? 'p' + it.product_id : 'm' + it.material_id; savedQty[k] = (savedQty[k] || 0) + Number(it.quantity); });
             jeAmountTouched = false;
             recalcTotals();
 
-            // Khôi phục cụm bút toán Nợ 152 / Có 331 + GIÁ TRỊ ĐÃ GHI.
-            // je-amount = inventory_value (tổng giá trị đơn hàng lúc ghi) lấy qua ajax get_batch.
-            // Đặt SAU khi templates load xong để không bị ghi đè (tránh race bất đồng bộ).
-            const restoreJeAmount = () => {
-                jeAmountTouched = false;
-                if ($jeDebit  && !$jeDebit.value.trim())  $jeDebit.value  = JE_DEFAULTS.debit;
-                if ($jeCredit && !$jeCredit.value.trim()) $jeCredit.value = JE_DEFAULTS.credit;
-                const recorded = Number(b.inventory_value);
-                const v = (recorded > 0) ? recorded : parseNum($totalValBill.textContent);
-                if ($jeAmount) $jeAmount.value = v > 0 ? Math.round(v).toLocaleString('en-US') : '';
-            };
-            if (window.JE && window.JE.loadTemplatesAsBlocks) {
-                window.JE.loadTemplatesAsBlocks().then(restoreJeAmount).catch(restoreJeAmount);
-            } else {
-                restoreJeAmount();
-            }
+            // Bút toán đầu bằng đúng tổng phiếu thì chạy theo tổng khi sửa hàng; người ghi đã tự chỉnh thì giữ nguyên số đó.
+            const je = (b.je || []).length ? b.je : [Object.assign({ amount: b.inventory_value }, JE_DEFAULTS)];
+            setJournal(je, Math.round(Number(je[0].amount)) === Math.round(Number(b.inventory_value)));
             // Hóa đơn đã lưu của phiếu này → badge số ở góc phải vùng hóa đơn.
             loadSavedInvoices(b.invoice_id);
 
@@ -767,17 +852,24 @@
             $banner.style.display = '';
             $bannerLabel.textContent = b.date_display + ' — ' + (b.supplier_name || '(NCC)');
             window.scrollTo({ top: 0, behavior: 'smooth' });
+            return { ok: true, batch: b };
+        });
+    }
+
+    /** Xóa 1 phiếu. Trả Promise<{ ok, message }>. */
+    function deleteBatch(groupKey) {
+        return postForm('delete_row_material', { group_key: groupKey }).then(res => {
+            if (!res.success) return { ok: false, message: res.message || 'Xóa không thành công.' };
+            applyHistoryResponse(res);
+            // Nếu đang sửa chính batch vừa xóa → reset form
+            if (editingGroupKey === groupKey) clearForm();
+            return { ok: true };
         });
     }
 
     function doDelete(groupKey, label) {
-        if (!confirm(`Xác nhận xóa phiếu "${label}"?\n\nThao tác này sẽ rollback tồn kho và xóa toàn bộ dữ liệu liên quan.`)) return;
-        postForm('delete_row_material', { group_key: groupKey }).then(res => {
-            if (!res.success) { alert(res.message || 'Xóa không thành công.'); return; }
-            applyHistoryResponse(res);
-            // Nếu đang sửa chính batch vừa xóa → reset form
-            if (editingGroupKey === groupKey) clearForm();
-        });
+        if (!confirm(`Xác nhận xóa phiếu "${label}"?\n\nMáy trừ lại tồn kho, đưa giá mua về lần nhập trước, đưa đơn đặt hàng đã khớp phiếu này về chưa nhận và xóa toàn bộ dữ liệu liên quan.`)) return;
+        deleteBatch(groupKey).then(r => { if (!r.ok) alert(r.message); });
     }
 
     /** Chuyển hiển thị nút theo chế độ: Ghi mới (chỉ "Ghi") / Sửa (chỉ "Sửa"). */
@@ -788,6 +880,7 @@
 
     function clearForm() {
         editingGroupKey = null;
+        savedQty = {};
         setEditMode(false);   // chế độ Ghi mới: ẩn nút "Sửa"
         selectedSupplier = null;
         $listSupplier.innerHTML = '';
@@ -1287,31 +1380,38 @@
         return { dd: pad2(d.getDate()), mm: pad2(d.getMonth() + 1), yyyy: String(d.getFullYear()) };
     }
 
-    function collectPrintRows() {
-        const rows = [];
-        $tbody.querySelectorAll('tr').forEach($tr => {
-            const $nameInp = $tr.querySelector('.cell-name');
-            const itemType = $nameInp.dataset.itemType === 'product' ? 'product' : 'material';
-            const mid = parseInt($nameInp.dataset.materialId || '0', 10);
-            const pid = parseInt($nameInp.dataset.productId  || '0', 10);
-            const id  = itemType === 'product' ? pid : mid;
-            const name = ($nameInp.value || '').trim();
-            const unit = ($tr.querySelector('.cell-unit').value || '').trim();
-            const qty  = parseNum($tr.querySelector('.cell-quantity').value);
-            if (!name || qty <= 0) return;
-            rows.push({
-                type:      itemType,
-                code:      id > 0 ? (itemType === 'product' ? 'TP-' : 'NVL-') + id : '',
-                name:      name,
-                unit:      unit,
-                qty:       qty,
-                price:     parseNum($tr.querySelector('.cell-price').value),
-                vatAmount: parseNum($tr.querySelector('.cell-vat-amount').textContent),
-                otherCost: parseNum($tr.querySelector('.cell-other-cost').value),
-                total:     parseNum($tr.querySelector('.cell-total').textContent),
-            });
-        });
-        return rows;
+    // Phiếu in dựng từ một "tờ" { supplier, date, rows, total, cost, saved, savedQty }: của form đang nhập, hoặc của phiếu đã ghi (điện thoại).
+    // saved: phiếu đã vào sổ, tồn trong máy đã gồm phiếu này. savedQty: số đã ghi từng hàng của phiếu đang sửa.
+    /** 1 dòng của tờ in. Dòng chưa có số lượng không lên bảng, nhưng vẫn có trong phần phân tích. */
+    function printRow(type, id, name, unit, qty, price, vatAmount, otherCost, total) {
+        return { type, id, name, unit, qty, price, vatAmount, otherCost, total, code: id > 0 ? (type === 'product' ? 'TP-' : 'NVL-') + id : '' };
+    }
+
+    function formSheet() {
+        return {
+            supplier: selectedSupplier ? selectedSupplier.supplier_name : '',
+            date:     printDateParts(),
+            rows:     [...$tbody.querySelectorAll('tr')].map(readRow).filter(v => v.name)
+                .map(v => printRow(v.type, v.id, v.name, v.unit, v.qty, v.price, Math.round(v.vatAmount), v.other, Math.round(v.total))),
+            total:    parseNum($totalValBill.textContent),
+            cost:     parseNum($totalPurCost.textContent),
+            saved:    !!editingGroupKey,
+            savedQty: savedQty,
+        };
+    }
+
+    /** Tờ in của 1 phiếu trong lịch sử. */
+    function batchSheet(b) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(b.created_at || b.group_key)) || ['', '', '', ''];
+        return {
+            supplier: b.supplier_name || '',
+            date:     { dd: m[3], mm: m[2], yyyy: m[1] },
+            rows:     b.items.map(it => printRow(it.item_type === 'product' ? 'product' : 'material', it.item_type === 'product' ? it.product_id : it.material_id,
+                it.material_name, it.unit, it.quantity, it.unit_price, it.vat_amount, it.other_cost, it.total)),
+            total:    b.inventory_value,
+            cost:     b.purchase_cost,
+            saved:    true,
+        };
     }
 
     /** Nhãn "Nhập tại kho" động theo các loại dòng đang có trong phiếu. */
@@ -1332,12 +1432,12 @@
                `</span>`;
     }
 
-    function buildPrintSheet() {
-        const rows     = collectPrintRows();
-        const supplier = selectedSupplier ? selectedSupplier.supplier_name : '';
-        const d        = printDateParts();
-        const sumTotal = parseNum($totalValBill.textContent);
-        const sumPur   = parseNum($totalPurCost.textContent);
+    function buildPrintSheet(sheet) {
+        const rows     = sheet.rows.filter(r => r.qty > 0);
+        const supplier = sheet.supplier;
+        const d        = sheet.date;
+        const sumTotal = sheet.total;
+        const sumPur   = sheet.cost;
 
         let trs = rows.map((r, i) => `
             <tr>
@@ -1395,22 +1495,13 @@
     }
 
     /* ---- Phân tích NVL + thành phẩm (chỉ cho "Phiếu nhập kho kèm phân tích") ---- */
-    function collectAnalysisIds() {
-        const materialIds = [];
-        const productIds = [];
-        $tbody.querySelectorAll('tr').forEach($tr => {
-            const $nameInp = $tr.querySelector('.cell-name');
-            const name = ($nameInp.value || '').trim();
-            if (!name) return;
-            if ($nameInp.dataset.itemType === 'product') {
-                const pid = parseInt($nameInp.dataset.productId || '0', 10);
-                if (pid > 0 && productIds.indexOf(pid) === -1) productIds.push(pid);
-            } else {
-                const mid = parseInt($nameInp.dataset.materialId || '0', 10);
-                if (mid > 0 && materialIds.indexOf(mid) === -1) materialIds.push(mid);
-            }
-        });
-        return { materialIds, productIds };
+    /** Số liệu phân tích của các hàng [{ type, id }]. Trả Promise<{ 'm<id>' | 'p<id>': {…} }>. */
+    function fetchAnalysis(items) {
+        const ids = type => [...new Set(items.filter(r => r.type === type && r.id > 0).map(r => r.id))];
+        const materialIds = ids('material'), productIds = ids('product');
+        if (!materialIds.length && !productIds.length) return Promise.resolve({});
+        return postForm('analysis_row_material', { material_ids: JSON.stringify(materialIds), product_ids: JSON.stringify(productIds) })
+            .then(res => ((res && res.success && res.data) ? res.data : {}));
     }
 
     function fmtDateVN(s) {
@@ -1418,9 +1509,28 @@
         return m ? (m[3] + '/' + m[2] + '/' + m[1]) : String(s || '');
     }
 
-    function buildAnalysisForMaterial(name, qtyIn, a) {
+    /** Phiếu đang sửa: số lượng 1 hàng đã lệch bao nhiêu so với số đã ghi. */
+    function qtyChange(sheet, r) {
+        if (!sheet.saved || !sheet.savedQty) return 0;
+        const now = sheet.rows.filter(x => x.type === r.type && x.id === r.id).reduce((sum, x) => sum + x.qty, 0);
+        return now - (sheet.savedQty[(r.type === 'product' ? 'p' : 'm') + r.id] || 0);
+    }
+
+    /** Dòng tồn của phần phân tích. Phiếu đã ghi thì tồn trong máy đã gồm phiếu này nên chỉ in tồn hiện tại;
+     *  đang sửa mà đổi số lượng (change) thì in thêm tồn sau khi lưu. */
+    function analysisStock(stock, qtyIn, saved, change) {
+        if (saved) {
+            return `<div class="pr-an-stock"><span>Tồn hiện tại: <b>${fmtQty(stock)}</b></span>${Math.abs(change) < 1e-9 ? ''
+                : `<span>Tồn sau khi lưu: <b>${fmtQty(stock + change)}</b></span>`}</div>`;
+        }
+        return `<div class="pr-an-stock">
+                    <span>Tồn trước nhập: <b>${fmtQty(stock)}</b></span>
+                    <span>Tồn sau nhập: <b>${fmtQty(stock + (Number(qtyIn) || 0))}</b></span>
+                </div>`;
+    }
+
+    function buildAnalysisForMaterial(name, qtyIn, a, saved, change) {
         const stock    = a ? (Number(a.stock) || 0) : 0;
-        const after    = stock + (Number(qtyIn) || 0);
         const recent   = (a && a.recent) || [];
         const usage    = (a && a.usage) || { m1: 0, m3: 0, m6: 0, y1: 0 };
         const products = (a && a.products) || [];
@@ -1449,10 +1559,7 @@
         return `
             <div class="pr-an-block">
                 <div class="pr-an-name">▸ ${escapeHtml(name)}</div>
-                <div class="pr-an-stock">
-                    <span>Tồn trước nhập: <b>${fmtQty(stock)}</b></span>
-                    <span>Tồn sau nhập: <b>${fmtQty(after)}</b></span>
-                </div>
+                ${analysisStock(stock, qtyIn, saved, change)}
                 <div class="pr-an-sub">5 lần nhập gần nhất</div>
                 <table class="pr-table pr-an-table">
                     <thead>
@@ -1488,9 +1595,8 @@
     }
 
     /** Phân tích 1 thành phẩm — mirror buildAnalysisForMaterial, dùng field export_qty/exports. */
-    function buildAnalysisForProduct(name, qtyIn, a) {
+    function buildAnalysisForProduct(name, qtyIn, a, saved, change) {
         const stock   = a ? (Number(a.stock) || 0) : 0;
-        const after   = stock + (Number(qtyIn) || 0);
         const recent  = (a && a.recent) || [];
         const eq      = (a && a.export_qty) || { m1: 0, m3: 0, m6: 0, y1: 0 };
         const exports = (a && a.exports) || [];
@@ -1520,10 +1626,7 @@
         return `
             <div class="pr-an-block">
                 <div class="pr-an-name">▸ ${escapeHtml(name)}</div>
-                <div class="pr-an-stock">
-                    <span>Tồn trước nhập: <b>${fmtQty(stock)}</b></span>
-                    <span>Tồn sau nhập: <b>${fmtQty(after)}</b></span>
-                </div>
+                ${analysisStock(stock, qtyIn, saved, change)}
                 <div class="pr-an-sub">5 lần nhập gần nhất</div>
                 <table class="pr-table pr-an-table">
                     <thead>
@@ -1558,23 +1661,10 @@
             </div>`;
     }
 
-    function buildAnalysisSection(dataMap) {
-        const blocks = [];
-        $tbody.querySelectorAll('tr').forEach($tr => {
-            const $nameInp = $tr.querySelector('.cell-name');
-            const name = ($nameInp.value || '').trim();
-            const qty  = parseNum($tr.querySelector('.cell-quantity').value);
-            if (!name) return;
-            if ($nameInp.dataset.itemType === 'product') {
-                const pid = parseInt($nameInp.dataset.productId || '0', 10);
-                if (!pid) return;
-                blocks.push(buildAnalysisForProduct(name, qty, dataMap['p' + pid] || null));
-            } else {
-                const mid = parseInt($nameInp.dataset.materialId || '0', 10);
-                if (!mid) return;
-                blocks.push(buildAnalysisForMaterial(name, qty, dataMap['m' + mid] || null));
-            }
-        });
+    function buildAnalysisSection(dataMap, sheet) {
+        const blocks = sheet.rows.filter(r => r.id > 0).map(r => (r.type === 'product'
+            ? buildAnalysisForProduct(r.name, r.qty, dataMap['p' + r.id] || null, sheet.saved, qtyChange(sheet, r))
+            : buildAnalysisForMaterial(r.name, r.qty, dataMap['m' + r.id] || null, sheet.saved, qtyChange(sheet, r))));
         if (!blocks.length) {
             blocks.push('<p class="center"><em>(chưa có hàng hóa đã chọn từ danh mục để phân tích)</em></p>');
         }
@@ -1584,28 +1674,20 @@
             ${blocks.join('')}`;
     }
 
-    function openPrintModal(mode) {
-        if (!$printSheet || !$printModal) return;
-        $printSheet.innerHTML = buildPrintSheet();
+    /** sheet bỏ trống = phiếu đang nhập trên form. Trả Promise xong khi tờ in đủ nội dung. */
+    function openPrintModal(mode, sheet) {
+        if (!$printSheet || !$printModal) return Promise.resolve();
+        sheet = sheet || formSheet();
+        $printSheet.innerHTML = buildPrintSheet(sheet);
         $printModal.style.display = 'flex';
-        if (mode !== 'analysis') return;
+        if (mode !== 'analysis') return Promise.resolve();
 
         // Bổ sung phần phân tích bên dưới (tải dữ liệu rồi append).
-        const { materialIds, productIds } = collectAnalysisIds();
         const $loading = document.createElement('div');
         $loading.className = 'pr-an-loading';
         $loading.innerHTML = '<div class="pr-an-divider"></div><p class="center"><em>Đang tải phân tích…</em></p>';
         $printSheet.appendChild($loading);
-        if (!materialIds.length && !productIds.length) {
-            $loading.outerHTML = buildAnalysisSection({});
-            return;
-        }
-        postForm('analysis_row_material', { material_ids: JSON.stringify(materialIds), product_ids: JSON.stringify(productIds) })
-            .then(res => {
-                const map = (res && res.success && res.data) ? res.data : {};
-                $loading.outerHTML = buildAnalysisSection(map);
-            })
-            .catch(() => { $loading.outerHTML = buildAnalysisSection({}); });
+        return fetchAnalysis(sheet.rows).catch(() => ({})).then(map => { $loading.outerHTML = buildAnalysisSection(map, sheet); });
     }
     function closePrintModal() {
         if ($printModal) $printModal.style.display = 'none';
@@ -1695,6 +1777,16 @@
         });
     }
 
+    /** Chụp một tờ .print-sheet thành ảnh PNG. */
+    async function sheetToPng($sheet, opts) {
+        const canvas = await window.html2canvas($sheet, Object.assign({
+            backgroundColor: '#ffffff', scale: 2, useCORS: true, logging: false,
+        }, opts));
+        return new Promise((res, rej) => {
+            canvas.toBlob(b => b ? res(b) : rej(new Error('toBlob trả về null')), 'image/png');
+        });
+    }
+
     // Share: chụp #print-sheet → PNG → clipboard. User Ctrl+V sang Zalo/Messenger...
     async function sharePrintSheet() {
         if (typeof window.html2canvas !== 'function') {
@@ -1709,12 +1801,7 @@
         $printShare.textContent = 'Đang xử lý...';
         $printShare.disabled = true;
         try {
-            const canvas = await window.html2canvas($printSheet, {
-                backgroundColor: '#ffffff', scale: 2, useCORS: true, logging: false,
-            });
-            const blob = await new Promise((res, rej) => {
-                canvas.toBlob(b => b ? res(b) : rej(new Error('toBlob trả về null')), 'image/png');
-            });
+            const blob = await sheetToPng($printSheet);
             await navigator.clipboard.write([ new ClipboardItem({ 'image/png': blob }) ]);
             alert('Đã copy ảnh phiếu nhập kho vào clipboard.\nMở app khác (Zalo, Messenger...) và bấm Ctrl+V để dán.');
         } catch (err) {
@@ -1872,20 +1959,18 @@
         $tbody.addEventListener('blur', e => {
             const $tr = e.target.closest('tr');
             if (!$tr) return;
-            // Khi rời .cell-price → đồng bộ giá lên DB (live update material_purchase_prices)
-            if (e.target.classList.contains('cell-price')) {
-                const mid = parseInt($tr.querySelector('.cell-name').dataset.materialId || '0', 10);
-                const price = parseNum(e.target.value);
-                if (mid > 0 && price >= 0) {
-                    postForm('update_material_price', { material_id: mid, price: price });
-                }
-            }
-            // Đơn giá: giữ tối đa 4 chữ số thập phân (không làm tròn số nguyên). CP khác: vẫn làm
-            // tròn tiền tệ như cũ (không thuộc phạm vi sửa lần này).
-            if (e.target.classList.contains('cell-price')) {
-                e.target.value = fmtPrice(parseNum(e.target.value));
-            } else if (e.target.classList.contains('cell-other-cost')) {
-                e.target.value = fmtMoney(parseNum(e.target.value));
+            // Viết lại số vừa gõ để thấy máy hiểu là bao nhiêu. Đơn giá giữ đủ số lẻ, CP khác làm tròn tới đồng.
+            // Giá mua chỉ vào danh mục khi bấm Ghi / Sửa, rời ô thì chưa lưu gì.
+            const c = e.target.classList;
+            if (c.contains('cell-price')) {
+                const n = readNum(e.target);
+                putNum(e.target, n, fmtPrice(n));
+            } else if (c.contains('cell-other-cost')) {
+                const n = Math.round(readNum(e.target));
+                putNum(e.target, n, fmtMoney(n));
+            } else if ((c.contains('cell-quantity') || c.contains('cell-vat')) && e.target.value.trim() !== '') {
+                const n = readNum(e.target);
+                putNum(e.target, n, rawNum(n));
             }
             // Khi rời .cell-unit → đồng bộ unit lên material_information
             if (e.target.classList.contains('cell-unit')) {
@@ -1906,17 +1991,14 @@
         // Đơn giá / CP khác: bỏ định dạng "đ" + dấu phẩy khi vào ô để gõ số cho dễ.
         $tbody.addEventListener('focus', e => {
             if (e.target.classList.contains('cell-price') || e.target.classList.contains('cell-other-cost')) {
-                const n = parseNum(e.target.value);
-                e.target.value = n > 0 ? String(n) : '';
+                const n = readNum(e.target);
+                putNum(e.target, n, n > 0 ? rawNum(n) : '');
             }
         }, true);
         $tbody.addEventListener('click', e => {
             const btn = e.target.closest('.btn-remove-row');
             if (btn) {
-                const $tr = btn.closest('tr');
-                $tr.remove();
-                if ($tbody.children.length === 0) addRow();
-                recalcTotals();
+                removeRow(btn.closest('tr'));
                 return;
             }
             // Icon giải thích CP khác: click để mở/đóng popup textarea.
@@ -1943,14 +2025,14 @@
                 alert('Đang ở chế độ sửa. Hãy bấm "Sửa" để cập nhật, hoặc Hủy.');
                 return;
             }
-            doRecord();
+            doSave();
         });
         $btnEdit.addEventListener('click', () => {
             if (!editingGroupKey) {
                 alert('Chưa chọn nhóm để sửa. Hãy bấm "Sửa" ở 1 dòng lịch sử trước.');
                 return;
             }
-            doEdit();
+            doSave();
         });
         $cancelEdit.addEventListener('click', e => {
             e.preventDefault();
@@ -1966,7 +2048,10 @@
             const gk = $tr.getAttribute('data-group-key');
             const label = $tr.children[0].textContent + ' — ' + $tr.children[1].textContent;
             if (a.getAttribute('data-action') === 'edit') {
-                loadBatchForEdit(gk);
+                openBatch(gk).then(r => {
+                    if (!r.ok) alert(r.message);
+                    else if (window.JE && window.JE.fillNames) window.JE.fillNames();
+                });
             } else if (a.getAttribute('data-action') === 'delete') {
                 doDelete(gk, label);
             }
@@ -1993,4 +2078,164 @@
     } else {
         init();
     }
+
+    /* ============================================
+       PHẦN DÙNG CHUNG CHO BẢN ĐIỆN THOẠI (row_material_receiving_mobile.js)
+       Phiếu đang nhập vẫn nằm trong bảng ở trên: điện thoại đọc và ghi qua các hàm này nên số luôn giống máy tính.
+       ============================================ */
+    const $row    = key => $tbody.querySelector('tr[data-key="' + Number(key) + '"]');
+    const isBlank = v => !v.id && !v.name;
+    const fail    = message => ({ ok: false, message: message });
+
+    function setRow($tr, v) {
+        if (v.qty   !== undefined) putNum($tr.querySelector('.cell-quantity'),   v.qty,   rawNum(v.qty));
+        if (v.price !== undefined) putNum($tr.querySelector('.cell-price'),      v.price, fmtPrice(v.price));
+        if (v.vat   !== undefined) putNum($tr.querySelector('.cell-vat'),        v.vat,   rawNum(v.vat));
+        if (v.other !== undefined) putNum($tr.querySelector('.cell-other-cost'), Math.round(v.other), fmtMoney(v.other));
+        if (v.incl  !== undefined) $tr.querySelector('.cell-vat-incl-check').checked = !!v.incl;
+        if (v.note  !== undefined) $tr.querySelector('.cell-note-input').value = v.note;
+        recalcRow($tr);
+    }
+
+    /** Lần nhập liền trước phiếu groupKey (bỏ trống = lần nhập gần nhất) của 1 hàng: { batch, item, price }, chưa có thì null.
+     *  price = giá nhập mỗi đơn vị đã gồm thuế, phí: máy chủ so giá cũ theo đúng cách này khi SỬA phiếu. */
+    function prevImport(type, id, groupKey) {
+        let kq = null;
+        (INITIAL.history || []).forEach(b => {
+            if ((groupKey && b.group_key >= groupKey) || (kq && b.group_key <= kq.batch.group_key)) return;
+            const item = b.items.filter(x => (x.item_type === 'product' ? 'product' : 'material') === type && Number(type === 'product' ? x.product_id : x.material_id) === Number(id)).pop();
+            if (item) kq = { batch: b, item: item, price: item.quantity > 0 ? item.total / item.quantity : Number(item.unit_price) };
+        });
+        return kq;
+    }
+
+    /** Biến động giá nhập của 1 dòng, tính y như máy chủ lúc ghi (ppc_record): giá mới = tổng nhập kho / số lượng, nguyên vật liệu
+     *  làm tròn tới đồng, thành phẩm 2 số lẻ; lệch từ 0,005 đ trở xuống hoặc chưa có giá cũ thì không báo. */
+    function priceChange(v, old) {
+        if (!(old > 0) || !(v.qty > 0)) return null;
+        const per = Math.round(v.total) / v.qty;
+        const now = v.type === 'product' ? Math.round(per * 100) / 100 : Math.round(per);
+        return Math.abs(now - old) <= 0.005 ? null : { old: old, now: now, rate: (now - old) / old * 100 };
+    }
+
+    window.RMR_CORE = {
+        // đọc
+        history:   () => INITIAL.history || [],
+        lines:     () => [...$tbody.querySelectorAll('tr')].map(readRow).filter(v => !isBlank(v)),
+        line:      key => { const $tr = $row(key); return $tr ? readRow($tr) : null; },
+        /** goods + fees = total: tổng đã làm tròn theo từng dòng, đúng số ghi vào phiếu. */
+        totals:    () => {
+            const total = parseNum($totalValBill.textContent), fees = parseNum($totalPurCost.textContent);
+            const vat = [...$tbody.querySelectorAll('.cell-vat-amount')].reduce((a, x) => a + parseNum(x.textContent), 0);
+            return { total: total, fees: fees, goods: total - fees, vat: vat, other: fees - vat };
+        },
+        supplier:  () => selectedSupplier,
+        editing:   () => editingGroupKey,
+        date:      () => String($dateTime.value || '').slice(0, 10),
+        stamp:     pickerToMysql,                                 // 'YYYY-MM-DD HH:MM:SS' = khóa của phiếu sắp ghi
+        now:       nowLocalValue,
+        missing:   missingOf,
+        savedPhotos: () => savedInvoices,                         // đổi thì document phát 'rmr:photos'
+        journalFollows: () => !jeAmountTouched,                   // giá trị bút toán đầu còn chạy theo tổng phiếu không
+        followTotal: () => { jeAmountTouched = false; jeSyncAmountFromTotal(); },
+        setJournal: setJournal,
+        calc:      calcLine,
+        priceChange: priceChange,
+        prevImport: prevImport,
+        // tìm
+        findSuppliers: keyword => postForm('search_suppliers', { keyword: keyword }).then(res => (res && res.data) || []),
+        findItems:     keyword => postForm('search_items', { keyword: keyword }).then(res => (res && res.data) || []),
+        itemInfo:      (type, id) => postForm('get_item_info', { item_type: type, item_id: id }).then(res => (res && res.success ? res.data : null)),
+        analysis:      fetchAnalysis,
+        // soạn phiếu
+        /** Form trống như lúc mới mở trang: có sẵn các mẫu định khoản, giá trị chạy theo tổng phiếu. */
+        newReceipt: () => {
+            clearForm();
+            if (!window.JE || !window.JE.prefillFromHistory) return Promise.resolve();
+            return window.JE.prefillFromHistory().catch(() => {}).then(() => {
+                if (!$jeDebit.value.trim() && !$jeCredit.value.trim()) { $jeDebit.value = JE_DEFAULTS.debit; $jeCredit.value = JE_DEFAULTS.credit; }
+                jeSyncAmountFromTotal();
+            });
+        },
+        setSupplier: setSelectedSupplier,                         // { id, supplier_name } hoặc null
+        setDateTime: v => {                                       // 'YYYY-MM-DDTHH:MM:SS'
+            const cu = String($dateTime.value || '').slice(0, 10);
+            $dateTime.value = v;
+            if (v.slice(0, 10) !== cu) refreshPhotosFromView();
+        },
+        addLine: (type, id) => {
+            const $trong = [...$tbody.querySelectorAll('tr')].find($tr => isBlank(readRow($tr)));
+            const $tr = $trong || addRow();
+            return loadItem($tr, id, type).then(r => {
+                if (!r.ok && !$trong) removeRow($tr);
+                return Object.assign({ key: $tr.dataset.key }, r);
+            });
+        },
+        /** Dựng lại 1 dòng của phiếu nhập dở (không hỏi máy chủ). */
+        putLine: v => {
+            const $trong = [...$tbody.querySelectorAll('tr')].find($tr => isBlank(readRow($tr)));
+            if ($trong) $trong.remove();
+            const $tr = addRow({ item_type: v.type, material_id: v.id, product_id: v.id, material_name: v.name, unit: v.unit });
+            setRow($tr, v);
+            recalcTotals();
+            return $tr.dataset.key;
+        },
+        setLine:    (key, v) => { const $tr = $row(key); if ($tr) setRow($tr, v); },
+        removeLine: key => { const $tr = $row(key); if ($tr) removeRow($tr); },
+        /** Đổi đơn vị trong danh mục nguyên vật liệu (mọi màn đều thấy), như khi rời ô Đơn vị trên máy tính. */
+        setUnit:    (key, unit) => {
+            const $tr = $row(key), v = $tr && readRow($tr);
+            if (!v || v.type !== 'material' || !v.id) return Promise.resolve(fail('Chỉ đổi được đơn vị của nguyên vật liệu.'));
+            return postForm('update_material_unit', { material_id: v.id, unit: unit }).then(res => {
+                if (!res || !res.success) return fail((res && res.message) || 'Chưa đổi được đơn vị.');
+                $tr.querySelector('.cell-unit').value = unit;
+                return { ok: true };
+            });
+        },
+        quickAdd:   quickAddMaterial,
+        // ghi, sửa, xóa
+        record:     () => { [...$tbody.querySelectorAll('tr')].forEach($tr => { if ($tbody.children.length > 1 && isBlank(readRow($tr))) $tr.remove(); }); return saveReceipt(); },
+        openBatch:  openBatch,
+        closeBatch: clearForm,
+        deleteBatch: deleteBatch,
+        findBatch:  groupKey => postForm('get_batch', { group_key: groupKey }).then(res => (res && res.success ? res.data : null)),
+        photosOf:   invoiceId => postForm('list_purchase_invoices', { invoice_id: invoiceId }).then(res => (res && res.ok ? res.data || [] : [])),
+        /** Gửi 1 tệp hóa đơn cho phiếu vừa ghi. Trả { ok, message }. */
+        uploadPhoto: (invoiceId, file) => {
+            const fd = new FormData();
+            fd.append('invoice_id', invoiceId);
+            fd.append('files[]', file);
+            return fetch(CFG.baseUrl + 'upload_purchase_invoice', { method: 'POST', body: fd, credentials: 'same-origin' }).then(r => r.json())
+                .then(res => (res && res.ok && !(res.errors || []).length ? { ok: true } : fail((res && ((res.errors || [])[0] || res.message)) || 'Chưa gửi được ảnh.')));
+        },
+        /** Lấy các phiếu người khác vừa ghi: tải từng trang 5 phiếu mới nhất tới khi đủ. Trả false nếu nên tải lại cả trang. */
+        reloadHistory: async () => {
+            const co = new Map((INITIAL.history || []).map(b => [b.group_key, b]));
+            for (let p = 1; p <= 6; p++) {
+                const res = await postForm('get_history', { page: p });
+                if (!res || !res.success) return true;
+                const moi = res.data.filter(b => JSON.stringify(co.get(b.group_key)) !== JSON.stringify(b));
+                moi.forEach(b => co.set(b.group_key, b));
+                if (co.size === res.history_total && (moi.length < res.data.length || !moi.length)) {
+                    applyHistoryResponse({ history: [...co.values()].sort((a, b) => (a.group_key < b.group_key ? 1 : -1)) });
+                    return true;
+                }
+                if (co.size > res.history_total && !moi.length) return false;      // có phiếu vừa bị xóa
+            }
+            return false;
+        },
+        // in, gửi ảnh phiếu đã ghi
+        openPrint:  (batch, mode) => openPrintModal(mode, batchSheet(batch)),
+        closePrint: closePrintModal,
+        /** Ảnh PNG của phiếu nhập kho khổ A4, chụp từ một tờ dựng tạm ngoài màn hình. */
+        receiptPng: async batch => {
+            if (typeof window.html2canvas !== 'function') throw new Error('Không nạp được công cụ chụp ảnh. Kiểm tra mạng rồi mở lại màn này.');
+            const $tam = document.createElement('div');
+            $tam.className = 'print-sheet';
+            $tam.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;z-index:-1';
+            $tam.innerHTML = buildPrintSheet(batchSheet(batch));
+            document.body.appendChild($tam);
+            try { return await sheetToPng($tam, { windowWidth: 1200, scrollX: 0, scrollY: 0, onclone: window.NVM && window.NVM.duKieu }); } finally { $tam.remove(); }
+        },
+    };
 })();

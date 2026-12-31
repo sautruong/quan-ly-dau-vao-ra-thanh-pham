@@ -13,9 +13,13 @@
     if (!isFinite(prodCostRate) || prodCostRate < 0) prodCostRate = 6000;
 
     let editingBatchKey = null;
+    let dateBeforeEdit = '';  // ngày giờ đang chọn trước khi mở phiếu cũ — bấm Hủy thì trả lại
     let historyPage = 1;
     let currentItems = (INITIAL.items || []).slice(); // last items loaded by date
     let matActiveIdx = -1; // vị trí đang chọn (phím mũi tên) trong .material-dropdown đang mở
+    let rowSeq  = 0;       // đánh số dòng nguyên liệu (data-key) để bản điện thoại trỏ đúng dòng
+    let loadSeq = 0;       // lượt nạp danh sách theo ngày — đổi ngày liên tiếp thì chỉ lượt cuối được vẽ
+    let waiting = 0;       // số lượt hỏi giá vốn / lần sản xuất trước còn chờ máy chủ
 
     const $list      = document.getElementById('list-product');
     const $btnRec    = document.getElementById('btn-record');
@@ -78,6 +82,8 @@
             const n = jeParseAmount($jeAmount.value);
             $jeAmount.value = n > 0 ? String(n) : '';
         });
+        // Cụm bút toán dựng xong SAU khi đã có tổng vốn (mạng chậm) thì "Giá trị" đang trống / đang là số cũ của mẫu: lấy lại.
+        document.addEventListener('je:blocks-ready', jeSyncAmountFromTotals);
         jeSyncAmountFromTotals();
     }
 
@@ -111,6 +117,25 @@
             clearTimeout(t);
             t = setTimeout(() => fn.apply(ctx, args), wait);
         };
+    }
+
+    // Kết quả của các thao tác trên thẻ sản phẩm: { ok, message }. Các hàm đó KHÔNG tự hỏi, KHÔNG tự báo —
+    // nơi gọi lo phần đó (máy tính dùng hộp của trình duyệt, điện thoại dùng khung của nó).
+    const OK = { ok: true, message: '' };
+    function fail(message) { return { ok: false, message: message || '' }; }
+    function save(action, payload, message) {
+        return postForm(action, payload).then(
+            res => (res && res.success ? OK : fail((res && res.message) || message)),
+            () => fail('Mất kết nối, chưa lưu được. Thử lại.')
+        );
+    }
+    function say(res) { if (res && !res.ok && res.message) alert(res.message); }
+
+    // Báo cho bản điện thoại (investment_products_mobile.js) là số liệu vừa đổi; nhiều thay đổi liền nhau gom thành một lần.
+    let changedTimer = 0;
+    function changed() {
+        if (changedTimer) return;
+        changedTimer = setTimeout(() => { changedTimer = 0; document.dispatchEvent(new CustomEvent('ip:changed')); }, 16);
     }
 
     function escapeHtml(s) {
@@ -191,6 +216,8 @@
     // ---------- Render product-item (FAQ-style materials) ----------
     // persisted=true → dòng đã có trong product_materials (live-save .input-total-qty được phép).
     // persisted=false → dòng mới user vừa "Thêm thành phần", chỉ lưu khi bấm "Cập nhật định mức".
+    // data-saved-id = mã nguyên liệu đang nằm trong định mức ở dòng này (0 = chưa lưu) — xem isSaved().
+    // Thẻ của phiếu cũ thì "định mức" trên thẻ là lượng đã ghi trong phiếu đó, không lưu vào product_materials — xem fromBatch().
     function buildMaterialHTML(mat, productQty, persisted) {
         const qr        = Number(mat.quantity_required) || 0;
         const price     = Number(mat.purchase_price)    || 0;
@@ -200,11 +227,13 @@
         const hasQty    = productQty > 0;
         return `
             <li class="material-item" draggable="false"
+                data-key="${++rowSeq}"
                 data-material-id="${mid}"
+                data-unit="${escapeHtml(mat.unit || '')}"
                 data-classification="${escapeHtml(mat.classification || '')}"
                 data-quantity-required="${qr}"
                 data-purchase-price="${price}"
-                data-persisted="${persisted ? 1 : 0}">
+                data-saved-id="${persisted ? mid : 0}">
                 <span class="material-drag-handle" title="Kéo để sắp xếp">⋮⋮</span>
                 <div class="name-material">
                     <div class="material-name-field">
@@ -269,6 +298,7 @@
         li.setAttribute('data-product-id', pid);
         li.setAttribute('data-system-price', sysPrice);
         li.setAttribute('data-quantity', productQty);
+        if (editingBatchKey) li.setAttribute('data-from-batch', editingBatchKey);
         li.innerHTML = `
             <button type="button" class="btn-remove-product" title="Xóa">×</button>
             <div class="wp-top-product">
@@ -290,6 +320,7 @@
                     <ul class="list-material">${matsHtml}</ul>
                     <div class="material-actions">
                         <button type="button" class="btn-add-material">+ Thêm thành phần</button>
+                        <button type="button" class="btn-restore-production-cost" title="Đang không tính chi phí sản xuất cho sản phẩm này"${p.exclude_production_cost ? '' : ' style="display:none;"'}>+ Tính lại chi phí sản xuất</button>
                         <button type="button" class="btn-update-norm" style="display:none;">Cập nhật định mức</button>
                     </div>
                 </div>
@@ -319,22 +350,17 @@
             </div>` : ''}
         `;
 
+        li._pkg = Array.isArray(p.customer_pkg) ? p.customer_pkg : [];
+        rememberNorm(li);
+
         li.querySelector('.btn-remove-product').addEventListener('click', () => {
             // Đang SỬA nhóm lịch sử: chỉ bỏ dòng khỏi form (lưu bằng nút "Sửa"),
             // không đụng phiếu nhập thành phẩm của ngày.
-            if (editingBatchKey) { li.remove(); recomputeAllTotals(); return; }
+            if (editingBatchKey) { dropProduct(li); return; }
             if (!confirm('Gỡ "' + (p.product_name || '') + '" khỏi ngày này?\n\n'
                 + 'Sẽ XÓA phiếu nhập thành phẩm của sản phẩm trong ngày và TRỪ LẠI tồn kho. '
                 + 'Sản phẩm cũng biến mất ở trang "Nhập thành phẩm sản xuất". Không hồi phục được.')) return;
-            postForm('remove_day_product', {
-                product_id: pid,
-                date: pickerToDateYMD(),
-                source: 'investment_products'
-            }).then(res => {
-                if (!res || !res.success) { alert((res && res.message) || 'Gỡ thất bại.'); return; }
-                li.remove();
-                recomputeAllTotals();
-            }).catch(() => alert('Lỗi kết nối khi gỡ.'));
+            removeDayProduct(li).then(say);
         });
 
         // Cảnh báo trừ bao bì khách hàng: mở modal xử lý tại chỗ (nghiệp vụ "Xuất dùng")
@@ -353,33 +379,15 @@
         if ($remind) {
             const $remindText = $remind.querySelector('.product-reminder-text');
             const $remindDel  = $remind.querySelector('.product-reminder-del');
-            const RP_ACT = '?mod=reminder_points&controllers=reminder_points&action=';
-            const rpPostForm = (action, payload) => {
-                const body = new URLSearchParams();
-                Object.keys(payload || {}).forEach(k => body.append(k, payload[k]));
-                return fetch(RP_ACT + action, { method: 'POST', body }).then(r => r.json());
-            };
-            $remindText.addEventListener('blur', () => {
-                const note = $remindText.textContent.trim();
-                rpPostForm('rp_pre_input_save', { product_id: pid, note }).then(() => {
-                    if (note === '') $remind.remove();
-                });
-            });
+            $remindText.addEventListener('blur', () => saveReminder(li, $remindText.textContent.trim()).then(say));
             $remindText.addEventListener('keydown', (e) => {
                 if (e.key === 'Enter') { e.preventDefault(); $remindText.blur(); }
             });
-            $remindDel.addEventListener('click', () => {
-                rpPostForm('rp_pre_input_delete', { product_id: pid }).then(() => {
-                    $remind.remove();
-                });
-            });
+            $remindDel.addEventListener('click', () => saveReminder(li, '').then(say));
         }
 
         $list.appendChild(li);
-        li.querySelectorAll('textarea.input-material-name').forEach(function($ta) {
-            $ta.style.height = 'auto';
-            $ta.style.height = $ta.scrollHeight + 'px';
-        });
+        growNames(li);
         recomputeProductSubtotals(li);
         // Tính giá vốn 2 lớp cho từng NVL đã có sẵn (không cảnh báo khi nạp danh sách).
         // Bỏ qua dòng "Chi phí sản xuất" (không phải material).
@@ -392,7 +400,58 @@
         }
     }
 
+    // Ô tên cao vừa chữ. Đang ẩn (bản điện thoại phủ lên) thì chưa đo được: relayout() đo lại khi hiện ra.
+    function growNames($root) {
+        $root.querySelectorAll('textarea.input-material-name').forEach($ta => {
+            $ta.style.height = 'auto';
+            if ($ta.scrollHeight) $ta.style.height = $ta.scrollHeight + 'px';
+        });
+    }
+    // Phông chữ tải xong hoặc bề rộng đổi (kéo cửa sổ, thu thanh bên) thì chữ xuống dòng khác đi: đo lại.
+    let listWidth = 0, growTimer = 0;
+    new ResizeObserver(() => {
+        if ($list.offsetWidth === listWidth) return;
+        listWidth = $list.offsetWidth;
+        clearTimeout(growTimer);
+        growTimer = setTimeout(() => growNames($list), 120);
+    }).observe($list);
+    if (document.fonts) document.fonts.addEventListener('loadingdone', () => growNames($list));
+
     function clearList() { $list.innerHTML = ''; }
+
+    /** Bỏ thẻ sản phẩm khỏi danh sách đang soạn, không đụng máy chủ. */
+    function dropProduct($product) {
+        $product.remove();
+        recomputeAllTotals();
+    }
+
+    /** Gỡ sản phẩm khỏi NGÀY: xóa phiếu nhập thành phẩm trong ngày và trừ lại tồn kho. Không hồi phục được. */
+    function removeDayProduct($product) {
+        const pid = productId($product);
+        return save('remove_day_product', { product_id: pid, date: pickerToDateYMD(), source: 'investment_products' }, 'Gỡ thất bại.').then(r => {
+            if (r.ok) {
+                currentItems = currentItems.filter(it => Number(it.product_id) !== pid);
+                dropProduct($product);
+            }
+            return r;
+        });
+    }
+
+    /** Ghi chú "Điểm nhắc trước nhập sản xuất" của sản phẩm; để trống = xóa ghi chú. */
+    function saveReminder($product, note) {
+        const act = note === '' ? 'rp_pre_input_delete' : 'rp_pre_input_save';
+        return fetch('?mod=reminder_points&controllers=reminder_points&action=' + act, {
+            method: 'POST',
+            body: new URLSearchParams({ product_id: productId($product), note })
+        }).then(r => r.json()).then(res => {
+            if (res && res.success === false) return fail(res.message || 'Không lưu được ghi chú.');
+            const $box = $product.querySelector('.product-reminder');
+            if ($box && note === '') $box.remove();
+            else if ($box) $box.querySelector('.product-reminder-text').textContent = note;
+            changed();
+            return OK;
+        }, () => fail('Mất kết nối, chưa lưu được ghi chú.'));
+    }
 
     function renderListFrom(items) {
         clearList();
@@ -409,6 +468,21 @@
         $li.querySelector('.input-formula').value   = formatQR(qr) + 'x' + productQty;
         $li.querySelector('.input-total-qty').value = formatTotalQty(totalQty);
         $li.querySelector('.input-cost').value      = formatMoney(totalCost);
+    }
+
+    function productId($product) { return parseInt($product.getAttribute('data-product-id'), 10) || 0; }
+    function materialId($li)     { return parseInt($li.getAttribute('data-material-id'), 10) || 0; }
+
+    /** Thẻ dựng từ một phiếu đã ghi: sửa gì cũng chỉ đổi phiếu đó, không bao giờ đổi định mức. Lưu phiếu xong thẻ còn nằm trên màn thì vẫn vậy. */
+    function fromBatch($product) { return $product.hasAttribute('data-from-batch'); }
+
+    /** Dòng này có đang nằm trong định mức đã lưu không (đổi sang nguyên liệu khác thì không còn). */
+    function isSaved($li) { return materialId($li) > 0 && $li.getAttribute('data-saved-id') === $li.getAttribute('data-material-id'); }
+
+    /** Nhớ các thành phần đang có trong định mức, để biết đã thêm / bỏ gì kể từ lần lưu gần nhất. */
+    function rememberNorm($product) {
+        $product._norm = [...$product.querySelectorAll('.material-item:not(.production-cost-item)')].filter(isSaved)
+            .map($li => ({ id: materialId($li), name: $li.querySelector('.input-material-name').value.trim() }));
     }
 
     // Đọc total_qty từ chính .input-total-qty để tôn trọng đúng giá trị user đã nhập
@@ -441,6 +515,8 @@
     function clearLineCost($li) {
         $li.removeAttribute('data-line-cost');
         $li.removeAttribute('data-blended-price');
+        $li.removeAttribute('data-cost-failed');
+        $li._split = null;
     }
 
     function fmtSplitQty(v) {
@@ -449,33 +525,39 @@
         return Number.isInteger(r) ? String(r) : r.toFixed(2).replace(/\.?0+$/, '');
     }
 
+    /** Hỏi máy chủ giá vốn 2 lớp của một lượng nguyên liệu tại ngày giờ đang chọn. */
+    function quoteCost(mid, totalQty) {
+        return postForm('compute_material_issue_cost', { material_id: mid, qty: totalQty, as_of: pickerToMysql() })
+            .then(res => { if (!res || !res.success || !res.data) throw new Error('Chưa tính được giá vốn.'); return res.data; });
+    }
+
     // Gọi endpoint tính giá 2 lớp cho 1 material-item, set .input-cost + data-line-cost,
     // rồi recompute tổng. notify=true → hiện cảnh báo tách giá khi qt > tồn-trước-nhập.
+    // Hỏng giữa chừng thì đánh dấu data-cost-failed (dòng tạm tính theo qty × giá).
     function applyIssueCost($li, notify) {
-        const mid      = parseInt($li.getAttribute('data-material-id'), 10) || 0;
+        const mid      = materialId($li);
         const totalQty = readMaterialTotalQty($li);
         const $product = $li.closest('.product-item');
+        const seq = (Number($li.getAttribute('data-cost-seq')) || 0) + 1;
+        $li.setAttribute('data-cost-seq', String(seq));
         if (mid <= 0 || !(totalQty > 0)) {
             clearLineCost($li);
             recomputeMaterialCostFromTotal($li);
             if ($product) recomputeProductSubtotals($product);
             recomputeGrandTotals();
-            return;
+            return Promise.resolve();
         }
-        const seq = (Number($li.getAttribute('data-cost-seq')) || 0) + 1;
-        $li.setAttribute('data-cost-seq', String(seq));
+        // Bỏ qua response cũ nếu user đã đổi tiếp (race).
+        const stale = () => (Number($li.getAttribute('data-cost-seq')) || 0) !== seq;
 
-        postForm('compute_material_issue_cost', {
-            material_id: mid,
-            qty:         totalQty,
-            as_of:       pickerToMysql()
-        }).then(res => {
-            // Bỏ qua response cũ nếu user đã đổi tiếp (race).
-            if ((Number($li.getAttribute('data-cost-seq')) || 0) !== seq) return;
-            if (!res || !res.success || !res.data) return;
-            const d = res.data;
+        waiting++;
+        return quoteCost(mid, totalQty).then(d => {
+            if (stale()) return;
+            $li.removeAttribute('data-cost-failed');
             $li.setAttribute('data-line-cost', String(d.total_cost));
             $li.setAttribute('data-blended-price', String(d.unit_price));
+            if (d.unit) $li.setAttribute('data-unit', d.unit);
+            $li._split = d.warn ? { qOld: d.q_old, priceOld: d.price_old, qNew: d.q_new, priceNew: d.price_new } : null;
             const $c = $li.querySelector('.input-cost');
             if ($c) $c.value = formatMoney(d.total_cost);
             if ($product) recomputeProductSubtotals($product);
@@ -490,11 +572,15 @@
                     '= ' + formatMoney(d.total_cost)
                 );
             }
-        });
+        }).catch(err => {
+            if (!stale()) $li.setAttribute('data-cost-failed', '1');
+            console.warn('[investment_products] tính giá vốn:', err);
+        }).then(() => { waiting--; changed(); });
     }
 
-    function applyIssueCostAll(notify) {
-        $list.querySelectorAll('.material-item:not(.production-cost-item)').forEach($li => applyIssueCost($li, notify));
+    /** Tính lại những dòng bị hỏng giữa chừng (mất mạng). */
+    function retryFailedCosts() {
+        return Promise.all([...$list.querySelectorAll('.material-item[data-cost-failed]')].map($li => applyIssueCost($li, false)));
     }
 
     // ---------- TASK 2: nạp total_qty NVL từ lần sản xuất tương đồng (±3% sản lượng) ----------
@@ -502,8 +588,9 @@
     // Tìm thấy → ghi đè .input-total-qty của các material-item theo material_id rồi tính
     // lại định mức + giá vốn 2 lớp. Không tìm thấy → giữ nguyên cách load hiện tại.
     function applySimilarProductionIssue($product, productQty) {
-        const pid = parseInt($product.getAttribute('data-product-id'), 10) || 0;
+        const pid = productId($product);
         if (pid <= 0 || !(productQty > 0)) return;
+        waiting++;
         postForm('get_similar_production_materials', {
             product_id:   pid,
             quantity:     productQty,
@@ -545,6 +632,7 @@
             });
             if (applied > 0) {
                 recomputeAllTotals();
+                $product._similar = { date: res.source_date || '', qty: Number(res.source_quantity) || 0, off: Number(res.deviation) || 0 };
                 const $lbl = $product.querySelector('.faq-label');
                 if ($lbl) {
                     $lbl.title = 'Định mức NVL lấy theo lần sản xuất ngày ' + (res.source_date || '?')
@@ -552,7 +640,7 @@
                         + ', lệch ' + (res.deviation != null ? res.deviation : 0) + '%).';
                 }
             }
-        });
+        }).catch(err => console.warn('[investment_products] tra lần sản xuất trước:', err)).then(() => { waiting--; changed(); });
     }
 
     // TASK 3a: cập nhật mọi dòng "Chi phí sản xuất" theo prodCostRate hiện tại.
@@ -623,6 +711,7 @@
         if ($totalCost) $totalCost.textContent = formatMoney(totalCost);
         if ($totalVal)  $totalVal.textContent  = formatMoney(totalValue);
         jeSyncAmountFromTotals();
+        changed();
     }
 
     // Hàm tổng hợp: gọi khi bất kỳ thay đổi nào ảnh hưởng đến số liệu hiển thị.
@@ -680,23 +769,21 @@
     }
 
     // ---------- Edit material total-qty (the "144" input) ----------
-    $list.addEventListener('change', (e) => {
-        const $inp = e.target.closest('.input-total-qty');
-        if (!$inp) return;
-        const $li      = $inp.closest('.material-item');
-        const $product = $inp.closest('.product-item');
-        if (!$li || !$product) return;
-
+    /**
+     * Áp tổng lượng dùng đang nằm trong .input-total-qty: tính lại định mức + giá vốn của dòng.
+     * Dòng đã có trong định mức thì lưu luôn định mức mới; dòng mới chờ "Cập nhật định mức"; phiếu cũ thì chỉ đổi trên phiếu.
+     */
+    function applyMaterialTotal($li, notify) {
+        const $product   = $li.closest('.product-item');
         const productQty = Number($product.getAttribute('data-quantity')) || 0;
         if (productQty <= 0) {
-            alert('Số lượng sản phẩm không hợp lệ — chưa có dữ liệu nhập kho cho ngày này.');
             recomputeMaterialRow($li, productQty);
-            return;
+            return Promise.resolve(fail('Số lượng sản phẩm không hợp lệ — chưa có dữ liệu nhập kho cho ngày này.'));
         }
-        const newTotal = Number($inp.value);
+        const newTotal = Number($li.querySelector('.input-total-qty').value);
         if (!isFinite(newTotal) || newTotal < 0) {
             recomputeMaterialRow($li, productQty);
-            return;
+            return Promise.resolve(fail(''));
         }
         // qty_required mới = total / quantity (tròn 6 số lẻ) — chỉ dùng cho .input-formula
         // và lưu DB. KHÔNG ghi đè .input-total-qty (giữ đúng giá trị user vừa nhập).
@@ -708,110 +795,106 @@
         $li.querySelector('.input-cost').value    = formatMoney(newTotal * price);
         clearLineCost($li);
         recomputeAllTotals();
-        applyIssueCost($li, true);
+        applyIssueCost($li, notify);
 
-        // Dòng mới (chưa có trong product_materials) chỉ lưu khi bấm "Cập nhật định mức".
-        const persisted = $li.getAttribute('data-persisted') === '1';
-        const pid = parseInt($product.getAttribute('data-product-id'), 10);
-        const mid = parseInt($li.getAttribute('data-material-id'), 10);
-        if (!persisted || !mid) return;
-        postForm('update_material_qty', {
-            product_id:        pid,
-            material_id:       mid,
+        if (!isSaved($li) || fromBatch($product)) return Promise.resolve(OK);
+        return save('update_material_qty', {
+            product_id:        productId($product),
+            material_id:       materialId($li),
             quantity_required: newQR
-        }).then(res => {
-            if (!res || !res.success) {
-                alert((res && res.message) ? res.message : 'Không lưu được giá trị.');
-            }
-        });
+        }, 'Không lưu được giá trị.');
+    }
+
+    $list.addEventListener('change', (e) => {
+        const $inp = e.target.closest('.input-total-qty');
+        const $li  = $inp && $inp.closest('.material-item');
+        if ($li) applyMaterialTotal($li, true).then(say);
     });
 
     // ---------- Edit material total-cost → cập nhật purchase_price ----------
+    /** Thành tiền mới kéo theo giá mua mỗi đơn vị bao nhiêu? { ok, message, price, same } — same: giá không đổi sau khi làm tròn. */
+    function priceFromCost($li, newCost) {
+        const totalQty = readMaterialTotalQty($li);
+        if (!isFinite(newCost) || newCost < 0 || totalQty <= 0) return fail(totalQty <= 0 ? 'Tổng số lượng nguyên liệu không hợp lệ.' : '');
+        const price = Math.round(newCost / totalQty);
+        return { ok: true, message: '', price, same: price === (Number($li.getAttribute('data-purchase-price')) || 0) };
+    }
+
+    /** Đưa ô thành tiền về đúng số đang tính trong tổng vốn. */
+    function showLineCost($li) {
+        $li.querySelector('.input-cost').value = formatMoney(getLineCost($li, readMaterialTotalQty($li)));
+    }
+
+    /**
+     * Nhận tổng giá vốn người dùng gõ tay cho một dòng (ghi đè giá 2 lớp tự động). Giá mỗi đơn vị đổi thì lưu luôn
+     * thành giá mua mới của nguyên liệu — nơi gọi phải hỏi trước. Máy chủ không nhận thì trả lại số cũ.
+     */
+    function setMaterialCost($li, newCost) {
+        const p = priceFromCost($li, newCost);
+        if (!p.ok) { showLineCost($li); return Promise.resolve(p); }
+        const KEYS = ['data-purchase-price', 'data-line-cost', 'data-blended-price'];
+        const old = KEYS.map(k => $li.getAttribute(k)), oldSplit = $li._split;
+        $li.setAttribute('data-cost-seq', String((Number($li.getAttribute('data-cost-seq')) || 0) + 1)); // bỏ lượt tính đang chờ
+        $li.removeAttribute('data-cost-failed');
+        $li.setAttribute('data-line-cost', String(newCost));
+        $li._split = null;
+        if (!p.same) {
+            $li.setAttribute('data-purchase-price', p.price);
+            $li.setAttribute('data-blended-price', String(p.price));
+        }
+        showLineCost($li);
+        recomputeAllTotals();
+        if (p.same) return Promise.resolve(OK);
+
+        return save('update_material_purchase_price', { material_id: materialId($li), price: p.price }, 'Không lưu được giá mua.').then(r => {
+            if (!r.ok) {
+                KEYS.forEach((k, i) => { if (old[i] === null) $li.removeAttribute(k); else $li.setAttribute(k, old[i]); });
+                $li._split = oldSplit;
+                showLineCost($li);
+                recomputeAllTotals();
+            }
+            return r;
+        });
+    }
+
+    /** Đổi đơn giá "Chi phí sản xuất" — áp dụng cho TẤT CẢ sản phẩm, nơi gọi phải hỏi trước. */
+    function setProductionRate(newRate) {
+        const oldRate = prodCostRate;
+        prodCostRate = newRate;
+        refreshProductionCostRows();
+        return save('save_production_cost_rate', { rate: newRate }, 'Không lưu được đơn giá.').then(r => {
+            if (!r.ok) { prodCostRate = oldRate; refreshProductionCostRows(); }
+            return r;
+        });
+    }
+
     // newPrice = input-cost / input-total-qty. Confirm trước khi gọi API.
     $list.addEventListener('change', (e) => {
         const $inp = e.target.closest('.input-cost');
         if (!$inp) return;
         const $li = $inp.closest('.material-item');
         if (!$li) return;
+        const newCost = parseMoney($inp.value);
 
         // TASK 3a: dòng "Chi phí sản xuất" → sửa .input-cost = đổi đơn giá (lưu config).
         if ($li.classList.contains('production-cost-item')) {
             const $product = $li.closest('.product-item');
             const qty = Number($product ? $product.getAttribute('data-quantity') : 0) || 0;
-            const newCost = parseMoney($inp.value);
-            if (!isFinite(newCost) || newCost < 0 || qty <= 0) {
-                $inp.value = formatMoney(qty * prodCostRate);
-                if (qty <= 0) alert('Số lượng sản phẩm không hợp lệ.');
-                return;
-            }
-            const newRate = Math.round(newCost / qty);
-            if (newRate === prodCostRate) { $inp.value = formatMoney(qty * prodCostRate); return; }
-            if (!confirm('Đổi đơn giá chi phí sản xuất thành ' + formatMoney(newRate) + '/đơn vị?\n(áp dụng cho tất cả sản phẩm)')) {
-                $inp.value = formatMoney(qty * prodCostRate);
-                return;
-            }
-            const oldRate = prodCostRate;
-            prodCostRate = newRate;
-            refreshProductionCostRows();
-            postForm('save_production_cost_rate', { rate: newRate }).then(res => {
-                if (!res || !res.success) {
-                    alert((res && res.message) ? res.message : 'Không lưu được đơn giá.');
-                    prodCostRate = oldRate;
-                    refreshProductionCostRows();
-                }
-            });
+            const newRate = qty > 0 ? Math.round(newCost / qty) : prodCostRate;
+            $inp.value = formatMoney(qty * prodCostRate);
+            if (qty <= 0) { alert('Số lượng sản phẩm không hợp lệ.'); return; }
+            if (newCost < 0 || newRate === prodCostRate) return;
+            if (!confirm('Đổi đơn giá chi phí sản xuất thành ' + formatMoney(newRate) + '/đơn vị?\n(áp dụng cho tất cả sản phẩm)')) return;
+            setProductionRate(newRate).then(say);
             return;
         }
 
-        const totalQty = readMaterialTotalQty($li);
-        const oldPrice = Number($li.getAttribute('data-purchase-price')) || 0;
-        const oldCost  = totalQty * oldPrice;
-
-        const newCost = parseMoney($inp.value);
-        if (!isFinite(newCost) || newCost < 0 || totalQty <= 0) {
-            $inp.value = formatMoney(oldCost);
-            if (totalQty <= 0) alert('Tổng số lượng nguyên liệu không hợp lệ.');
-            return;
+        const p = priceFromCost($li, newCost);
+        if (p.ok && !p.same) {
+            const matName = $li.querySelector('.input-material-name').value.trim();
+            if (!confirm('Cập nhật thay đổi giá mua ' + matName + ' thành ' + formatMoney(p.price) + '?')) { showLineCost($li); return; }
         }
-
-        const newPrice = Math.round(newCost / totalQty);
-        if (newPrice === oldPrice) {
-            // Giá/đơn vị không đổi sau khi làm tròn (không cần xác nhận/gọi API đổi giá
-            // mua), nhưng vẫn tôn trọng đúng tổng giá vốn user vừa nhập thay vì âm thầm
-            // revert về oldCost tính lại từ qty × giá cũ.
-            $li.setAttribute('data-line-cost', String(newCost));
-            $inp.value = formatMoney(newCost);
-            recomputeAllTotals();
-            return;
-        }
-
-        const matNameEl = $li.querySelector('.input-material-name');
-        const matName   = matNameEl ? matNameEl.value.trim() : '';
-        const msg = 'Cập nhật thay đổi giá mua ' + matName + ' thành ' + formatMoney(newPrice) + '?';
-        if (!confirm(msg)) {
-            $inp.value = formatMoney(oldCost);
-            return;
-        }
-
-        $li.setAttribute('data-purchase-price', newPrice);
-        // User chỉnh tay tổng giá vốn → tôn trọng đúng giá trị này (ghi đè 2 lớp tự động).
-        $li.setAttribute('data-line-cost', String(newCost));
-        $li.setAttribute('data-blended-price', String(newPrice));
-        $inp.value = formatMoney(newCost);
-        recomputeAllTotals();
-
-        const mid = parseInt($li.getAttribute('data-material-id'), 10);
-        postForm('update_material_purchase_price', {
-            material_id: mid,
-            price:       newPrice
-        }).then(res => {
-            if (!res || !res.success) {
-                alert((res && res.message) ? res.message : 'Không lưu được giá mua.');
-                $li.setAttribute('data-purchase-price', oldPrice);
-                $inp.value = formatMoney(oldCost);
-                recomputeAllTotals();
-            }
-        });
+        setMaterialCost($li, newCost).then(say);
     });
 
     // ---------- FAQ toggle ----------
@@ -827,11 +910,13 @@
      *   MATERIAL EDITING (x / Thêm thành phần / kéo sắp xếp / đổi NVL)
      *   Bất kỳ thay đổi cấu trúc nào (xóa / thêm / kéo / đổi tên) đều hiện
      *   button "Cập nhật định mức" để user đồng bộ product_materials.
+     *   Riêng thẻ của phiếu cũ thì không: phiếu cũ không được đổi định mức.
      * ============================================================ */
     function markProductDirty($product) {
         if (!$product) return;
         const btn = $product.querySelector('.btn-update-norm');
-        if (btn) btn.style.display = '';
+        if (btn && !fromBatch($product)) btn.style.display = '';
+        changed();
     }
 
     function updateFaqCount($product) {
@@ -873,7 +958,7 @@
             $dd.innerHTML = '<li class="empty">Không tìm thấy NVL</li>';
         } else {
             $dd.innerHTML = items.map(it =>
-                `<li data-id="${it.id}" data-price="${Number(it.purchase_price) || 0}" data-classification="${escapeHtml(it.classification || '')}" data-name="${escapeHtml(it.material_name)}">${escapeHtml(it.material_name)}</li>`
+                `<li data-id="${it.id}" data-price="${Number(it.purchase_price) || 0}" data-unit="${escapeHtml(it.unit || '')}" data-classification="${escapeHtml(it.classification || '')}" data-name="${escapeHtml(it.material_name)}">${escapeHtml(it.material_name)}</li>`
             ).join('');
         }
         $dd.classList.add('active');
@@ -890,24 +975,28 @@
         });
     }, 220);
 
-    function pickMaterial($opt) {
-        const $li = $opt.closest('.material-item');
-        if (!$li) return;
-        const id    = parseInt($opt.getAttribute('data-id'), 10) || 0;
-        const name  = $opt.getAttribute('data-name') || '';
-        const price = Number($opt.getAttribute('data-price')) || 0;
-        $li.setAttribute('data-material-id', id);
-        $li.setAttribute('data-classification', $opt.getAttribute('data-classification') || '');
-        $li.setAttribute('data-purchase-price', price);
-        $li.querySelector('.input-material-name').value = name;
-        hideMatDropdown($opt.closest('.material-dropdown'));
+    /** Gán một nguyên liệu (món trong kết quả tìm) vào dòng. Dòng đổi sang nguyên liệu khác thì chờ "Cập nhật định mức". */
+    function applyMaterial($li, mat, notify) {
+        $li.setAttribute('data-material-id', Number(mat.id) || 0);
+        $li.setAttribute('data-classification', mat.classification || '');
+        $li.setAttribute('data-unit', mat.unit || '');
+        $li.setAttribute('data-purchase-price', Number(mat.purchase_price) || 0);
+        $li.querySelector('.input-material-name').value = mat.material_name || '';
         const $product = $li.closest('.product-item');
         clearLineCost($li); // đổi NVL → bỏ giá vốn cũ, tính lại theo 2 lớp
         recomputeMaterialCostFromTotal($li);
         recomputeProductSubtotals($product);
         recomputeGrandTotals();
         markProductDirty($product);
-        applyIssueCost($li, true);
+        return applyIssueCost($li, notify);
+    }
+
+    function pickMaterial($opt) {
+        const $li = $opt.closest('.material-item');
+        if (!$li) return;
+        const at = k => $opt.getAttribute('data-' + k) || '';
+        hideMatDropdown($opt.closest('.material-dropdown'));
+        applyMaterial($li, { id: at('id'), material_name: at('name'), unit: at('unit'), classification: at('classification'), purchase_price: at('price') }, true);
         // Chọn xong → focus qua SL để user nhập luôn số lượng.
         const $qty = $li.querySelector('.input-total-qty');
         if ($qty) { $qty.focus(); $qty.select(); }
@@ -975,98 +1064,84 @@
     });
 
     // ---------- Click: xóa thành phần / thêm thành phần / cập nhật định mức ----------
-    $list.addEventListener('click', (e) => {
-        // Xóa 1 thành phần
-        const $rm = e.target.closest('.btn-remove-material');
-        if ($rm) {
-            const $li      = $rm.closest('.material-item');
-            const $product = $li.closest('.product-item');
-            $li.remove();
-            updateFaqCount($product);
-            markProductDirty($product);
+    function removeMaterial($li) {
+        const $product = $li.closest('.product-item');
+        $li.remove();
+        updateFaqCount($product);
+        markProductDirty($product);
+        recomputeProductSubtotals($product);
+        recomputeGrandTotals();
+    }
+
+    /** Thêm một dòng thành phần trống ở cuối thẻ, trả về dòng đó. */
+    function addMaterialRow($product) {
+        const $listMat = $product.querySelector('.list-material');
+        $listMat.insertAdjacentHTML('beforeend', buildMaterialHTML(
+            { material_id: 0, material_name: '', quantity_required: 0, purchase_price: 0 },
+            Number($product.getAttribute('data-quantity')) || 0, false
+        ));
+        updateFaqCount($product);
+        markProductDirty($product);
+        return $listMat.lastElementChild;
+    }
+
+    /**
+     * Có tính "Chi phí sản xuất" cho sản phẩm này không (vd hàng mẫu thì không) — lưu ngay (flag riêng trên
+     * products, không thuộc product_materials nên không cần "Cập nhật định mức").
+     */
+    function setProductionCostExcluded($product, excluded) {
+        return save('remove_production_cost_from_product', { product_id: productId($product), restore: excluded ? '' : 1 },
+            excluded ? 'Không gỡ được.' : 'Không tính lại được.').then(r => {
+            if (!r.ok) return r;
+            const $row = $product.querySelector('.production-cost-item');
+            if ($row) $row.remove();
+            if (!excluded) $product.querySelector('.list-material').insertAdjacentHTML('beforeend', buildProductionCostRow($product.getAttribute('data-quantity')));
+            $product.querySelector('.btn-restore-production-cost').style.display = excluded ? '' : 'none';
             recomputeProductSubtotals($product);
             recomputeGrandTotals();
-            return;
-        }
+            return r;
+        });
+    }
 
-        // Gỡ "Chi phí sản xuất" khỏi sản phẩm này (vd hàng mẫu) — lưu ngay (flag riêng trên
-        // products, không thuộc product_materials nên không cần "Cập nhật định mức").
-        const $rmCost = e.target.closest('.btn-remove-production-cost');
-        if ($rmCost) {
-            const $li      = $rmCost.closest('.material-item');
-            const $product = $li.closest('.product-item');
-            const pid      = parseInt($product.getAttribute('data-product-id'), 10) || 0;
-            postForm('remove_production_cost_from_product', { product_id: pid }).then(res => {
-                if (!res || !res.success) { alert((res && res.message) || 'Không gỡ được.'); return; }
-                $li.remove();
-                recomputeProductSubtotals($product);
-                recomputeGrandTotals();
-            });
-            return;
-        }
-
-        // Thêm 1 thành phần (dòng trống để user nhập)
-        const $add = e.target.closest('.btn-add-material');
-        if ($add) {
-            const $product   = $add.closest('.product-item');
-            const productQty = Number($product.getAttribute('data-quantity')) || 0;
-            const $listMat   = $product.querySelector('.list-material');
-            $listMat.insertAdjacentHTML('beforeend', buildMaterialHTML(
-                { material_id: 0, material_name: '', quantity_required: 0, purchase_price: 0 },
-                productQty, false
-            ));
-            updateFaqCount($product);
-            markProductDirty($product);
-            const $newName = $listMat.lastElementChild.querySelector('.input-material-name');
-            if ($newName) $newName.focus();
-            return;
-        }
-
-        // Cập nhật định mức → đồng bộ product_materials
-        const $upd = e.target.closest('.btn-update-norm');
-        if ($upd) {
-            handleUpdateNorm($upd.closest('.product-item'));
-            return;
-        }
+    $list.addEventListener('click', (e) => {
+        const $b = e.target.closest('.btn-remove-material, .btn-remove-production-cost, .btn-restore-production-cost, .btn-add-material, .btn-update-norm');
+        if (!$b) return;
+        const $product = $b.closest('.product-item');
+        if ($b.classList.contains('btn-remove-material')) removeMaterial($b.closest('.material-item'));
+        else if ($b.classList.contains('btn-remove-production-cost')) setProductionCostExcluded($product, true).then(say);
+        else if ($b.classList.contains('btn-restore-production-cost')) setProductionCostExcluded($product, false).then(say);
+        else if ($b.classList.contains('btn-add-material')) addMaterialRow($product).querySelector('.input-material-name').focus();
+        else saveNorm($product).then(r => (r.ok ? toast('Đã cập nhật định mức.') : say(r)));
     });
 
-    function handleUpdateNorm($product) {
-        if (!$product) return;
-        const pid        = parseInt($product.getAttribute('data-product-id'), 10);
+    /** "Cập nhật định mức": các thành phần và lượng đang có trên thẻ trở thành công thức của sản phẩm (product_materials). */
+    function saveNorm($product) {
+        const pid        = productId($product);
         const productQty = Number($product.getAttribute('data-quantity')) || 0;
-        if (!pid) { alert('Thiếu mã sản phẩm.'); return; }
-        if (productQty <= 0) {
-            alert('Số lượng sản phẩm không hợp lệ — không thể tính định mức.');
-            return;
-        }
+        const no = message => Promise.resolve(fail(message));
+        if (fromBatch($product)) return no('Sửa phiếu cũ thì không đổi định mức. Muốn đổi, mở màn Định mức hoặc Công thức sản xuất.');
+        if (!pid) return no('Thiếu mã sản phẩm.');
+        if (productQty <= 0) return no('Số lượng sản phẩm không hợp lệ — không thể tính định mức.');
 
+        const $rows = [...$product.querySelectorAll('.material-item:not(.production-cost-item)')];
         const materials = [];
         let invalid = false;
-        $product.querySelectorAll('.material-item:not(.production-cost-item)').forEach($li => {
-            const mid  = parseInt($li.getAttribute('data-material-id'), 10) || 0;
+        $rows.forEach($li => {
+            const mid  = materialId($li);
             const name = ($li.querySelector('.input-material-name').value || '').trim();
             if (!mid) { if (name !== '') invalid = true; return; }
             materials.push({ material_id: mid, quantity_required: normOfRow($li, productQty) });
         });
+        if (invalid) return no('Có thành phần chưa được chọn từ danh sách gợi ý. Vui lòng chọn lại.');
+        if (!materials.length) return no('Cần ít nhất 1 thành phần.');
 
-        if (invalid) {
-            alert('Có thành phần chưa được chọn từ danh sách gợi ý. Vui lòng chọn lại.');
-            return;
-        }
-        if (!materials.length) { alert('Cần ít nhất 1 thành phần.'); return; }
-
-        postForm('update_product_norm', {
-            product_id: pid,
-            materials:  JSON.stringify(materials)
-        }).then(res => {
-            if (res && res.success) {
-                $product.querySelectorAll('.material-item').forEach($li => $li.setAttribute('data-persisted', '1'));
-                const btn = $product.querySelector('.btn-update-norm');
-                if (btn) btn.style.display = 'none';
-                toast('Đã cập nhật định mức.');
-            } else {
-                alert(res && res.message ? res.message : 'Không cập nhật được định mức.');
-            }
+        return save('update_product_norm', { product_id: pid, materials: JSON.stringify(materials) }, 'Không cập nhật được định mức.').then(r => {
+            if (!r.ok) return r;
+            $rows.forEach($li => $li.setAttribute('data-saved-id', $li.getAttribute('data-material-id')));
+            rememberNorm($product);
+            $product.querySelector('.btn-update-norm').style.display = 'none';
+            changed();
+            return r;
         });
     }
 
@@ -1143,8 +1218,10 @@
     function reloadItemsForCurrentDate() {
         const date = pickerToDateYMD();
         if (!date) return Promise.resolve([]);
+        const seq = ++loadSeq;
         return postForm('get_investment_items_for_date', { date }).then(res => {
             const items = (res && res.success && Array.isArray(res.data)) ? res.data : [];
+            if (seq !== loadSeq) return items; // đã đổi sang ngày khác trong lúc chờ
             currentItems = items;
             if (!editingBatchKey) renderListFrom(items);
             return items;
@@ -1153,20 +1230,24 @@
 
     // ---------- Edit batch mode ----------
     function enterEditMode(batch) {
+        if (!editingBatchKey) dateBeforeEdit = $dateTime.value;
         editingBatchKey = batch.group_key;
         const localVal = mysqlToLocalValue(batch.created_at);
         if (localVal) $dateTime.value = localVal;
-        if (window.JE && window.JE.loadTemplatesAsBlocks) window.JE.loadTemplatesAsBlocks();
+        jeAmountTouched = false;
+        if (window.JE && window.JE.loadTemplatesAsBlocks) window.JE.loadTemplatesAsBlocks(); // xong thì phát 'je:blocks-ready'
 
         // Load list-material từ stock_exports lịch sử của batch
-        postForm('get_investment_batch_detail', { group_key: batch.group_key }).then(res => {
+        return postForm('get_investment_batch_detail', { group_key: batch.group_key }).then(res => {
             const items = (res && res.success && Array.isArray(res.data)) ? res.data : [];
+            if (editingBatchKey !== batch.group_key) return items; // đã thoát / mở phiếu khác trong lúc chờ
             renderListFrom(items);
             $banner.style.display = 'flex';
             $bannerLb.textContent = batch.date_display;
             $btnRec.style.display = 'none';
             if ($btnEdit) $btnEdit.style.display = ''; // chỉ hiện "Sửa" khi sửa từ lịch sử
             document.querySelector('.content').scrollIntoView({ behavior: 'smooth' });
+            return items;
         });
     }
 
@@ -1177,8 +1258,13 @@
         $banner.style.display = 'none';
         $btnRec.style.display = '';
         if ($btnEdit) $btnEdit.style.display = 'none'; // thoát sửa → ẩn lại "Sửa"
-        if (window.JE && window.JE.reset) window.JE.reset();
+        // Dựng lại bút toán mẫu như lúc mới mở trang. Để trống thì lần Ghi ngay sau đó (chưa tải lại trang) sẽ thiếu bút toán.
+        jeAmountTouched = false;
+        if (window.JE && window.JE.prefillFromHistory) window.JE.prefillFromHistory().then(jeSyncAmountFromTotals, () => {});
+        changed();
         if (keepEdits) return;
+        // Danh sách quay về ngày trước đó thì ngày giờ cũng phải quay về, không thì lần Ghi kế tiếp rơi vào ngày của phiếu cũ.
+        if (dateBeforeEdit) $dateTime.value = dateBeforeEdit;
         renderListFrom(currentItems);
     }
 
@@ -1494,17 +1580,51 @@
         });
     }
 
-    // onOk(overwriteKeys) — overwriteKeys rỗng nếu không có trùng.
-    function checkDuplicatesThen(productIds, onOk) {
-        if (!productIds.length) { onOk([]); return; }
-        postForm('check_investment_duplicates', {
+    /** Sản phẩm nào đã có phiếu giá vốn trong ngày đang chọn? → [{ product_id, product_name, date_vn, group_key }] */
+    function findDuplicates(productIds) {
+        if (!productIds.length) return Promise.resolve([]);
+        return postForm('check_investment_duplicates', {
             product_ids: JSON.stringify(productIds),
             plan_date:   pickerToDateYMD()
-        }).then(res => {
-            const dups = (res && res.data) || [];
+        }).then(res => (res && res.data) || []);
+    }
+    function duplicateKeys(dups) { return Array.from(new Set(dups.map(d => d.group_key).filter(Boolean))); }
+
+    // onOk(overwriteKeys) — overwriteKeys rỗng nếu không có trùng.
+    function checkDuplicatesThen(productIds, onOk) {
+        findDuplicates(productIds).then(dups => {
             if (!dups.length) { onOk([]); return; }
-            const keys = Array.from(new Set(dups.map(d => d.group_key).filter(Boolean)));
-            showDuplicateModal(dups, () => onOk(keys));
+            showDuplicateModal(dups, () => onOk(duplicateKeys(dups)));
+        });
+    }
+
+    /** Ghi phiếu giá vốn. overwriteKeys = các phiếu cũ phải xóa trước. Trả nguyên câu trả lời của máy chủ. */
+    function recordNow(items, overwriteKeys) {
+        const totals = readGrandTotals();
+        return postForm('record_investment', Object.assign({
+            items:          JSON.stringify(items),
+            cost_price:     totals.cost_price,
+            goods_value:    totals.goods_value,
+            created_at:     pickerToMysql(),
+            overwrite_keys: JSON.stringify(overwriteKeys || [])
+        }, jePayload()));
+    }
+
+    /** Lưu phiếu cũ đang sửa; xong thì thoát chế độ sửa, giữ nguyên danh sách vừa sửa. Trả nguyên câu trả lời của máy chủ. */
+    function saveBatchEdit() {
+        const totals = readGrandTotals();
+        return postForm('edit_investment_batch', Object.assign({
+            group_key:   editingBatchKey,
+            items:       JSON.stringify(collectItemsForPayload()),
+            cost_price:  totals.cost_price,
+            goods_value: totals.goods_value
+        }, jePayload())).then(res => {
+            if (res && res.success) {
+                renderHistory(res.history || []);
+                // Giữ nguyên list user vừa sửa — không revert về items theo ngày.
+                exitEditMode(true);
+            }
+            return res;
         });
     }
 
@@ -1518,14 +1638,7 @@
         const pids = items.map(it => it.product_id);
         checkDuplicatesThen(pids, (overwriteKeys) => {
             flashActive($btnRec);
-            const totals = readGrandTotals();
-            postForm('record_investment', Object.assign({
-                items:          JSON.stringify(items),
-                cost_price:     totals.cost_price,
-                goods_value:    totals.goods_value,
-                created_at:     pickerToMysql(),
-                overwrite_keys: JSON.stringify(overwriteKeys || [])
-            }, jePayload())).then(res => {
+            recordNow(items, overwriteKeys).then(res => {
                 if (res && res.success) {
                     if (window.appFlyToHistory) window.appFlyToHistory($btnRec);
                     // Auto reload trang để refresh tồn nguyên liệu, lịch sử, list-product...
@@ -1546,19 +1659,9 @@
             return;
         }
         flashActive($btnEdit);
-        const totals = readGrandTotals();
-        const items  = collectItemsForPayload();
-        postForm('edit_investment_batch', Object.assign({
-            group_key:   editingBatchKey,
-            items:       JSON.stringify(items),
-            cost_price:  totals.cost_price,
-            goods_value: totals.goods_value
-        }, jePayload())).then(res => {
+        saveBatchEdit().then(res => {
             if (res && res.success) {
                 alert('Đã lưu các thay đổi giá vốn của nhóm.');
-                renderHistory(res.history || []);
-                // Giữ nguyên list user vừa sửa — không revert về items theo ngày.
-                exitEditMode(true);
                 showTeaScentWarnings(res.tea_scent_warnings);
             } else {
                 alert(res && res.message ? res.message : 'Có lỗi xảy ra.');
@@ -1612,7 +1715,19 @@
         if ($hfKeywordBtn) $hfKeywordBtn.classList.toggle('active', active);
     }
 
+    /** Xóa một phiếu giá vốn (hoàn lại tồn nguyên liệu). Trả nguyên câu trả lời của máy chủ. */
+    function deleteBatch(groupKey) {
+        return postForm('delete_investment_batch', { group_key: groupKey }).then(res => {
+            if (res && res.success) {
+                renderHistory(res.history || []);
+                if (editingBatchKey === groupKey) exitEditMode();
+            }
+            return res;
+        });
+    }
+
     function renderHistoryPage() {
+        changed();
         const total = (INITIAL.history || []).length;
         const data = getFilteredHistory();
         const totalPages = Math.max(1, Math.ceil(data.length / pageSize));
@@ -1716,14 +1831,8 @@
         if (editLink) { enterEditMode(batch); return; }
         if (delLink) {
             if (!confirm('Xóa nhóm "' + batch.date_display + '"? Tồn nguyên liệu sẽ được hoàn lại.')) return;
-            postForm('delete_investment_batch', { group_key: batch.group_key }).then(res => {
-                if (res && res.success) {
-                    alert('Đã xóa.');
-                    renderHistory(res.history || []);
-                    if (editingBatchKey === batch.group_key) exitEditMode();
-                } else {
-                    alert(res && res.message ? res.message : 'Có lỗi xảy ra.');
-                }
+            deleteBatch(batch.group_key).then(res => {
+                alert(res && res.success ? 'Đã xóa.' : (res && res.message) || 'Có lỗi xảy ra.');
             });
         }
     });
@@ -1898,4 +2007,100 @@
     }
 
     init();
+
+    // ---------- Cổng cho bản điện thoại (investment_products_mobile.js) ----------
+    // Bản điện thoại KHÔNG có phép tính riêng: nó đọc số đang nằm trên các thẻ ở đây và gọi đúng những hàm bản máy tính
+    // dùng, nên hai bên luôn ra cùng một kết quả. Số đổi thì document phát sự kiện 'ip:changed'.
+    function readRow($li) {
+        const total = readMaterialTotalQty($li);
+        return {
+            key:    $li.getAttribute('data-key'),
+            id:     materialId($li),
+            name:   $li.querySelector('.input-material-name').value.trim(),
+            unit:   $li.getAttribute('data-unit') || '',
+            norm:   Number($li.getAttribute('data-quantity-required')) || 0,
+            total,
+            price:  Number($li.getAttribute('data-purchase-price')) || 0,
+            cost:   getLineCost($li, total),
+            split:  $li._split || null,
+            saved:  isSaved($li),
+            failed: $li.hasAttribute('data-cost-failed'),
+        };
+    }
+    function readProduct($p) {
+        const totals = $p.querySelectorAll('.sub-total .total p');
+        const $cost  = $p.querySelector('.production-cost-item');
+        const $note  = $p.querySelector('.product-reminder-text');
+        return {
+            id:       productId($p),
+            name:     $p.querySelector('.name-product p').textContent,
+            qty:      Number($p.getAttribute('data-quantity')) || 0,
+            price:    Number($p.getAttribute('data-system-price')) || 0,
+            cost:     parseMoney(totals[0].textContent),
+            value:    parseMoney(totals[1].textContent),
+            rows:     [...$p.querySelectorAll('.material-item:not(.production-cost-item)')].map(readRow).filter(r => r.id || r.name),
+            overhead: $cost ? getLineCost($cost, 0) : null,   // null = sản phẩm này không tính chi phí sản xuất
+            note:     $note ? $note.textContent.trim() : '',
+            pkg:      $p._pkg || [],
+            similar:  $p._similar || null,
+            norm:     $p._norm || [],
+            dirty:    $p.querySelector('.btn-update-norm').style.display !== 'none',
+        };
+    }
+    const $product = pid => $list.querySelector('.product-item[data-product-id="' + Number(pid) + '"]');
+    const $row     = key => $list.querySelector('.material-item[data-key="' + Number(key) + '"]');
+    const gone     = () => Promise.resolve(fail('Dòng này không còn trong danh sách. Mở lại sản phẩm.'));
+
+    window.IP_CORE = {
+        // đọc
+        products:  () => [...$list.querySelectorAll('.product-item')].map(readProduct),
+        product:   pid => { const $p = $product(pid); return $p ? readProduct($p) : null; },
+        totals:    readGrandTotals,
+        rate:      () => prodCostRate,
+        history:   () => INITIAL.history || [],
+        editing:   () => editingBatchKey,
+        waiting:   () => waiting,
+        date:      pickerToDateYMD,
+        stamp:     pickerToMysql,                                 // 'YYYY-MM-DD HH:MM:SS' đang chọn = khóa của phiếu sắp ghi
+        quoteCost,
+        findMaterials: keyword => postForm('search_materials', { keyword }).then(res => (res && res.data) || []),
+        reloadHistory: () => postForm('get_history', { type_import: TYPE_IMPORT }).then(res => { if (res && Array.isArray(res.data)) renderHistory(res.data); }),
+        batchDetail:   groupKey => postForm('get_investment_batch_detail', { group_key: groupKey }).then(res => (res && res.data) || []),
+        // ngày giờ + danh sách
+        setDateTime: v => { $dateTime.value = v; },              // 'YYYY-MM-DDTHH:MM:SS', không nạp lại danh sách
+        now:         nowLocalValue,
+        reload:      reloadItemsForCurrentDate,
+        // soạn
+        setTotal: (key, total) => {
+            const $li = $row(key);
+            if (!$li) return gone();
+            $li.querySelector('.input-total-qty').value = String(total);
+            return applyMaterialTotal($li, false);
+        },
+        setCost:         (key, cost) => { const $li = $row(key); return $li ? setMaterialCost($li, cost) : gone(); },
+        swapMaterial:    (key, mat) => { const $li = $row(key); if ($li) applyMaterial($li, mat, false); },
+        addMaterial:     (pid, mat) => { const $li = addMaterialRow($product(pid)); applyMaterial($li, mat, false); return $li.getAttribute('data-key'); },
+        removeMaterial:  key => { const $li = $row(key); if ($li) removeMaterial($li); },
+        saveNorm:        pid => saveNorm($product(pid)),
+        setRate:         setProductionRate,
+        excludeCost:     (pid, on) => setProductionCostExcluded($product(pid), on),
+        saveNote:        (pid, note) => saveReminder($product(pid), note),
+        dropProduct:     pid => dropProduct($product(pid)),
+        removeDayProduct: pid => removeDayProduct($product(pid)),
+        retryFailedCosts,
+        // ghi, sửa, xóa phiếu
+        findDuplicates:  () => findDuplicates(collectItemsForPayload().map(it => it.product_id)),
+        record:          dups => recordNow(collectItemsForPayload(), duplicateKeys(dups || [])).then(res => {
+            if (res && res.success) renderHistory(res.history || []);   // máy tính thì tải lại cả trang
+            return res;
+        }),
+        openBatch:       enterEditMode,
+        saveBatch:       saveBatchEdit,
+        closeBatch:      exitEditMode,
+        deleteBatch,
+        usePackaging:    data => postCpkg('entry_add', data),
+        remindOrder:     addMaterialCalReminder,
+        syncJournal:     () => { jeAmountTouched = false; jeSyncAmountFromTotals(); },
+        relayout:        () => growNames($list),
+    };
 })();

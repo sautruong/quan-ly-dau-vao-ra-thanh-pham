@@ -8,6 +8,10 @@ $settings_meta = isset($settings_meta) && is_array($settings_meta) ? $settings_m
 $employees = isset($employees) && is_array($employees) ? $employees : [];
 $position_allowances = isset($position_allowances) && is_array($position_allowances) ? $position_allowances : [];
 $read_only = !empty($read_only);
+$py_user = permission_current_user();
+$py_sheet = permission_find_view('payroll', 'payroll', 'timesheet');
+/** Số trong ô Cài đặt (không phải tiền): chấm hàng nghìn, phẩy phần lẻ, tối đa 4 số lẻ. */
+$py_num = static function ($v) { return rtrim(rtrim(number_format((float) $v, 4, ',', '.'), '0'), ','); };
 ?>
 <!DOCTYPE html>
 <html lang="vi">
@@ -189,7 +193,7 @@ $read_only = !empty($read_only);
                     <?php foreach ($settings as $key => $value):
                         $meta  = $settings_meta[$key] ?? ['label' => $key, 'type' => 'text', 'unit' => ''];
                         $type  = $meta['type'];
-                        $disp  = $type === 'currency' ? number_format((float) $value, 0, ',', '.') : (string) $value;
+                        $disp  = $type === 'currency' ? number_format((float) $value, 0, ',', '.') : ($type === 'text' ? (string) $value : $py_num($value));
                     ?>
                         <tr data-key="<?php echo htmlspecialchars($key, ENT_QUOTES, 'UTF-8'); ?>" data-type="<?php echo htmlspecialchars($type, ENT_QUOTES, 'UTF-8'); ?>">
                             <td class="py-settings-label"><?php echo htmlspecialchars($meta['label'], ENT_QUOTES, 'UTF-8'); ?></td>
@@ -262,11 +266,20 @@ $read_only = !empty($read_only);
             year: <?php echo (int) $year; ?>,
             month: <?php echo (int) $month; ?>,
             readOnly: <?php echo $read_only ? 'true' : 'false'; ?>,
-            newProductBonusRate: <?php echo json_encode((float) ($settings['payroll.new_product_bonus_rate'] ?? 500)); ?>
+            newProductBonusRate: <?php echo json_encode((float) ($settings['payroll.new_product_bonus_rate'] ?? 500)); ?>,
+            settings: <?php echo json_encode((object) $settings, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG); ?>,
+            // cho bản điện thoại
+            canTimesheet: <?php echo json_encode(permission_is_admin($py_user) || ($py_sheet && permission_user_has_view((int) ($py_user['id'] ?? 0), (int) $py_sheet['id']))); ?>,
+            now: <?php echo time(); ?>
         };
     </script>
     <script src="<?php echo asset_ver('public/js/shared/app_shell.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/payroll/payslip.js'); ?>"></script>
+    <?php /* Bản điện thoại: khung dùng chung + màn này. Trên máy tính không hiện gì. */ ?>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_app.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/admin_factory/catalog_mobile.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/payroll/payroll_mobile.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/payroll/payslip_mobile.js'); ?>"></script>
 </body>
 
 </html>

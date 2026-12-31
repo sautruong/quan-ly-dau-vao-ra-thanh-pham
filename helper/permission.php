@@ -494,7 +494,10 @@ function permission_can_check_db_in_module($module, $user = null)
  *  nhập liệu, độc lập với permission_guard() cấp trang ở trên.
  * ===================================================================== */
 
-/** Danh mục 14 view có hỗ trợ "chỉ xem" (khớp module/controller/action trong tbl_views). */
+require_once __DIR__ . '/permission_writes.php';   // lệnh ghi thuộc màn nào: chưa được cấp màn thì không gửi được lệnh của màn đó
+require_once __DIR__ . '/permission_reads.php';    // lệnh lấy dữ liệu và trang con thuộc màn nào: chưa được cấp màn thì không xem được
+
+/** Danh mục view có hỗ trợ "chỉ xem" (khớp module/controller/action trong tbl_views). */
 function permission_view_only_capable_keys()
 {
     return [
@@ -518,10 +521,11 @@ function permission_view_only_capable_keys()
         ['module' => 'admin_factory',        'controller' => 'admin',                'action' => 'manage_customer_list'],
         ['module' => 'payroll',              'controller' => 'payroll',              'action' => 'timesheet'],
         ['module' => 'payroll',              'controller' => 'payroll',              'action' => 'payslip'],
+        ['module' => 'report',               'controller' => 'report',               'action' => 'daily_dashboard'],
     ];
 }
 
-/** view_id (trong tbl_views) tương ứng 14 view "chỉ xem" ở trên, đã lọc theo view thực có trong DB. */
+/** view_id (trong tbl_views) tương ứng các view "chỉ xem" ở trên, đã lọc theo view thực có trong DB. */
 function permission_view_only_capable_ids()
 {
     $ids = [];
@@ -575,6 +579,7 @@ function permission_is_view_only($module, $controller, $action, $user = null)
  */
 function permission_require_can_edit($module, $controller, $action, $response_key = 'success')
 {
+    permission_write_default_guard($module, $action);   // lệnh mới chưa khai trong permission_writes.php: phải được cấp đúng màn này
     if (permission_user_can_edit($module, $controller, $action)) {
         return true;
     }
@@ -1093,6 +1098,26 @@ function permission_guard()
             if ($own > 0) return;
         }
     }
+
+    // 4d) Người được GẮN THẺ (hoặc chính người đăng) mở đúng bài đó từ chuông, dù chưa được cấp màn "Thảo luận" (chủ chốt 30/12/2026).
+    //     Controller tự khóa về một bài: xem và bình luận được, không thấy tường. Thiếu ?post= hoặc bài không phải của họ thì chặn như cũ.
+    if ($module === 'daily_events' && $controller === 'daily_events' && $action === 'daily_events' && (int) ($_GET['post'] ?? 0) > 0) {
+        $uid = (int) $user['id'];
+        $pid = (int) $_GET['post'];
+        if ($uid > 0 && db_fetch_row("SHOW TABLES LIKE 'de_wall_shares'")) {
+            $own = db_num_rows(
+                "SELECT p.id FROM de_wall_posts p
+                 LEFT JOIN de_wall_shares s ON s.post_id = p.id AND s.tagged_user_id = $uid
+                 WHERE p.id = $pid AND (p.user_id = $uid OR s.id IS NOT NULL) LIMIT 1"
+            );
+            if ($own > 0) return;
+        }
+    }
+
+    // 4e) LỆNH GHI (thêm, sửa, xóa) của một màn: chưa được cấp màn nào có lệnh đó thì dừng ở đây (chủ chốt 30/12/2026).
+    //     Lệnh nào thuộc màn nào: helper/permission_writes.php. Lệnh lấy dữ liệu cũng vậy: helper/permission_reads.php.
+    permission_write_guard($user, $module, $action);
+    permission_read_guard($user, $module, $action);
 
     // 5) Action không nằm trong danh mục view (AJAX/phụ trợ): cho qua.
     $view = permission_find_view($module, $controller, $action);

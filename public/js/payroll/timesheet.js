@@ -20,6 +20,23 @@
         }).then(function (r) { return r.json(); });
     }
 
+    /* Các lệnh gọi máy chủ: bản máy tính và bản điện thoại (cuối tệp) cùng dùng. */
+    function getMonth(y, m) { return post('timesheet_grid', { year: y, month: m }); }
+    function saveMark(employeeId, date, mark, reasonId) { return post('set_timesheet_mark', { employee_id: employeeId, date: date, mark: mark, reason_id: reasonId || '' }); }
+    function saveHoliday(y, m, date) { return post('set_holiday_column', { year: y, month: m, date: date }); }
+    /** Thêm (id = 0), sửa, xóa một lý do; xong thì hộp chọn lý do đổi theo. */
+    function changeReasons(action, params) {
+        return post(action, params).then(function (res) {
+            if (res && res.success) { state.offReasons = res.data; refreshReasonDropdown(); }
+            return res;
+        });
+    }
+    function saveReason(id, reason, sortOrder) { return changeReasons('off_reason_save', { id: id, reason: reason, sort_order: sortOrder }); }
+    function deleteReason(id) { return changeReasons('off_reason_delete', { id: id }); }
+
+    /** Nghỉ và nửa công mới có lý do. */
+    function hasReason(mark) { return mark === 'off' || mark === 'half'; }
+
     function esc(s) {
         var d = document.createElement('div');
         d.textContent = s == null ? '' : String(s);
@@ -40,10 +57,14 @@
     /* ============================================================
      *  Load + render lưới
      * ============================================================ */
+    var first = null;       // lần hỏi lúc mở trang: bản điện thoại cần đúng tháng đó thì dùng luôn, khỏi hỏi lại
     function loadGrid() {
         document.getElementById('pyGridBody').innerHTML = '<tr><td class="py-grid-loading">Đang tải...</td></tr>';
-        return post('timesheet_grid', { year: state.year, month: state.month }).then(function (res) {
+        var asked = getMonth(state.year, state.month);
+        if (!first) first = { year: state.year, month: state.month, asked: asked };
+        return asked.then(function (res) {
             if (!res || !res.success) return;
+            if (res.year !== state.year || res.month !== state.month) return;      // đã bấm sang tháng khác: bảng của tháng trước về trễ thì bỏ
             state.days = res.days || [];
             state.employees = res.employees || [];
             renderTitle();
@@ -101,7 +122,7 @@
                     + (isFutureBlank ? ' py-cell-future' : '')
                     + (d.is_sunday ? ' is-sunday' : '') + (d.is_today ? ' is-today' : '') + (CFG.readOnly ? ' py-readonly' : '');
                 td.textContent = markLabel(mark, d.is_sunday);
-                if (mark === 'off' && cellData.reason) {
+                if (hasReason(mark) && cellData.reason) {
                     td.classList.add('py-has-tooltip');
                     td.setAttribute('data-tooltip', cellData.reason);
                 }
@@ -147,6 +168,7 @@
             r.checked = (r.value === cellData.mark);
         });
         var reasonSel = document.getElementById('pyPopoverReason');
+        refreshReasonDropdown(cellData);
         reasonSel.value = cellData.reason_id ? String(cellData.reason_id) : '';
         toggleReasonWrap();
 
@@ -167,7 +189,7 @@
     function toggleReasonWrap() {
         var checked = document.querySelector('input[name="pyMarkChoice"]:checked');
         var wrap = document.getElementById('pyPopoverReasonWrap');
-        wrap.classList.toggle('show', !!checked && checked.value === 'off');
+        wrap.classList.toggle('show', !!checked && hasReason(checked.value));
     }
 
     function closeCellPopover() {
@@ -191,14 +213,9 @@
         var checked = document.querySelector('input[name="pyMarkChoice"]:checked');
         if (!checked) { alert('Vui lòng chọn 1 lựa chọn.'); return; }
         var mark = checked.value;
-        var reasonId = mark === 'off' ? (document.getElementById('pyPopoverReason').value || '') : '';
+        var reasonId = hasReason(mark) ? document.getElementById('pyPopoverReason').value : '';
         var target = state.popoverTarget;
-        post('set_timesheet_mark', {
-            employee_id: target.employeeId,
-            date: target.date,
-            mark: mark,
-            reason_id: reasonId
-        }).then(function (res) {
+        saveMark(target.employeeId, target.date, mark, reasonId).then(function (res) {
             closeCellPopover();
             if (res && res.success) loadGrid();
             else alert((res && res.message) || 'Không thể lưu.');
@@ -211,7 +228,7 @@
     function onHolidayColumnClick(day) {
         var ok = confirm('Chấm "Lễ/Tết" cho TOÀN BỘ nhân viên vào ngày ' + day.day + '/' + state.month + '/' + state.year + '?');
         if (!ok) return;
-        post('set_holiday_column', { year: state.year, month: state.month, date: day.date }).then(function (res) {
+        saveHoliday(state.year, state.month, day.date).then(function (res) {
             if (res && res.success) loadGrid();
             else alert((res && res.message) || 'Không thể chấm Lễ/Tết.');
         });
@@ -259,30 +276,31 @@
                 + '<button type="button" class="py-reason-del" title="Xóa"><i class="fa-solid fa-trash"></i></button>';
             var input = li.querySelector('input');
             input.addEventListener('change', function () {
-                post('off_reason_save', { id: r.id, reason: input.value, sort_order: r.sort_order || 0 }).then(function (res) {
-                    if (res && res.success) { state.offReasons = res.data; refreshReasonDropdown(); }
-                });
+                saveReason(r.id, input.value, r.sort_order || 0);
             });
             li.querySelector('.py-reason-del').addEventListener('click', function () {
                 if (!confirm('Xóa lý do "' + r.reason + '"?')) return;
-                post('off_reason_delete', { id: r.id }).then(function (res) {
-                    if (res && res.success) { state.offReasons = res.data; renderReasonList(); refreshReasonDropdown(); }
+                deleteReason(r.id).then(function (res) {
+                    if (res && res.success) renderReasonList();
                 });
             });
             ul.appendChild(li);
         });
     }
 
-    function refreshReasonDropdown() {
+    /** cell: ô đang mở. Lý do của ô đó đã xóa khỏi danh sách thì vẫn để lại trong hộp chọn, kẻo bấm OK là mất lý do. */
+    function refreshReasonDropdown(cell) {
         var sel = document.getElementById('pyPopoverReason');
         var cur = sel.value;
-        sel.innerHTML = '<option value="">-- Lý do (tùy chọn) --</option>';
-        state.offReasons.forEach(function (r) {
+        var add = function (value, text) {
             var opt = document.createElement('option');
-            opt.value = String(r.id);
-            opt.textContent = r.reason;
+            opt.value = String(value);
+            opt.textContent = text;
             sel.appendChild(opt);
-        });
+        };
+        sel.innerHTML = '<option value="">-- Lý do (tùy chọn) --</option>';
+        state.offReasons.forEach(function (r) { add(r.id, r.reason); });
+        if (cell && cell.reason && !state.offReasons.some(function (r) { return Number(r.id) === cell.reason_id; })) add(cell.reason_id, cell.reason + ' (đã xóa)');
         sel.value = cur;
     }
 
@@ -305,12 +323,10 @@
         var input = document.getElementById('pyReasonInput');
         var reason = input.value.trim();
         if (!reason) return;
-        post('off_reason_save', { id: 0, reason: reason, sort_order: state.offReasons.length }).then(function (res) {
+        saveReason(0, reason, state.offReasons.length).then(function (res) {
             if (res && res.success) {
-                state.offReasons = res.data;
                 input.value = '';
                 renderReasonList();
-                refreshReasonDropdown();
             }
         });
     });
@@ -319,4 +335,35 @@
      *  Khởi động
      * ============================================================ */
     loadGrid();
+
+    /* ============================================================
+     *  Cho bản điện thoại (timesheet_mobile.js): đúng những lệnh ở trên, hỏng thì Promise báo lỗi kèm câu của máy chủ
+     * ============================================================ */
+    function must(asked, msg) {
+        return asked.then(function (res) {
+            if (res && res.success) return res;
+            throw new Error((res && res.message) || msg);
+        });
+    }
+    window.TS_CORE = {
+        month: function (y, m) {                                    // { days, employees: [{ id, full_name, job_title, supported, marks }], stats }
+            var asked = first && first.year === y && first.month === m ? first.asked : getMonth(y, m);
+            first = {};
+            return must(asked, 'Chưa tải được bảng chấm công.');
+        },
+        setMark: function (employeeId, date, mark, reasonId) {      // mark '' = về mặc định: ngày thường đủ công, chủ nhật không tính
+            return must(saveMark(employeeId, date, mark, reasonId), 'Không thể lưu.');
+        },
+        setHoliday: function (date) {
+            return must(saveHoliday(Number(date.slice(0, 4)), Number(date.slice(5, 7)), date), 'Không thể chấm Lễ/Tết.');
+        },
+        reasons: function () { return state.offReasons; },
+        saveReason: function (id, reason) {                         // id = 0: thêm. Trả về { id }
+            var r = state.offReasons.filter(function (x) { return Number(x.id) === id; })[0];
+            return must(saveReason(id, reason, r ? r.sort_order || 0 : state.offReasons.length), 'Không thể lưu lý do.');
+        },
+        deleteReason: function (id) { return must(deleteReason(id), 'Không thể xóa lý do.'); },
+        loadReasons: function () { return must(changeReasons('off_reasons_list', {}), 'Chưa tải được danh sách lý do.'); },
+        reload: loadGrid                                            // vẽ lại bảng máy tính theo số liệu mới
+    };
 })();

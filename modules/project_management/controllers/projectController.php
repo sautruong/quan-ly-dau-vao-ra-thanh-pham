@@ -60,6 +60,16 @@ function pm_guard_session($uid)
     return $sess;
 }
 
+/** Kiểm tin nhắn thuộc 1 dự án mà user là thành viên; fail JSON nếu không. Không truyền mã thì lấy message_id từ request. */
+function pm_guard_message($uid, $message_id = null)
+{
+    $m = pm_get_message($message_id ?? ($_POST['message_id'] ?? 0));
+    if (!$m || !pm_is_member((int) $m['project_id'], $uid)) {
+        pm_json(['ok' => false, 'message' => 'Bạn không thuộc dự án có tin nhắn này.']);
+    }
+    return $m;
+}
+
 /* ============================================================
  *  VIEW: Dashboard (lưới card dự án)
  * ============================================================ */
@@ -388,6 +398,7 @@ function pinnedAction()
 function pinToggleAction()
 {
     $uid = pm_uid_or_fail();
+    pm_guard_message($uid);
     $pinned = pm_pin_toggle((int) ($_POST['message_id'] ?? 0), $uid);
     pm_json(['ok' => true, 'pinned' => $pinned]);
 }
@@ -396,6 +407,7 @@ function pinToggleAction()
 function voteToggleAction()
 {
     $uid = pm_uid_or_fail();
+    pm_guard_message($uid);
     $mid = (int) ($_POST['message_id'] ?? 0);
     $m = pm_get_message($mid);
     if (!$m) pm_json(['ok' => false, 'message' => 'Tin không tồn tại.']);
@@ -544,6 +556,7 @@ function recallAction()
 function reactAction()
 {
     $uid = pm_uid_or_fail();
+    pm_guard_message($uid);
     $reax = pm_react((int) ($_POST['message_id'] ?? 0), $uid, $_POST['emoji'] ?? '');
     pm_json(['ok' => true, 'reactions' => $reax]);
 }
@@ -551,6 +564,7 @@ function reactAction()
 function starToggleAction()
 {
     $uid = pm_uid_or_fail();
+    pm_guard_message($uid);
     $note = isset($_POST['note']) ? (string) $_POST['note'] : null;
     $res = pm_star_toggle((int) ($_POST['message_id'] ?? 0), $uid, $note);
     pm_json(['ok' => true, 'starred' => $res['starred'], 'note' => $res['note']]);
@@ -598,12 +612,15 @@ function userCardAction()
 function setReminderAction()
 {
     $uid = pm_uid_or_fail();
+    pm_guard_message($uid);
     pm_json(pm_set_reminder($uid, (int) ($_POST['message_id'] ?? 0), $_POST['remind_at'] ?? '', $_POST['note'] ?? ''));
 }
 
 function checklistToggleAction()
 {
     $uid = pm_uid_or_fail();
+    $item = db_fetch_row("SELECT message_id FROM project_checklist_items WHERE id = " . (int) ($_POST['item_id'] ?? 0) . " LIMIT 1");
+    pm_guard_message($uid, (int) ($item['message_id'] ?? 0));
     $ok = pm_checklist_toggle((int) ($_POST['item_id'] ?? 0), $uid, !empty($_POST['done']));
     pm_json(['ok' => $ok]);
 }

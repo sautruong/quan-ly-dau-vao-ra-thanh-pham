@@ -172,7 +172,7 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
         .toast {
             position: fixed; right: 16px; bottom: 16px; background: #333; color: #fff;
             padding: 10px 14px; border-radius: 4px; font-size: 13px; opacity: 0;
-            transform: translateY(8px); transition: opacity .2s, transform .2s; z-index: 9999;
+            transform: translateY(8px); transition: opacity .2s, transform .2s; z-index: 9999; pointer-events: none;
         }
         .toast.show { opacity: 1; transform: translateY(0); }
         .toast.err { background: #b22; }
@@ -635,8 +635,8 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
                     <select id="prm-group" style="display:none;"></select>
                 </div>
 
-                <label class="prm-field"><span>Câu nhắc (để trống dùng mặc định)</span>
-                    <input type="text" id="prm-message" maxlength="480" placeholder="Hôm nay chưa thấy ai nhập sản lượng…">
+                <label class="prm-field"><span>Câu nhắc (để trống dùng câu có sẵn; máy tự ghi thêm sản phẩm thiếu, thừa)</span>
+                    <input type="text" id="prm-message" maxlength="480" placeholder="Danh sách nhập sản lượng không khớp kế hoạch sản xuất hằng ngày.">
                 </label>
             </div>
             <div class="prm-foot">
@@ -647,9 +647,75 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
     </div>
 
     <script>
+    /* Gọi máy chủ và đọc quyền: dùng chung cho bản máy tính (các đoạn dưới) và bản điện thoại (manage_permissions_mobile.js).
+       Máy chủ từ chối thì Promise báo lỗi kèm câu của máy chủ. */
+    window.PM_CORE = (function () {
+        var BASE = <?php echo json_encode($ajax_base); ?>;
+
+        /* Có data thì gửi POST (giá trị là mảng thì gửi thành ten[]), không có thì GET. */
+        function call(action, data, msg) {
+            var opt = { credentials: 'same-origin' };
+            if (data) {
+                opt.method = 'POST';
+                opt.body = new FormData();
+                Object.keys(data).forEach(function (k) {
+                    if (Array.isArray(data[k])) data[k].forEach(function (v) { opt.body.append(k + '[]', v); });
+                    else opt.body.append(k, data[k]);
+                });
+            }
+            return fetch(BASE + action, opt).then(function (r) { return r.json(); }).then(function (res) {
+                if (res && (res.ok || res.changed)) return res;
+                throw new Error((res && res.message) || msg);
+            });
+        }
+
+        /* Quyền của một người viết gọn: { mã màn: mức }, không có mã màn = chưa cấp.
+           mức: 'S' xem và sửa · 'X' chỉ xem, thêm 's' = sửa trong ngày, 'd' = xóa trong ngày · thêm '+' = xem được bảng Database. Ví dụ 'Xsd+'. */
+        function toLevels(lists) {
+            var has = function (k) { var m = {}; (lists[k] || []).forEach(function (id) { m[id] = true; }); return m; };
+            var only = has('view_only_ids'), edit = has('edit_today_ids'), del = has('delete_today_ids'), db = has('check_db_ids'), q = {};
+            (lists.view_ids || []).forEach(function (id) {
+                q[id] = (only[id] ? 'X' + (edit[id] ? 's' : '') + (del[id] ? 'd' : '') : 'S') + (db[id] ? '+' : '');
+            });
+            return q;
+        }
+        function toLists(q) {
+            var pick = function (c) { return Object.keys(q).filter(function (id) { return q[id].indexOf(c) >= 0; }); };
+            return { view_ids: Object.keys(q), view_only_ids: pick('X'), edit_today_ids: pick('s'), delete_today_ids: pick('d'), check_db_ids: pick('+') };
+        }
+        /* Hai máy cùng sửa quyền một người. base = bản lúc bắt đầu sửa, mine = bản đang sửa, theirs = bản máy khác vừa lưu.
+           Trả levels = giữ thay đổi của cả hai (chỗ hai bên cùng đổi thì theo bản đang sửa) và clash = [mã màn hai bên đổi khác nhau]. */
+        function merge(base, mine, theirs) {
+            var q = Object.assign({}, theirs), clash = [];
+            Object.keys(Object.assign({}, base, mine)).forEach(function (id) {
+                if (mine[id] === base[id]) return;
+                if (theirs[id] !== base[id] && theirs[id] !== mine[id]) clash.push(id);
+                if (mine[id]) q[id] = mine[id]; else delete q[id];
+            });
+            return { levels: q, clash: clash };
+        }
+
+        return {
+            toLevels: toLevels, toLists: toLists, merge: merge,
+            overview:     function () { return call('permission_overview', null, 'Chưa lấy được danh sách mới.'); },
+            views:        function (uid) { return call('user_views_get&user_id=' + encodeURIComponent(uid), null, 'Không tải được quyền'); },
+            /* lists = 5 danh sách mã màn, sig = dấu của bản đang sửa. Trả { count, sig }, hoặc { changed, 5 danh sách, sig } nếu máy khác vừa đổi (chưa lưu gì) */
+            save:         function (uid, lists, sig) { return call('user_views_save', Object.assign({ user_id: uid, base: sig }, lists), 'Lưu thất bại'); },
+            appoint:      function (uids, groups, classIds) { return call('deputy_save', { user_ids: uids, groups: groups, class_ids: classIds }, 'Lưu thất bại'); },
+            dismiss:      function (uid) { return call('deputy_remove', { user_id: uid }, 'Gỡ thất bại'); },
+            reminder:     function () { return call('production_reminder_config', null, 'Chưa tải được cài đặt nhắc.'); },
+            saveReminder: function (data) { return call('production_reminder_save', data, 'Lưu thất bại.'); },
+            sendCode:     function (uid) { return call('admin_transfer_send_otp', { new_user_id: uid }, 'Không gửi được mã'); },
+            transfer:     function (code) { return call('admin_transfer_confirm', { otp: code }, 'Mã không đúng'); },
+            /* Câu báo lỗi cho bản máy tính */
+            errorText:    function (err) {
+                return err instanceof TypeError ? 'Lỗi kết nối' : err instanceof SyntaxError ? 'Máy chủ trả lời không đúng. Tải lại trang, có thể đã hết phiên đăng nhập.' : err.message;
+            }
+        };
+    })();
+
     /* Nhắc nhở nhập sản lượng — độc lập với phần phân quyền phía trên, nên đóng gói riêng. */
     (function () {
-        var AJAX = '<?php echo $ajax_base; ?>';
         var mask = document.getElementById('prm-mask');
         var open = document.getElementById('btn-prm-setting');
         if (!mask || !open) return;   /* view "Nhập sản lượng sản xuất" không có trong danh mục */
@@ -696,10 +762,8 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
 
         var loaded = false;
         function load() {
-            fetch(AJAX + 'production_reminder_config', { credentials: 'same-origin' })
-                .then(function (r) { return r.json(); })
+            window.PM_CORE.reminder()
                 .then(function (res) {
-                    if (!res || !res.ok) return;
                     var c = res.config;
                     elState.textContent = res.has_today
                         ? ' Hôm nay ĐÃ có dữ liệu sản lượng.'
@@ -723,7 +787,8 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
                     }
                     loaded = true;
                     applyRtype(); applyChat();
-                });
+                })
+                .catch(function (err) { elMsg.textContent = window.PM_CORE.errorText(err); });
         }
 
         open.addEventListener('click', function () { mask.style.display = 'flex'; load(); });
@@ -732,26 +797,24 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
 
         elSave.addEventListener('click', function () {
             var uids = Array.prototype.slice.call(elUsers.selectedOptions || []).map(function (o) { return Number(o.value); });
-            var fd = new FormData();
-            fd.append('is_active',   elActive.checked ? 1 : '');
-            fd.append('remind_time', elTime.value);
-            fd.append('skip_sunday', elSunday.checked ? 1 : '');
-            fd.append('notify_bell', elBell.checked ? 1 : '');
-            fd.append('notify_chat', elChat.checked ? 1 : '');
-            fd.append('chat_recipient_type', rtype());
-            fd.append('chat_recipient_user_ids', JSON.stringify(uids));
-            fd.append('chat_recipient_conversation_id', elGroup.value || 0);
-            fd.append('message', elMsgIn.value || '');
-
             elSave.disabled = true; elMsg.textContent = 'Đang lưu...';
-            fetch(AJAX + 'production_reminder_save', { method: 'POST', body: fd, credentials: 'same-origin' })
-                .then(function (r) { return r.json(); })
-                .then(function (res) {
-                    elSave.disabled = false;
-                    elMsg.textContent = (res && res.ok) ? 'Đã lưu.' : ((res && res.message) || 'Lưu thất bại.');
-                    if (res && res.ok) setTimeout(function () { elMsg.textContent = ''; }, 2500);
+            window.PM_CORE.saveReminder({
+                is_active:   elActive.checked ? 1 : '',
+                remind_time: elTime.value,
+                skip_sunday: elSunday.checked ? 1 : '',
+                notify_bell: elBell.checked ? 1 : '',
+                notify_chat: elChat.checked ? 1 : '',
+                chat_recipient_type: rtype(),
+                chat_recipient_user_ids: JSON.stringify(uids),
+                chat_recipient_conversation_id: elGroup.value || 0,
+                message: elMsgIn.value || ''
+            })
+                .then(function () {
+                    elMsg.textContent = 'Đã lưu.';
+                    setTimeout(function () { elMsg.textContent = ''; }, 2500);
                 })
-                .catch(function () { elSave.disabled = false; elMsg.textContent = 'Lỗi mạng.'; });
+                .catch(function (err) { elMsg.textContent = window.PM_CORE.errorText(err); })
+                .then(function () { elSave.disabled = false; });
         });
     })();
     </script>
@@ -788,6 +851,7 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
         window.PERM_ME_IS_DEPUTY = <?php echo $is_admin ? 'false' : 'true'; ?>;
 
         // Combobox: gõ keyword -> xổ danh sách; ↑/↓ chọn; Enter chốt; click chọn.
+        // cfg.canChoose(món) trả false thì giữ nguyên món đang chọn.
         window.makeCombo = function (cfg) {
             var root  = document.getElementById(cfg.rootId);
             var input = document.getElementById(cfg.inputId);
@@ -795,6 +859,7 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
             var tagsEl = cfg.tagsId ? document.getElementById(cfg.tagsId) : null;
             var items = cfg.items || [];
             var selected = {};               // multi: id -> item
+            var current = null;              // chọn một: món đang chọn
             var filtered = [], activeIdx = -1;
             function label(it) { return it.name + ' (' + it.username + ')'; }
             function render(kw) {
@@ -826,6 +891,8 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
                     selected[it.id] = it; input.value = ''; renderTags(); render(''); input.focus();
                     if (cfg.onChange) cfg.onChange(selectedIds());
                 } else {
+                    if (cfg.canChoose && !cfg.canChoose(it)) { input.value = current ? label(current) : ''; close(); return; }
+                    current = it;
                     if (cfg.hidden) cfg.hidden.value = it.id;
                     input.value = label(it); close();
                     if (cfg.onSelect) cfg.onSelect(it);
@@ -857,7 +924,7 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
             return {
                 selectedIds: selectedIds,
                 clearTags: function () { selected = {}; renderTags(); render(''); },
-                reset: function () { selected = {}; if (cfg.hidden) cfg.hidden.value = ''; input.value = ''; renderTags(); }
+                reset: function () { selected = {}; current = null; if (cfg.hidden) cfg.hidden.value = ''; input.value = ''; renderTags(); }
             };
         };
     })();
@@ -865,7 +932,7 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
 
     <script>
     (function () {
-        var AJAX_BASE   = <?php echo json_encode($ajax_base); ?>;
+        var C           = window.PM_CORE;
         var userSelect  = document.getElementById('userSelect');
         var btnSave     = document.getElementById('btnSave');
         var permArea    = document.getElementById('permArea');
@@ -886,7 +953,7 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
             t.classList.toggle('err', !!isErr);
             t.classList.add('show');
             clearTimeout(t._timer);
-            t._timer = setTimeout(function () { t.classList.remove('show'); }, 1900);
+            t._timer = setTimeout(function () { t.classList.remove('show'); }, Math.max(1900, msg.length * 60));
         }
 
         function setAllChecks(on) {
@@ -957,14 +1024,14 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
             });
         }
 
-        var currentUid = 0, baseline = {}, dirty = false, syncable = false;
-        var visibleIds = {};
-        viewChecks.forEach(function (c) { visibleIds[c.value] = true; });
+        var currentUid = 0, dirty = false, syncable = false;
+        var base = {}, sig = '', turn = 0;      // quyền và dấu của bản vừa tải hoặc vừa lưu · turn: tăng mỗi lần tải, lưu, để bỏ câu trả lời cũ về trễ
 
         groupChecks.forEach(function (gc) {
             gc.addEventListener('change', function () {
                 var body = gc.closest('.group-card').querySelectorAll('.view-check');
                 body.forEach(function (c) { c.checked = gc.checked; });
+                syncViewOnlyAvailability();
                 dirty = true;
             });
         });
@@ -974,8 +1041,8 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
         viewOnlyChecks.forEach(function (c) {
             c.addEventListener('change', function () { dirty = true; });
         });
-        /* Tick/bỏ "Sửa trong ngày" / "Xóa trong ngày" cũng là chỉnh dở: không để vòng đồng bộ 5 giây nạp đè lên. */
-        editTodayChecks.concat(deleteTodayChecks).forEach(function (c) {
+        /* Tick/bỏ "Sửa trong ngày" / "Xóa trong ngày" / "Database" cũng là chỉnh dở: không để vòng đồng bộ 5 giây nạp đè lên. */
+        editTodayChecks.concat(deleteTodayChecks, checkDbChecks).forEach(function (c) {
             c.addEventListener('change', function () { dirty = true; });
         });
         syncViewOnlyAvailability();
@@ -987,34 +1054,37 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
             adminOnlyCard.style.display = isDep ? '' : 'none';
         }
 
-        function applyViewIds(ids, viewOnlyIds, editTodayIds, checkDbIds, deleteTodayIds) {
-            var set = {};
-            (ids || []).forEach(function (id) { set[String(id)] = true; });
-            viewChecks.forEach(function (c) { c.checked = !!set[c.value]; });
-            var voSet = {};
-            (viewOnlyIds || []).forEach(function (id) { voSet[String(id)] = true; });
-            viewOnlyChecks.forEach(function (c) { c.checked = !!voSet[c.dataset.view]; });
-            var etSet = {};
-            (editTodayIds || []).forEach(function (id) { etSet[String(id)] = true; });
-            editTodayChecks.forEach(function (c) { c.checked = !!etSet[c.dataset.view]; });
-            var dtSet = {};
-            (deleteTodayIds || []).forEach(function (id) { dtSet[String(id)] = true; });
-            deleteTodayChecks.forEach(function (c) { c.checked = !!dtSet[c.dataset.view]; });
-            var cdSet = {};
-            (checkDbIds || []).forEach(function (id) { cdSet[String(id)] = true; });
-            checkDbChecks.forEach(function (c) { c.checked = !!cdSet[c.dataset.view]; });
+        /* Tích các ô theo 5 danh sách mã màn. */
+        function show(l) {
+            var tick = function (checks, ids, id) {
+                var m = {};
+                (ids || []).forEach(function (x) { m[x] = true; });
+                checks.forEach(function (c) { c.checked = !!m[id(c)]; });
+            };
+            var ofView = function (c) { return c.dataset.view; };
+            tick(viewChecks, l.view_ids, function (c) { return c.value; });
+            tick(viewOnlyChecks, l.view_only_ids, ofView);
+            tick(editTodayChecks, l.edit_today_ids, ofView);
+            tick(deleteTodayChecks, l.delete_today_ids, ofView);
+            tick(checkDbChecks, l.check_db_ids, ofView);
             syncGroupChecks();
             syncViewOnlyAvailability();
-            baseline = checkedSet(); dirty = false;   // chỉ so theo các view hiển thị (phạm vi)
         }
-        function checkedSet() {
-            var s = {}; viewChecks.forEach(function (c) { if (c.checked) s[c.value] = true; }); return s;
+        /* 5 danh sách mã màn theo các ô đang tích (admin phó: chỉ gồm các màn trong phạm vi, vì trang chỉ bày các màn đó). */
+        function lists() {
+            var on = function (checks, id) { return checks.filter(function (c) { return c.checked && !c.disabled; }).map(id); };
+            var ofView = function (c) { return c.dataset.view; };
+            return {
+                view_ids: on(viewChecks, function (c) { return c.value; }),
+                view_only_ids: on(viewOnlyChecks, ofView), edit_today_ids: on(editTodayChecks, ofView),
+                delete_today_ids: on(deleteTodayChecks, ofView), check_db_ids: on(checkDbChecks, ofView)
+            };
         }
-        function setsDiffer(a, b) {
-            var ka = Object.keys(a), kb = Object.keys(b);
-            if (ka.length !== kb.length) return true;
-            for (var i = 0; i < ka.length; i++) { if (!b[ka[i]]) return true; }
-            return false;
+        /* Bày bản quyền vừa lấy từ máy chủ, coi như chưa sửa gì. */
+        function loadState(res) {
+            turn++;
+            show(res);
+            base = C.toLevels(lists()); sig = res.sig; dirty = false;
         }
         function lockAll(tagText) {
             setAllChecks(true);
@@ -1030,85 +1100,82 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
             uid = parseInt(uid, 10) || 0;
             currentUid = uid; dirty = false; syncable = false;
             toggleAdminCard(uid);
+            // Khóa tới khi quyền của người này tải xong: mạng chậm mà bấm Lưu thì quyền của người trước ghi sang người này.
+            permArea.classList.add('disabled-area');
+            btnSave.disabled = true;
+            setAllChecks(false);
             if (!uid) {
-                permArea.classList.add('disabled-area');
-                btnSave.disabled = true;
                 roleTag.style.display = 'none';
-                setAllChecks(false);
-                return;
-            }
-            // Admin phó KHÔNG tự phân quyền cho chính mình: xem toàn quyền (khóa) như admin chọn chính mình.
-            if (uid === window.PERM_ME_ID && window.PERM_ME_IS_DEPUTY) {
-                lockAll('ADMIN PHÓ — toàn quyền trong phạm vi');
                 return;
             }
             if (role === 'admin') {
                 lockAll('ADMIN — toàn quyền');
                 return;
             }
+            // Admin phó KHÔNG tự phân quyền cho chính mình: thấy đúng quyền đang có, không sửa được.
+            var readOnly = uid === window.PERM_ME_ID && window.PERM_ME_IS_DEPUTY;
             roleTag.style.display = '';
-            roleTag.textContent = 'Người dùng';
+            roleTag.textContent = readOnly ? 'Tài khoản của bạn — chỉ xem' : 'Người dùng';
             roleTag.classList.remove('admin');
 
-            fetch(AJAX_BASE + 'user_views_get&user_id=' + encodeURIComponent(uid), { credentials: 'same-origin' })
-                .then(function (r) { return r.json(); })
+            C.views(uid)
                 .then(function (res) {
-                    if (!res || !res.ok) { showToast((res && res.message) || 'Không tải được quyền', true); return; }
-                    applyViewIds(res.view_ids || [], res.view_only_ids || [], res.edit_today_ids || [], res.check_db_ids || [], res.delete_today_ids || []);
+                    if (uid !== currentUid) return;          // vừa chọn sang người khác
+                    loadState(res);
+                    if (readOnly) return;
                     permArea.classList.remove('disabled-area');
                     btnSave.disabled = false;
                     syncable = true;
                 })
-                .catch(function () { showToast('Lỗi kết nối', true); });
+                .catch(function (err) { if (uid === currentUid) showToast(C.errorText(err), true); });
         }
 
         // Combobox tìm-kiếm tài khoản (thay select).
         window.makeCombo({
             rootId: 'userCombo', inputId: 'userComboInput', listId: 'userComboList',
             items: window.PERM_USERS, hidden: userSelect,
+            canChoose: function (it) {
+                return !dirty || window.confirm('Chỗ vừa đổi cho người đang chọn chưa lưu.\nBỏ và chuyển sang ' + it.name + '?');
+            },
             onSelect: function (it) { loadUser(it.id, it.role); }
         });
+        window.addEventListener('beforeunload', function (e) { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
 
         btnSave.addEventListener('click', function () {
-            var uid = userSelect.value;
+            var uid = currentUid, sent = lists();
             if (!uid) { showToast('Chưa chọn tài khoản', true); return; }
-            var fd = new FormData();
-            fd.append('user_id', uid);
-            viewChecks.forEach(function (c) { if (c.checked) fd.append('view_ids[]', c.value); });
-            viewOnlyChecks.forEach(function (c) { if (c.checked && !c.disabled) fd.append('view_only_ids[]', c.dataset.view); });
-            editTodayChecks.forEach(function (c) { if (c.checked && !c.disabled) fd.append('edit_today_ids[]', c.dataset.view); });
-            deleteTodayChecks.forEach(function (c) { if (c.checked && !c.disabled) fd.append('delete_today_ids[]', c.dataset.view); });
-            checkDbChecks.forEach(function (c) { if (c.checked && !c.disabled) fd.append('check_db_ids[]', c.dataset.view); });
-
             btnSave.disabled = true;
-            fetch(AJAX_BASE + 'user_views_save', { method: 'POST', body: fd, credentials: 'same-origin' })
-                .then(function (r) { return r.json(); })
+            dirty = false;                                       // đang lưu mà tích thêm thì lại thành chỉnh dở
+            C.save(uid, sent, sig)
                 .then(function (res) {
-                    btnSave.disabled = false;
-                    if (res && res.ok) {
-                        baseline = checkedSet(); dirty = false;
-                        showToast('Đã lưu (' + (res.count || 0) + ' chức năng)');
-                    } else {
-                        showToast((res && res.message) || 'Lưu thất bại', true);
+                    if (uid !== currentUid) return;
+                    turn++;
+                    if (res.changed) {
+                        // Máy khác vừa đổi quyền người này: chưa lưu gì, gộp hai bên lên màn hình cho người dùng xem lại
+                        var before = base, mine = C.toLevels(lists());
+                        loadState(res);
+                        show(C.toLists(C.merge(before, mine, base).levels));
+                        dirty = true;
+                        showToast('CHƯA lưu: máy khác vừa đổi quyền của người này. Đã gộp với chỗ bạn đang chọn, xem lại rồi bấm Lưu.', true);
+                        return;
                     }
+                    base = C.toLevels(sent); sig = res.sig;
+                    showToast('Đã lưu (' + (res.count || 0) + ' chức năng)');
                 })
-                .catch(function () { btnSave.disabled = false; showToast('Lỗi kết nối', true); });
+                .catch(function (err) { if (uid === currentUid) { dirty = true; showToast(C.errorText(err), true); } })
+                .then(function () { if (uid === currentUid) btnSave.disabled = false; });
         });
 
         // Đồng bộ real-time: nếu người khác (admin trưởng <-> admin phó) đổi quyền user đang xem
         // mà bạn CHƯA chỉnh dở -> tự cập nhật checkbox (không đè khi đang chỉnh).
         setInterval(function () {
-            if (!syncable || !currentUid || dirty) return;
-            fetch(AJAX_BASE + 'user_views_get&user_id=' + currentUid, { credentials: 'same-origin' })
-                .then(function (r) { return r.json(); })
+            if (!syncable || dirty || btnSave.disabled) return;
+            var uid = currentUid, t = turn;
+            C.views(uid)
                 .then(function (res) {
-                    if (!res || !res.ok || dirty) return;
-                    var remote = {};
-                    (res.view_ids || []).forEach(function (id) { if (visibleIds[String(id)]) remote[String(id)] = true; });
-                    if (setsDiffer(remote, baseline)) {
-                        applyViewIds(res.view_ids || [], res.view_only_ids || [], res.edit_today_ids || [], res.check_db_ids || [], res.delete_today_ids || []);
-                        showToast('Đã đồng bộ thay đổi phân quyền từ người khác');
-                    }
+                    if (uid !== currentUid || t !== turn || dirty || res.sig === sig) return;
+                    loadState(res);
+                    showToast('Đã đồng bộ thay đổi phân quyền từ người khác');
                 })
                 .catch(function () {});
         }, 5000);
@@ -1118,7 +1185,7 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
     <!-- ===== Chuyển quyền admin: gửi OTP -> modal 6 ô -> xác nhận ===== -->
     <script>
     (function () {
-        var AJAX_BASE      = <?php echo json_encode($ajax_base); ?>;
+        var C              = window.PM_CORE;
         var newAdminSelect = document.getElementById('newAdminSelect');
         var btnSendOtp     = document.getElementById('btnSendOtp');
         var modal          = document.getElementById('transferModal');
@@ -1193,28 +1260,20 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
             var id = newAdminSelect.value;
             if (!id) { showToast('Chưa chọn admin mới', true); return; }
             (isResend ? btnResend : btnSendOtp).disabled = true;
-            var fd = new FormData();
-            fd.append('new_user_id', id);
-            fetch(AJAX_BASE + 'admin_transfer_send_otp', { method: 'POST', body: fd, credentials: 'same-origin' })
-                .then(function (r) { return r.json(); })
+            C.sendCode(id)
                 .then(function (res) {
-                    if (res && res.ok) {
-                        if (!isResend) {
-                            openModal(res.masked);
-                        } else {
-                            boxes.forEach(function (b) { b.value = ''; });
-                            lockBoxes(false); boxes[0].focus();
-                            setMsg('Đã gửi lại mã.', false);
-                        }
-                        startCountdown(res.expires_in || 60);
+                    if (!isResend) {
+                        openModal(res.masked);
                     } else {
-                        (isResend ? btnResend : btnSendOtp).disabled = false;
-                        showToast((res && res.message) || 'Không gửi được mã', true);
+                        boxes.forEach(function (b) { b.value = ''; });
+                        lockBoxes(false); boxes[0].focus();
+                        setMsg('Đã gửi lại mã.', false);
                     }
+                    startCountdown(res.expires_in || 60);
                 })
-                .catch(function () {
+                .catch(function (err) {
                     (isResend ? btnResend : btnSendOtp).disabled = false;
-                    showToast('Lỗi kết nối', true);
+                    showToast(C.errorText(err), true);
                 });
         }
 
@@ -1224,29 +1283,25 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
             if (code.length !== 6) { setMsg('Vui lòng nhập đủ 6 ký tự', true); return; }
             verifying = true;
             setMsg('Đang xác nhận...', false);
-            var fd = new FormData();
-            fd.append('otp', code);
-            fetch(AJAX_BASE + 'admin_transfer_confirm', { method: 'POST', body: fd, credentials: 'same-origin' })
-                .then(function (r) { return r.json(); })
+            C.transfer(code)
                 .then(function (res) {
-                    verifying = false;
-                    if (res && res.ok) {
-                        if (timer) { clearInterval(timer); timer = null; }
-                        var extra = (res.email_sent === false)
-                            ? ' (email báo admin mới gửi chưa thành công — đã đẩy thông báo trong app)'
-                            : ' Đã email + đẩy thông báo cho admin mới.';
-                        setMsg('Chuyển quyền thành công!' + extra + ' Đang chuyển hướng...', false);
-                        lockBoxes(true);
-                        setTimeout(function () {
-                            window.location.href = res.redirect || '?mod=home&controllers=index&action=index';
-                        }, 1200);
-                    } else {
-                        setMsg((res && res.message) || 'Mã không đúng', true);
-                        boxes.forEach(function (b) { b.value = ''; });
-                        boxes[0].focus();
-                    }
+                    if (timer) { clearInterval(timer); timer = null; }
+                    var extra = (res.email_sent === false)
+                        ? ' (email báo admin mới gửi chưa thành công — đã đẩy thông báo trong app)'
+                        : ' Đã email + đẩy thông báo cho admin mới.';
+                    setMsg('Chuyển quyền thành công!' + extra + ' Đang chuyển hướng...', false);
+                    lockBoxes(true);
+                    setTimeout(function () {
+                        window.location.href = res.redirect || '?mod=home&controllers=index&action=index';
+                    }, 1200);
                 })
-                .catch(function () { verifying = false; setMsg('Lỗi kết nối, vui lòng thử lại', true); });
+                .catch(function (err) {
+                    setMsg(C.errorText(err), true);
+                    if (err instanceof TypeError) return;        // mất mạng: giữ mã đã gõ để bấm lại
+                    boxes.forEach(function (b) { b.value = ''; });
+                    boxes[0].focus();
+                })
+                .then(function () { verifying = false; });
         }
 
         /* 6 ô: tự nhảy ô, dán mã, tự xác nhận khi đủ 6 */
@@ -1279,7 +1334,7 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
     <!-- ===== Tabs + Bổ nhiệm admin phó (chỉ admin trưởng) ===== -->
     <script>
     (function () {
-        var AJAX_BASE = <?php echo json_encode($ajax_base); ?>;
+        var C = window.PM_CORE;
 
         /* Chuyển tab trong tc-head */
         var tabs  = Array.prototype.slice.call(document.querySelectorAll('.tc-tab'));
@@ -1345,16 +1400,9 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
             if (!groups.length) { showToast('Chọn ít nhất 1 module', true); return; }
             if (!classes.length) { showToast('Chọn ít nhất 1 nhóm user', true); return; }
 
-            var fd = new FormData();
-            ids.forEach(function (id) { fd.append('user_ids[]', id); });
-            groups.forEach(function (g) { fd.append('groups[]', g); });
-            classes.forEach(function (c) { fd.append('class_ids[]', c); });
             btnSaveDep.disabled = true;
-            fetch(AJAX_BASE + 'deputy_save', { method: 'POST', body: fd, credentials: 'same-origin' })
-                .then(function (r) { return r.json(); })
+            C.appoint(ids, groups, classes)
                 .then(function (res) {
-                    btnSaveDep.disabled = false;
-                    if (!res || !res.ok) { showToast((res && res.message) || 'Lưu thất bại', true); return; }
                     (res.results || []).forEach(function (r) {
                         var uid = r.user_id, st = r.status || 'pending';
                         var label = nameById[uid] || ('#' + uid);
@@ -1375,7 +1423,8 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
                     depCombo.reset();
                     showToast('Đã gửi lời mời bổ nhiệm admin phó');
                 })
-                .catch(function () { btnSaveDep.disabled = false; showToast('Lỗi kết nối', true); });
+                .catch(function (err) { showToast(C.errorText(err), true); })
+                .then(function () { btnSaveDep.disabled = false; });
         });
 
         depList.addEventListener('click', function (e) {
@@ -1384,21 +1433,23 @@ $cur_admin_uname = (string) ($current_admin['username'] ?? '');
             var chip = btn.closest('.dep-chip');
             var uid = chip.getAttribute('data-deputy-id');
             if (!window.confirm('Gỡ bổ nhiệm admin phó của tài khoản này?')) return;
-            var fd = new FormData();
-            fd.append('user_id', uid);
-            fetch(AJAX_BASE + 'deputy_remove', { method: 'POST', body: fd, credentials: 'same-origin' })
-                .then(function (r) { return r.json(); })
-                .then(function (res) {
-                    if (res && res.ok) { chip.remove(); showToast('Đã gỡ admin phó'); }
-                    else showToast((res && res.message) || 'Gỡ thất bại', true);
-                })
-                .catch(function () { showToast('Lỗi kết nối', true); });
+            C.dismiss(uid)
+                .then(function () { chip.remove(); showToast('Đã gỡ admin phó'); })
+                .catch(function (err) { showToast(C.errorText(err), true); });
         });
     })();
     </script>
 
     <!-- App shell JS: bật chuông / việc cần làm / menu user trên header + poll trạng thái. -->
     <script src="<?php echo asset_ver('public/js/shared/app_shell.js'); ?>"></script>
+    <?php /* Bản điện thoại: khung dùng chung + màn này. Trên máy tính không hiện gì. */ ?>
+    <script>
+        window.PM_CONFIG = <?php echo json_encode(admin_permission_mobile_data(compact('users', 'groups', 'current_admin', 'is_admin', 'classifications', 'deputies',
+            'view_only_capable_ids', 'edit_today_capable_ids', 'delete_today_capable_ids')), JSON_UNESCAPED_UNICODE); ?>;
+    </script>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_app.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/admin_factory/catalog_mobile.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/admin_factory/manage_permissions_mobile.js'); ?>"></script>
 </body>
 
 </html>

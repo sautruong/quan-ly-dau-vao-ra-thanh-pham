@@ -45,6 +45,8 @@ function plan_for_staffAction()
     $req_date = phs_norm_date($_GET['plan_date'] ?? '');
     $pf_hist  = null;
     $pf_fx_remind = [];   // SP có công thức chưa duyệt cần nhắc admin (chỉ sau "XUẤT KH")
+    $pf_formula = [];     // (điện thoại, admin) product_id => ['image' => có hình công thức, 'approved' => đã duyệt]
+    $pf_unsent = false;   // (điện thoại, admin) còn chỗ sửa mà nhân viên chưa nhận chuông
     if ($req_date !== '' && $req_date !== $live_date) {
         $snap = phs_get($req_date);
         $pf_hist = [
@@ -87,6 +89,13 @@ function plan_for_staffAction()
                 $pf_fx_remind = fmi_pending_review($plan_date, $plans);
             }
         }
+
+        if ($pf_is_admin) {
+            foreach ($plans as $p) {
+                $pf_formula[(int) $p['product_id']] = pfs_formula_state($p['product_id'], $p['quantity'], $formula_approved);
+            }
+            $pf_unsent = !empty($plans) && phs_has_unsent_edit($live_date);
+        }
     }
 
     $data = [
@@ -98,6 +107,8 @@ function plan_for_staffAction()
         'formula_approved' => $formula_approved,
         'pf_hist'          => $pf_hist,       // null = trang hiện hành; mảng = đang xem lịch sử
         'pf_live_date'     => $live_date,
+        'pf_formula'       => $pf_formula,
+        'pf_unsent'        => $pf_unsent,
     ];
     load_view('plan_for_staff', $data);
 }
@@ -150,7 +161,68 @@ function long_term_production_planAction()
         'completed'     => ltp_get_completed($from), // < ngày bắt đầu board
         'backup_items'  => ltp_get_backup_items(),
         'backup_ttl'    => ltp_backup_ttl_get(),
+        'phone'         => ltp_phone_data(),
     ]);
+}
+
+/** Số liệu của bản điện thoại: nhúng sẵn trong trang; lệnh nào gửi kèm state=1 thì câu trả lời cũng mang bản mới nhất. */
+function ltp_phone_data()
+{
+    $user = permission_current_user();
+    $view = permission_find_view('production_staff', 'production_staff', 'plan_for_staff');
+    return ltp_phone_state() + [
+        // Nút "Xuất kế hoạch" và lối sang Kế hoạch hằng ngày: đúng điều kiện của export_plan_by_date và của trang đó.
+        'canExport' => permission_user_can_edit('production_staff', 'production_staff', 'plan_for_staff'),
+        'canOpen'   => !$view || permission_is_admin($user) || permission_user_has_view($user['id'] ?? 0, $view['id']),
+        'isAdmin'   => permission_is_admin($user),
+    ];
+}
+
+/** Trả lời một lệnh của màn này rồi dừng. */
+function ltp_reply(array $res)
+{
+    header('Content-Type: application/json; charset=utf-8');
+    if (!empty($_POST['state'])) $res['data'] = ltp_phone_data();
+    echo json_encode($res, JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+/* ----- Chỉ bản điện thoại gọi. Phải được cấp màn này: khai trong helper/permission_writes.php ----- */
+
+/** Lấy lại số mới. POST: state=1 */
+function ltp_dataAction()
+{
+    ltp_reply(['ok' => true]);
+}
+
+/** Mọi sản phẩm, nguyên vật liệu kèm tồn: để tìm không dấu ngay trên máy. */
+function ltp_catalogAction()
+{
+    ltp_reply(['ok' => true] + ltp_phone_catalog());
+}
+
+/** Các ngày đã cất vào "Đã hoàn thành", mới trước. */
+function ltp_completedAction()
+{
+    ltp_reply(['ok' => true, 'days' => array_map(static fn($d) => [
+        'date'  => $d['date'],
+        'items' => array_map(static fn($r) => ['name' => (string) $r['product_name'] ?: '#' . $r['product_id'], 'unit' => (string) $r['unit'], 'qty' => (float) $r['quantity']], $d['items']),
+        'tasks' => array_column($d['tasks'], 'content'),
+    ], ltp_get_completed(ltp_board_start())['days'])]);
+}
+
+/** Thêm nhiều món một lần. POST: plan_date (để trống = dự phòng), items (JSON [{product_id, quantity}]) */
+function ltp_add_productsAction()
+{
+    $items = json_decode((string) ($_POST['items'] ?? ''), true);
+    ltp_reply(ltp_add_products((string) ($_POST['plan_date'] ?? ''), is_array($items) ? array_filter($items, 'is_array') : []));
+}
+
+/** Chuyển nhiều món, việc khác sang ngày khác. POST: from, to (để trống = dự phòng), products, tasks (mã dòng, cách nhau dấu phẩy) */
+function ltp_move_itemsAction()
+{
+    $ids = static fn($key) => array_filter(array_map('intval', explode(',', (string) ($_POST[$key] ?? ''))));
+    ltp_reply(ltp_move_items($_POST['from'] ?? '', (string) ($_POST['to'] ?? ''), $ids('products'), $ids('tasks')));
 }
 
 /* ----- Kế hoạch sản xuất DỰ PHÒNG (AJAX) ----- */
@@ -158,11 +230,10 @@ function long_term_production_planAction()
 /** Thêm 1 sản phẩm dự phòng. POST: product_id, quantity */
 function ltp_backup_addAction()
 {
-    header('Content-Type: application/json; charset=utf-8');
     $id = ltp_backup_add($_POST['product_id'] ?? 0, $_POST['quantity'] ?? 0);
-    if ($id <= 0) { echo json_encode(['ok' => false, 'message' => 'Dữ liệu không hợp lệ.']); exit; }
+    if ($id <= 0) ltp_reply(['ok' => false, 'message' => 'Dữ liệu không hợp lệ.']);
     $row = ltp_backup_row($id);
-    echo json_encode([
+    ltp_reply([
         'ok'   => true,
         'item' => [
             'id'           => $id,
@@ -172,93 +243,78 @@ function ltp_backup_addAction()
             'quantity'     => (float) ($row['quantity'] ?? 0),
             'created_at'   => $row['created_at'] ?? '',
         ],
-    ], JSON_UNESCAPED_UNICODE);
-    exit;
+    ]);
 }
 
 /** Sửa 1 dòng dự phòng. POST: id, quantity, product_id? */
 function ltp_backup_updateAction()
 {
-    header('Content-Type: application/json; charset=utf-8');
-    $ok = ltp_backup_update($_POST['id'] ?? 0, $_POST['quantity'] ?? 0, $_POST['product_id'] ?? 0);
-    echo json_encode(['ok' => $ok]);
-    exit;
+    ltp_reply(['ok' => ltp_backup_update($_POST['id'] ?? 0, $_POST['quantity'] ?? 0, $_POST['product_id'] ?? 0)]);
 }
 
 /** Sửa ghi chú 1 dòng dự phòng. POST: id, note */
 function ltp_backup_update_noteAction()
 {
-    header('Content-Type: application/json; charset=utf-8');
     $ok = ltp_backup_update_note($_POST['id'] ?? 0, $_POST['note'] ?? '');
-    echo json_encode(['ok' => $ok, 'note' => trim((string) ($_POST['note'] ?? ''))], JSON_UNESCAPED_UNICODE);
-    exit;
+    ltp_reply(['ok' => $ok, 'note' => trim((string) ($_POST['note'] ?? ''))]);
 }
 
 /** Xóa 1 dòng dự phòng. POST: id */
 function ltp_backup_deleteAction()
 {
-    header('Content-Type: application/json; charset=utf-8');
-    $ok = ltp_backup_delete($_POST['id'] ?? 0);
-    echo json_encode(['ok' => $ok]);
-    exit;
+    ltp_reply(['ok' => ltp_backup_delete($_POST['id'] ?? 0)]);
 }
 
 /** Sắp xếp lại danh sách dự phòng. POST: ids (JSON mảng id theo thứ tự mới) */
 function ltp_backup_reorderAction()
 {
-    header('Content-Type: application/json; charset=utf-8');
     $ids = json_decode((string) ($_POST['ids'] ?? '[]'), true);
-    $ok  = ltp_backup_reorder(is_array($ids) ? $ids : []);
-    echo json_encode(['ok' => $ok]);
-    exit;
+    ltp_reply(['ok' => ltp_backup_reorder(is_array($ids) ? $ids : [])]);
 }
 
 /** AJAX: sắp xếp lại "Việc khác" trong cùng 1 ngày (kéo-thả lên/xuống). POST: ids (JSON array) */
 function ltp_task_reorderAction()
 {
-    header('Content-Type: application/json; charset=utf-8');
     $ids = json_decode((string) ($_POST['ids'] ?? '[]'), true);
-    $ok  = ltp_task_reorder(is_array($ids) ? $ids : []);
-    echo json_encode(['ok' => $ok]);
-    exit;
+    ltp_reply(['ok' => ltp_task_reorder(is_array($ids) ? $ids : [])]);
 }
 
-/** Đưa 1 dòng dự phòng lên kế hoạch 1 ngày. POST: id, plan_date */
+/** Đưa 1 dòng dự phòng lên kế hoạch 1 ngày. POST: id, plan_date, merge? (1 = ngày đó đã có món này thì cộng số lượng) */
 function ltp_backup_to_dayAction()
 {
-    header('Content-Type: application/json; charset=utf-8');
-    $item = ltp_backup_to_day($_POST['id'] ?? 0, $_POST['plan_date'] ?? '');
-    if ($item === null) { echo json_encode(['ok' => false, 'message' => 'Không thể chuyển.']); exit; }
-    echo json_encode(['ok' => true, 'item' => $item], JSON_UNESCAPED_UNICODE);
-    exit;
+    $date    = $_POST['plan_date'] ?? '';
+    $merge   = !empty($_POST['merge']);
+    $blocked = $merge ? ltp_day_blocked($date) : '';
+    if ($blocked !== '') ltp_reply(['ok' => false, 'message' => $blocked]);
+    $item = ltp_backup_to_day($_POST['id'] ?? 0, $date, $merge);
+    if ($item === null) ltp_reply(['ok' => false, 'message' => $merge ? 'Món này không còn trong dự phòng. Xem lại ngày đó đã có chưa.' : 'Không thể chuyển.']);
+    ltp_reply(['ok' => true, 'item' => $item]);
 }
 
-/** Đặt thời gian tự xóa dự phòng. POST: ttl (1w|2w|1m) */
+/**
+ * Đặt thời gian tự xóa dự phòng. POST: ttl (1w|2w|1m), confirm?
+ * Thời hạn mới làm một số món quá hạn ngay (lần mở trang sau sẽ xóa): trả tên các món ở `expired`, chưa lưu;
+ * người dùng đồng ý thì gửi lại kèm confirm=1.
+ */
 function ltp_backup_set_ttlAction()
 {
-    header('Content-Type: application/json; charset=utf-8');
-    $ok = ltp_backup_ttl_set($_POST['ttl'] ?? '');
-    echo json_encode(['ok' => $ok]);
-    exit;
+    $expired = empty($_POST['confirm']) ? ltp_backup_expired_names($_POST['ttl'] ?? '') : [];
+    if ($expired) ltp_reply(['ok' => false, 'expired' => $expired]);
+    ltp_reply(['ok' => ltp_backup_ttl_set($_POST['ttl'] ?? '')]);
 }
 
-/** AJAX: TASK 5 — xóa (reset) toàn bộ danh sách "Đã hoàn thành". */
+/** AJAX: TASK 5 — xóa (reset) toàn bộ danh sách "Đã hoàn thành". POST: upto? (ngày mới nhất người bấm đang thấy) */
 function ltp_clear_completedAction()
 {
-    header('Content-Type: application/json; charset=utf-8');
-    $days = ltp_build_plan_window();
-    $from = $days[0]['date'];
-    ltp_clear_completed($from);
-    echo json_encode(['ok' => true]);
-    exit;
+    ltp_clear_completed(ltp_board_start(), $_POST['upto'] ?? '');
+    ltp_reply(['ok' => true]);
 }
 
 /** AJAX: thêm sản phẩm vào 1 ngày. POST: plan_date, product_id, quantity */
 function ltp_add_productAction()
 {
-    header('Content-Type: application/json; charset=utf-8');
     $id = ltp_add_product($_POST['plan_date'] ?? '', $_POST['product_id'] ?? 0, $_POST['quantity'] ?? 0);
-    if ($id <= 0) { echo json_encode(['ok' => false, 'message' => 'Dữ liệu không hợp lệ.']); exit; }
+    if ($id <= 0) ltp_reply(['ok' => false, 'message' => 'Dữ liệu không hợp lệ.']);
 
     $pid = (int) ($_POST['product_id'] ?? 0);
     // TÊN THƯỜNG GỌI, đúng như ô gợi ý và như card sau khi F5 (ltp_get_items_grouped).
@@ -268,7 +324,7 @@ function ltp_add_productAction()
         "SELECT COALESCE(NULLIF(common_product_name, ''), product_name) AS product_name, unit
          FROM products WHERE id = $pid LIMIT 1"
     );
-    echo json_encode([
+    ltp_reply([
         'ok'   => true,
         'item' => [
             'id'           => $id,
@@ -277,98 +333,78 @@ function ltp_add_productAction()
             'unit'         => $p['unit'] ?? '',
             'quantity'     => (float) ($_POST['quantity'] ?? 0),
         ],
-    ], JSON_UNESCAPED_UNICODE);
-    exit;
+    ]);
 }
 
-/** AJAX: thêm việc khác vào 1 ngày. POST: plan_date, content */
+/** AJAX: thêm việc khác vào 1 ngày. POST: plan_date, content, after_id? (điện thoại: xem ltp_add_task) */
 function ltp_add_taskAction()
 {
-    header('Content-Type: application/json; charset=utf-8');
-    $id = ltp_add_task($_POST['plan_date'] ?? '', $_POST['content'] ?? '');
-    if ($id <= 0) { echo json_encode(['ok' => false, 'message' => 'Nội dung không hợp lệ.']); exit; }
-    echo json_encode(['ok' => true, 'task' => ['id' => $id, 'content' => trim((string) ($_POST['content'] ?? ''))]], JSON_UNESCAPED_UNICODE);
-    exit;
+    $id = ltp_add_task($_POST['plan_date'] ?? '', $_POST['content'] ?? '', $_POST['after_id'] ?? null);
+    if ($id <= 0) ltp_reply(['ok' => false, 'message' => 'Nội dung không hợp lệ.']);
+    ltp_reply(['ok' => true, 'task' => ['id' => $id, 'content' => trim((string) ($_POST['content'] ?? ''))]]);
 }
 
-/** AJAX: sửa số lượng 1 sản phẩm. POST: id, quantity */
+/** AJAX: sửa số lượng (và đổi sản phẩm nếu có product_id) của 1 dòng. POST: id, quantity, product_id? */
 function ltp_update_productAction()
 {
-    header('Content-Type: application/json; charset=utf-8');
-    $ok = ltp_update_product($_POST['id'] ?? 0, $_POST['quantity'] ?? 0);
-    echo json_encode(['ok' => $ok]);
-    exit;
+    ltp_reply(['ok' => ltp_update_product($_POST['id'] ?? 0, $_POST['quantity'] ?? 0, $_POST['product_id'] ?? 0)]);
 }
 
 /** AJAX: sửa nội dung 1 việc khác. POST: id, content */
 function ltp_update_taskAction()
 {
-    header('Content-Type: application/json; charset=utf-8');
-    $ok = ltp_update_task($_POST['id'] ?? 0, $_POST['content'] ?? '');
-    if (!$ok) { echo json_encode(['ok' => false, 'message' => 'Nội dung không hợp lệ.']); exit; }
-    echo json_encode(['ok' => true, 'content' => trim((string) ($_POST['content'] ?? ''))], JSON_UNESCAPED_UNICODE);
-    exit;
+    if (!ltp_update_task($_POST['id'] ?? 0, $_POST['content'] ?? '')) ltp_reply(['ok' => false, 'message' => 'Nội dung không hợp lệ.']);
+    ltp_reply(['ok' => true, 'content' => trim((string) ($_POST['content'] ?? ''))]);
 }
 
 /** AJAX: xóa 1 sản phẩm/việc khác. POST: type (product|task), id */
 function ltp_deleteAction()
 {
-    header('Content-Type: application/json; charset=utf-8');
-    $ok = ltp_delete((string) ($_POST['type'] ?? ''), $_POST['id'] ?? 0);
-    echo json_encode(['ok' => $ok]);
-    exit;
+    ltp_reply(['ok' => ltp_delete((string) ($_POST['type'] ?? ''), $_POST['id'] ?? 0)]);
 }
 
 /** AJAX: thêm 1 ngày vào cuối board (lưu lại, không giới hạn số thẻ). */
 function ltp_add_dayAction()
 {
-    header('Content-Type: application/json; charset=utf-8');
     $date = ltp_add_day();
-    echo json_encode([
+    ltp_reply([
         'ok'      => true,
         'date'    => $date,
         'weekday' => ltp_weekday_vi($date),
         'display' => date('j/n/Y', strtotime($date)),
         'sunday'  => ((int) date('N', strtotime($date)) === 7),
-    ], JSON_UNESCAPED_UNICODE);
-    exit;
+    ]);
 }
 
 /** AJAX: chuyển 1 dòng sang ngày khác (kéo-thả). POST: type (product|task), id, plan_date */
 function ltp_move_itemAction()
 {
-    header('Content-Type: application/json; charset=utf-8');
-    $ok = ltp_move_item((string) ($_POST['type'] ?? ''), $_POST['id'] ?? 0, $_POST['plan_date'] ?? '');
-    echo json_encode(['ok' => $ok]);
-    exit;
+    ltp_reply(['ok' => ltp_move_item((string) ($_POST['type'] ?? ''), $_POST['id'] ?? 0, $_POST['plan_date'] ?? '')]);
 }
 
 /** AJAX: thêm 1 ngày vào ĐẦU board (lùi điểm bắt đầu 1 ngày). */
 function ltp_add_day_firstAction()
 {
-    header('Content-Type: application/json; charset=utf-8');
-    $date = ltp_add_day_start();
-    echo json_encode(['ok' => true, 'date' => $date], JSON_UNESCAPED_UNICODE);
-    exit;
+    ltp_reply(['ok' => true, 'date' => ltp_add_day_start()]);
 }
 
-/** AJAX: xóa ngày. Card đầu/cuối -> xóa hẳn (mode=removed); card giữa -> chỉ xóa nội dung (mode=cleared). POST: plan_date */
+/**
+ * AJAX: xóa ngày. Card đầu/cuối -> xóa hẳn (mode=removed); card giữa -> chỉ xóa nội dung (mode=cleared).
+ * POST: plan_date, keep? (1 = cất card đầu vào "Đã hoàn thành", không xóa nội dung), mark? (điện thoại: xem ltp_remove_day).
+ */
 function ltp_remove_dayAction()
 {
-    header('Content-Type: application/json; charset=utf-8');
-    $mode = ltp_remove_day($_POST['plan_date'] ?? '');
-    if ($mode === false) { echo json_encode(['ok' => false]); exit; }
-    echo json_encode(['ok' => true, 'mode' => $mode]);
-    exit;
+    $mode = ltp_remove_day($_POST['plan_date'] ?? '', !empty($_POST['keep']), $_POST['mark'] ?? null);
+    if ($mode === 'changed') ltp_reply(['ok' => false, 'message' => 'Kế hoạch ngày này vừa được sửa ở nơi khác. Xem lại rồi hãy xóa.']);
+    ltp_reply($mode === false ? ['ok' => false] : ['ok' => true, 'mode' => $mode]);
 }
 
-/** AJAX: tráo nội dung 2 ngày (kéo card). POST: date_a, date_b */
+/** AJAX: tráo nội dung 2 ngày (kéo card). POST: date_a, date_b, mark_a?, mark_b? (điện thoại: xem ltp_swap_days) */
 function ltp_swap_daysAction()
 {
-    header('Content-Type: application/json; charset=utf-8');
-    $ok = ltp_swap_days($_POST['date_a'] ?? '', $_POST['date_b'] ?? '');
-    echo json_encode(['ok' => $ok]);
-    exit;
+    $ok = ltp_swap_days($_POST['date_a'] ?? '', $_POST['date_b'] ?? '', $_POST['mark_a'] ?? null, $_POST['mark_b'] ?? null);
+    if ($ok === 'changed') ltp_reply(['ok' => false, 'message' => 'Kế hoạch hai ngày này vừa được sửa ở nơi khác. Xem lại rồi hãy đổi.']);
+    ltp_reply(['ok' => $ok]);
 }
 
 function search_productAction()
@@ -502,6 +538,7 @@ function save_share_settingAction()
 function save_product_common_nameAction()
 {
     header('Content-Type: application/json');
+    permission_require_can_edit('production_staff', 'production_staff', 'plan_for_staff');
     $pid   = (int) ($_POST['product_id'] ?? 0);
     $value = (string) ($_POST['value'] ?? '');
     if ($pid <= 0) {
@@ -518,6 +555,7 @@ function save_product_common_nameAction()
 function save_material_common_nameAction()
 {
     header('Content-Type: application/json');
+    permission_require_can_edit('production_staff', 'production_staff', 'plan_for_staff');
     $mid   = (int) ($_POST['material_id'] ?? 0);
     $value = (string) ($_POST['value'] ?? '');
     if ($mid <= 0) {
@@ -556,6 +594,7 @@ function ajax_update_product_basicAction()
 {
     global $conn;
     header('Content-Type: application/json');
+    permission_require_can_edit('production_staff', 'production_staff', 'plan_for_staff');
 
     $product_id = (int) ($_POST['product_id'] ?? 0);
     $field      = $_POST['field'] ?? '';
@@ -600,6 +639,7 @@ function ajax_update_product_basicAction()
 function save_noteAction()
 {
     header('Content-Type: application/json');
+    permission_require_can_edit('production_staff', 'production_staff', 'plan_for_staff');
     require_once __DIR__ . '/../../../libraries/reminder_points.php';
 
     $product_id = (int) ($_POST['product_id'] ?? 0);
@@ -625,6 +665,7 @@ function save_noteAction()
 function delete_noteAction()
 {
     header('Content-Type: application/json');
+    permission_require_can_edit('production_staff', 'production_staff', 'plan_for_staff');
     require_once __DIR__ . '/../../../libraries/reminder_points.php';
 
     $product_id = (int) ($_POST['product_id'] ?? 0);
@@ -681,6 +722,15 @@ function ajax_update_plan_quantityAction()
     exit;
 }
 
+/** Hình công thức của 1 SP trong kế hoạch: đã có hình dùng được cho số lượng này chưa, đã duyệt cho nhân viên xem chưa. */
+function pfs_formula_state($product_id, $quantity, $approved_pids)
+{
+    return [
+        'image'    => (bool) fmi_find_image((int) $product_id, (int) $quantity),
+        'approved' => in_array((int) $product_id, $approved_pids, true),
+    ];
+}
+
 /** AJAX: nhân viên thêm 1 sản phẩm mới vào KHSX hiện hành (plan_for_staff). POST: product_id */
 function ajax_add_plan_productAction()
 {
@@ -722,15 +772,21 @@ function ajax_add_plan_productAction()
                    COALESCE(NULLIF(mi_in.common_material_name, ''), mi_in.material_name) AS inner_packaging,
                    COALESCE(NULLIF(mi_out.common_material_name, ''), mi_out.material_name) AS outer_packaging,
                    pib.inner_packaging_id, pib.outer_packaging_id,
-                   pib.inner_packaging_spec, pib.outer_packaging_spec
+                   pib.inner_packaging_spec, pib.outer_packaging_spec,
+                   ppn.note AS pre_note
             FROM production_plans pp
             LEFT JOIN products p ON p.id = pp.product_id
+            LEFT JOIN pre_production_notes ppn ON ppn.product_id = pp.product_id
             LEFT JOIN finished_goods_inventory fgi ON fgi.product_id = pp.product_id
             LEFT JOIN product_info_basic pib ON pib.product_id = pp.product_id
             LEFT JOIN material_information mi_in ON mi_in.id = pib.inner_packaging_id
             LEFT JOIN material_information mi_out ON mi_out.id = pib.outer_packaging_id
             WHERE pp.id = $plan_id LIMIT 1";
     $row = db_fetch_row($sql);
+    // Thẻ vừa thêm có đủ "Lưu ý" và nút xem công thức như lúc tải lại trang.
+    fmi_boot();
+    $row['pre_note'] = trim((string) ($row['pre_note'] ?? ''));
+    $row['formula']  = pfs_formula_state($product_id, $quantity, fmi_approved_pids(ltpn_current_plan_date()));
 
     echo json_encode(['success' => true, 'plan' => $row], JSON_UNESCAPED_UNICODE);
     exit;
@@ -795,11 +851,17 @@ function ajax_delete_plan_productAction()
         echo json_encode(['success' => false, 'message' => 'Dữ liệu không hợp lệ.']);
         exit;
     }
-    // Gỡ "việc khác" đang gắn về dòng kế hoạch này trước (tránh mồ côi plan_id), rồi xoá sản phẩm.
-    db_delete('additional_tasks', "plan_id = {$plan_id}");
+    // "Việc khác" là của CẢ kế hoạch, chỉ gắn nhờ plan_id của món đầu tiên. Xoá đúng món đó thì chuyển việc sang món còn lại;
+    // không còn món nào thì mới xoá theo (plan_id bắt buộc trỏ về một dòng production_plans).
+    $other = db_fetch_row("SELECT id FROM production_plans WHERE id <> {$plan_id} ORDER BY id ASC LIMIT 1");
+    if (!empty($other)) {
+        db_update('additional_tasks', ['plan_id' => (int) $other['id']], "plan_id = {$plan_id}");
+    } else {
+        db_delete('additional_tasks', "plan_id = {$plan_id}");
+    }
     db_delete('production_plans', "id = {$plan_id}");
     phs_after_edit();   // (nếu xoá hết SP thì bản lưu cũ được giữ nguyên — xem quy tắc 2 ở plan_history.php)
-    echo json_encode(['success' => true]);
+    echo json_encode(['success' => true, 'empty' => empty($other)]);   // empty: kế hoạch không còn món nào → việc khác cũng hết
     exit;
 }
 
@@ -836,6 +898,11 @@ function save_planAction()
 
     if (empty($items) && !$force_clear) {
         echo json_encode(['success' => false, 'message' => 'Không có sản phẩm nào trong kế hoạch.']);
+        exit;
+    }
+    // Danh sách rỗng = nút Reset, xoá sạch kế hoạch đang chạy: chỉ quản trị (chủ chốt 29/12/2026).
+    if (empty($items) && !permission_is_admin()) {
+        echo json_encode(['success' => false, 'message' => 'Chỉ quản trị mới được xóa toàn bộ kế hoạch.']);
         exit;
     }
 
@@ -900,10 +967,10 @@ function save_planAction()
  *
  * VÌ SAO KHÔNG CÀO DOM như trước: nút cũ gom sản phẩm từ DOM rồi post sang save_plan — mong manh
  * (dòng vừa thêm chưa kịp gắn data-product-id, bấm nhầm card... → "không có sản phẩm để xuất" dù
- * card có hàng). Bản này đọc THẲNG long_term_production_plans của plan_date qua pae_export_plan_date()
- * — đúng hàm mà đường auto 16:50 dùng, nên tay và auto giờ cùng một nguồn sự thật.
+ * card có hàng). Bản này đọc THẲNG long_term_production_plans của plan_date qua pae_export_plan_date().
+ * Đây là đường DUY NHẤT đưa kế hoạch dài ngày sang hằng ngày: lịch tự chạy 16:50 đã bỏ (chủ chốt 30/12/2026).
  *
- * POST: plan_date (Y-m-d). Trả {success, item_count | message}.
+ * POST: plan_date (Y-m-d), preview? Trả {success, item_count, notified (số người nhận chuông) | message}.
  */
 function export_plan_by_dateAction()
 {
@@ -913,16 +980,14 @@ function export_plan_by_dateAction()
 
     $plan_date = (string) ($_POST['plan_date'] ?? '');
     if ($plan_date === '' || !strtotime($plan_date)) {
-        echo json_encode(['success' => false, 'message' => 'Thiếu ngày kế hoạch cần xuất.'], JSON_UNESCAPED_UNICODE);
-        exit;
+        ltp_reply(['success' => false, 'message' => 'Thiếu ngày kế hoạch cần xuất.']);
     }
 
     require_once __DIR__ . '/../../../libraries/plan_auto_export.php';
+    // preview=1: chỉ trả những gì SẼ xuất và kế hoạch đang chạy sẽ bị thay, để trang hỏi lại trước khi xuất thật.
+    if (!empty($_POST['preview'])) ltp_reply(pae_preview_plan_date($plan_date));
     $exp = pae_export_plan_date($plan_date);
-    if (empty($exp['ok'])) {
-        echo json_encode(['success' => false, 'message' => $exp['error'] ?? 'Không có sản phẩm để xuất.'], JSON_UNESCAPED_UNICODE);
-        exit;
-    }
+    if (empty($exp['ok'])) ltp_reply(['success' => false, 'message' => $exp['error'] ?? 'Không có sản phẩm để xuất.']);
 
     // Đổ từ dài ngày sang hằng ngày thành công → cất lịch sử của ngày đó (gồm SP + việc khác).
     require_once __DIR__ . '/../../../libraries/plan_history.php';
@@ -931,7 +996,7 @@ function export_plan_by_dateAction()
     // Công bố thành công → đẩy chuông cho user có quyền xem KH hằng ngày + ghi nhận "đã share".
     require_once __DIR__ . '/../../../libraries/ltp_share_notify.php';
     $__u = permission_current_user();
-    ltpn_mark_and_notify($exp['plan_date'] ?? $plan_date, $__u ? (int) $__u['id'] : 0);
+    $notified = ltpn_mark_and_notify($exp['plan_date'] ?? $plan_date, $__u ? (int) $__u['id'] : 0);
 
     // Admin vừa xuất → trang KH hằng ngày (mở ngay sau đó) sẽ nhắc admin vào xem công thức để duyệt.
     // Cờ flash theo session, chỉ đặt cho admin (duyệt công thức là quyền admin).
@@ -939,8 +1004,7 @@ function export_plan_by_dateAction()
         $_SESSION['pf_fx_remind'] = time();
     }
 
-    echo json_encode(['success' => true, 'item_count' => (int) $exp['item_count']], JSON_UNESCAPED_UNICODE);
-    exit;
+    ltp_reply(['success' => true, 'item_count' => (int) $exp['item_count'], 'notified' => (int) $notified]);
 }
 
 /* =====================================================================================
@@ -1125,225 +1189,5 @@ function material_check_getAction()
     $pid = (int) ($_GET['product_id'] ?? ($_POST['product_id'] ?? 0));
     $qty = (float) ($_GET['quantity'] ?? ($_POST['quantity'] ?? 0));
     echo json_encode(matchk_compare($pid, $qty), JSON_UNESCAPED_UNICODE);
-    exit;
-}
-
-/* =====================================================================================
- *  XUẤT KẾ HOẠCH SẢN XUẤT ĐỊNH KỲ (nút "Cài đặt" trên board long_term_production_plan)
- *
- *  User chốt 5/8/2026: hẹn giờ (vd 16:50 hằng ngày, bỏ chủ nhật) → tự chuyển KHSX NGÀY MAI
- *  sang "Kế hoạch sản xuất hằng ngày" + chụp ảnh gửi chat, người gửi là Safe King.
- *
- *  Nghiệp vụ nằm trong libraries/plan_auto_export.php (prefix pae_*). Bốn action dưới đây chỉ
- *  là cửa HTTP. Nút "XUẤT KH" thủ công trên từng card GIỮ NGUYÊN (user chốt) — tự động chỉ là
- *  thêm một đường, không thay thế, để lỡ giờ vẫn còn cách làm tay.
- * ===================================================================================== */
-
-/** Nạp thư viện + tạo bảng (idempotent). */
-function pae_boot()
-{
-    require_once __DIR__ . '/../../../libraries/plan_auto_export.php';
-    pae_ensure_tables();
-}
-
-/** JSON: cấu hình hiện tại + danh sách người nhận / nhóm cho modal Cài đặt. */
-function plan_auto_export_configAction()
-{
-    permission_require_admin(true);
-    pae_boot();
-    header('Content-Type: application/json; charset=utf-8');
-
-    $cfg = pae_config();
-    // Người thực hiện quyết định danh sách NHÓM chọn được (chỉ nhóm người đó là thành viên).
-    $delegate = (int) ($_GET['delegate_user_id'] ?? ($cfg['delegate_user_id'] ?? 0));
-
-    echo json_encode([
-        'ok'     => true,
-        'config' => $cfg,
-        'users'  => ar_active_users(),
-        'groups' => $delegate > 0 ? ar_groups_for_user($delegate) : [],
-    ], JSON_UNESCAPED_UNICODE);
-    exit;
-}
-
-/** JSON: lưu cấu hình lịch. */
-function plan_auto_export_saveAction()
-{
-    permission_require_admin(true);
-    pae_boot();
-    header('Content-Type: application/json; charset=utf-8');
-
-    $user = permission_current_user();
-    $uid  = $user ? (int) $user['id'] : 0;
-
-    $in = [
-        'is_active'                 => !empty($_POST['is_active']),
-        'send_time'                 => $_POST['send_time'] ?? '',
-        'skip_sunday'               => !empty($_POST['skip_sunday']),
-        'delegate_user_id'          => (int) ($_POST['delegate_user_id'] ?? 0),
-        'window_minutes'            => (int) ($_POST['window_minutes'] ?? 30),
-        'recipient_type'            => $_POST['recipient_type'] ?? 'users',
-        'recipient_user_ids'        => $_POST['recipient_user_ids'] ?? '[]',
-        'recipient_conversation_id' => (int) ($_POST['recipient_conversation_id'] ?? 0),
-        'caption'                   => $_POST['caption'] ?? '',
-    ];
-
-    // Nhóm nhận phải là nhóm mà NGƯỜI THỰC HIỆN thật sự tham gia — không tin id client gửi lên.
-    if ($in['recipient_type'] === 'group'
-        && !ar_group_ok_for_user($in['recipient_conversation_id'], $in['delegate_user_id'])) {
-        echo json_encode(['ok' => false, 'message' => 'Người thực hiện không thuộc nhóm chat đã chọn.'], JSON_UNESCAPED_UNICODE);
-        exit;
-    }
-
-    $res = pae_save($in, $uid);
-    echo json_encode(!empty($res['ok'])
-        ? ['ok' => true, 'config' => pae_config()]
-        : ['ok' => false, 'message' => $res['error']], JSON_UNESCAPED_UNICODE);
-    exit;
-}
-
-/**
- * JSON: poller hỏi "tới giờ chưa". Ai online gọi cũng được — nhân tiện chạy quét lịch bị lỡ.
- * KHÔNG gate admin: người thực hiện có thể là nhân viên thường.
- */
-function plan_auto_export_due_checkAction()
-{
-    pae_boot();
-    header('Content-Type: application/json; charset=utf-8');
-
-    $user = permission_current_user();
-    $uid  = $user ? (int) $user['id'] : 0;
-    if ($uid <= 0) { echo json_encode(['ok' => false]); exit; }
-
-    pae_run_missed_sweep();
-    $due = pae_due_for_user($uid);
-    echo json_encode([
-        'ok'  => true,
-        'due' => $due ? [
-            'id'        => (int) $due['id'],
-            'settle_ms' => (int) $due['settle_ms'],
-            'plan_date' => pae_target_date(),
-        ] : null,
-    ], JSON_UNESCAPED_UNICODE);
-    exit;
-}
-
-/**
- * JSON multipart: trình duyệt người thực hiện gửi ảnh vừa chụp lên.
- * Làm 2 việc theo đúng thứ tự: (1) CHUYỂN kế hoạch ngày mai, (2) gửi ảnh vào chat.
- *
- * VÌ SAO CHUYỂN TRƯỚC RỒI MỚI GỬI: chuyển kế hoạch mới là việc nghiệp vụ bắt buộc (đội nhà máy
- * sáng mai phải có kế hoạch để làm); gửi ảnh chỉ là thông báo. Gửi ảnh hỏng thì vẫn phải chốt
- * "đã chạy" cho phần chuyển, nếu không quét-lỡ sẽ báo admin rằng kế hoạch chưa chuyển — sai sự thật.
- */
-function plan_auto_export_runAction()
-{
-    pae_boot();
-    header('Content-Type: application/json; charset=utf-8');
-
-    $user = permission_current_user();
-    $uid  = $user ? (int) $user['id'] : 0;
-    if ($uid <= 0) { echo json_encode(['ok' => false, 'message' => 'Chưa đăng nhập.'], JSON_UNESCAPED_UNICODE); exit; }
-
-    $cfg = pae_config();
-    if (!$cfg || (int) $cfg['delegate_user_id'] !== $uid) {
-        echo json_encode(['ok' => false, 'message' => 'Bạn không phải người thực hiện của lịch này.'], JSON_UNESCAPED_UNICODE);
-        exit;
-    }
-    if ((string) ($cfg['last_run_date'] ?? '') === date('Y-m-d')) {
-        echo json_encode(['ok' => true, 'already' => true]); // đã chạy hôm nay → client quay lại
-        exit;
-    }
-
-    $cid      = (int) $cfg['id'];
-    $planDate = pae_target_date();
-
-    // (1) Chuyển kế hoạch — phần bắt buộc.
-    $exp = pae_export_plan_date($planDate);
-    if (empty($exp['ok'])) {
-        // Ngày mai không có sản phẩm nào: KHÔNG phải lỗi hệ thống, nhưng admin cần biết vì
-        // sáng mai đội nhà máy sẽ không có kế hoạch. Chốt đã chạy để không nhắc lại cả buổi tối.
-        pae_mark_run($cid);
-        pae_log($cid, 'failed', [
-            'actor_user_id' => $uid,
-            'plan_date'     => $planDate,
-            'note'          => $exp['error'] ?? 'Không có sản phẩm để xuất.',
-        ]);
-        notify_admins(
-            'Kế hoạch sản xuất ngày mai đang trống',
-            ($exp['error'] ?? '') . ' Lịch tự động đã chạy nhưng không có gì để chuyển.',
-            'production_staff/long_term_production_plan',
-            'general'
-        );
-        echo json_encode(['ok' => false, 'message' => $exp['error'] ?? 'Không có sản phẩm để xuất.'], JSON_UNESCAPED_UNICODE);
-        exit;
-    }
-
-    // Chốt "đã chạy" NGAY sau khi chuyển xong — phần gửi ảnh phía dưới hỏng cũng không làm
-    // quét-lỡ báo nhầm là kế hoạch chưa được chuyển.
-    pae_mark_run($cid);
-
-    // Lịch tự động chuyển kế hoạch ngày mai → cất lịch sử của ngày đó (nguồn 'auto').
-    require_once __DIR__ . '/../../../libraries/plan_history.php';
-    phs_capture($planDate, 'auto');
-
-    // Auto-export thành công = đã CÔNG BỐ kế hoạch ngày mai → đẩy chuông cho user có quyền xem
-    // KH hằng ngày, và ghi nhận "đã share" để lời nhắc 17:00 không nổ nữa (YC1/YC2 gộp làm một).
-    require_once __DIR__ . '/../../../libraries/ltp_share_notify.php';
-    ltpn_mark_and_notify($planDate, $uid);
-
-    // (2) Gửi ảnh vào chat (tuỳ chọn — thiếu ảnh vẫn coi như chạy xong phần chính).
-    if (empty($_FILES['image']) || ($_FILES['image']['error'] ?? 1) !== UPLOAD_ERR_OK) {
-        pae_log($cid, 'exported', [
-            'actor_user_id' => $uid, 'plan_date' => $planDate, 'item_count' => (int) $exp['item_count'],
-            'note' => 'Đã chuyển kế hoạch, không kèm ảnh.',
-        ]);
-        echo json_encode(['ok' => true, 'exported' => true, 'sent' => false,
-                          'item_count' => (int) $exp['item_count']], JSON_UNESCAPED_UNICODE);
-        exit;
-    }
-
-    require_once __DIR__ . '/../../../libraries/chat.php';
-    $file = chat_store_upload($_FILES['image']);
-    if (empty($file['ok'])) {
-        pae_log($cid, 'exported', [
-            'actor_user_id' => $uid, 'plan_date' => $planDate, 'item_count' => (int) $exp['item_count'],
-            'note' => 'Đã chuyển kế hoạch; lưu ảnh thất bại: ' . ($file['reason'] ?? ''),
-        ]);
-        echo json_encode(['ok' => true, 'exported' => true, 'sent' => false,
-                          'message' => 'Đã chuyển kế hoạch nhưng không lưu được ảnh.'], JSON_UNESCAPED_UNICODE);
-        exit;
-    }
-
-    $res = pae_send_to_recipients($cfg, $file, '');
-    if (!empty($res['ok'])) {
-        pae_log($cid, 'sent', [
-            'actor_user_id'     => $uid,
-            'plan_date'         => $planDate,
-            'item_count'        => (int) $exp['item_count'],
-            'recipient_summary' => $res['recipient_summary'] ?? '',
-            'message_ids'       => $res['message_ids'] ?? [],
-            'attachment_file'   => $file['file_name'],
-        ]);
-        echo json_encode(['ok' => true, 'exported' => true, 'sent' => true,
-                          'item_count' => (int) $exp['item_count'],
-                          'recipient_summary' => $res['recipient_summary'] ?? ''], JSON_UNESCAPED_UNICODE);
-        exit;
-    }
-
-    pae_log($cid, 'exported', [
-        'actor_user_id' => $uid, 'plan_date' => $planDate, 'item_count' => (int) $exp['item_count'],
-        'attachment_file' => $file['file_name'],
-        'note' => 'Đã chuyển kế hoạch; gửi chat thất bại: ' . ($res['error'] ?? ''),
-    ]);
-    notify_admins(
-        'Gửi ảnh kế hoạch sản xuất thất bại',
-        'Kế hoạch ngày ' . date('d/m/Y', strtotime($planDate)) . ' ĐÃ được chuyển sang "Kế hoạch sản xuất hằng ngày", '
-        . 'nhưng không gửi được vào chat: ' . ($res['error'] ?? 'lỗi gửi'),
-        'production_staff/long_term_production_plan',
-        'general'
-    );
-    echo json_encode(['ok' => true, 'exported' => true, 'sent' => false,
-                      'message' => $res['error'] ?? 'Lỗi gửi chat.'], JSON_UNESCAPED_UNICODE);
     exit;
 }

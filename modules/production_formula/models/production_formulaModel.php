@@ -64,7 +64,7 @@ function pf_get_product($product_id)
     $pid = (int) $product_id;
     if ($pid <= 0) return null;
     return db_fetch_row(
-        "SELECT id, product_code, product_name, unit FROM products WHERE id = $pid LIMIT 1"
+        "SELECT id, product_code, product_name, common_product_name, unit FROM products WHERE id = $pid LIMIT 1"
     ) ?: null;
 }
 
@@ -293,14 +293,16 @@ function pf_list_batch_recipes($product_id)
     $pid = (int) $product_id;
     if ($pid <= 0) return [];
     $rows = db_fetch_array(
-        "SELECT id, label, multiplier, note, created_at
-         FROM product_batch_recipes
-         WHERE product_id = $pid
-         ORDER BY created_at DESC, id DESC"
+        "SELECT br.id, br.label, br.multiplier, br.note, br.created_at,
+                (SELECT COUNT(*) FROM product_batch_recipe_items i WHERE i.batch_id = br.id) AS item_count
+         FROM product_batch_recipes br
+         WHERE br.product_id = $pid
+         ORDER BY br.created_at DESC, br.id DESC"
     ) ?: [];
     foreach ($rows as &$r) {
         $r['id']         = (int) $r['id'];
         $r['multiplier'] = (float) $r['multiplier'];
+        $r['item_count'] = (int) $r['item_count'];
     }
     unset($r);
     return $rows;
@@ -324,11 +326,13 @@ function pf_get_batch_recipe($batch_id)
     $header['product_id'] = (int) $header['product_id'];
     $header['multiplier'] = (float) $header['multiplier'];
     $header['output_qty'] = $header['output_qty'] !== null ? (float) $header['output_qty'] : null;
+    $header['version']    = pf_batch_version($bid);
 
+    // material_unit: đơn vị của kho lúc này. Mẻ lưu đã lâu có thể ghi theo đơn vị khác (kg, kho nay tính g).
     $items = db_fetch_array(
         "SELECT bri.id AS item_id, bri.material_id, bri.custom_name, bri.quantity, bri.unit,
                 bri.conv_unit, bri.conv_ratio, bri.sort_order,
-                mi.material_name, mi.common_material_name, mi.classification,
+                mi.material_name, mi.common_material_name, mi.classification, mi.unit AS material_unit,
                 COALESCE(inv.quantity, 0) AS stock,
                 CASE WHEN bri.material_id IS NULL THEN 0
                      ELSE (SELECT COUNT(*) FROM material_images mim WHERE mim.material_id = bri.material_id) END AS image_count
@@ -518,14 +522,21 @@ function pf_search_materials($keyword)
     $kw = trim((string) $keyword);
     if ($kw === '') return [];
     $k = escape_string($kw);
-    $sql = "SELECT id, material_name, common_material_name, unit, classification
-            FROM material_information
-            WHERE material_name LIKE '%$k%' OR common_material_name LIKE '%$k%'
-            ORDER BY material_name ASC
+    // Kèm tồn + số ảnh, cùng dạng với pf_update_recipe_material: ở công thức mẻ (x2+) client dùng thẳng dòng này, không ghi DB.
+    $sql = "SELECT mi.id, mi.id AS material_id, mi.material_name, mi.common_material_name, mi.unit, mi.classification,
+                   COALESCE(inv.quantity, 0) AS stock,
+                   (SELECT COUNT(*) FROM material_images mim WHERE mim.material_id = mi.id) AS image_count
+            FROM material_information mi
+            LEFT JOIN material_inventory inv ON inv.material_id = mi.id
+            WHERE mi.material_name LIKE '%$k%' OR mi.common_material_name LIKE '%$k%'
+            ORDER BY mi.material_name ASC
             LIMIT 15";
     $rows = db_fetch_array($sql) ?: [];
     foreach ($rows as &$r) {
         $r['id']           = (int) $r['id'];
+        $r['material_id']  = (int) $r['material_id'];
+        $r['stock']        = (float) $r['stock'];
+        $r['image_count']  = (int) $r['image_count'];
         $r['display_name'] = pf_display_name($r);
     }
     unset($r);
@@ -616,7 +627,7 @@ function pf_get_material_info($material_id)
     if ($mid <= 0) return null;
 
     $mat = db_fetch_row(
-        "SELECT mi.material_name, mi.common_material_name,
+        "SELECT mi.material_name, mi.common_material_name, COALESCE(mi.classification,'') AS classification,
                 COALESCE(NULLIF(mi.unit,''),'') AS unit,
                 COALESCE(inv.quantity,0) AS stock
          FROM material_information mi
@@ -652,6 +663,8 @@ function pf_get_material_info($material_id)
     return [
         'material_id' => $mid,
         'system_name' => $sys_name,
+        'common_name' => trim((string) $mat['common_material_name']),
+        'classification' => (string) $mat['classification'],
         'unit'        => (string) $mat['unit'],
         'stock'       => (float) $mat['stock'],
         'products'    => $products,
@@ -849,4 +862,200 @@ function pf_save_share_setting($key, $value)
         db_insert('app_settings', ['setting_key' => $full, 'setting_value' => (string) $value]);
     }
     return true;
+}
+
+/* ============================================================
+ *  BẢN ĐIỆN THOẠI (production_formula_mobile.js)
+ *  Danh sách gọn để tìm không dấu ngay trong máy. Chỗ sửa gom lại gửi một lần, ghi trong MỘT giao dịch: mạng xưởng rớt giữa
+ *  chừng thì công thức còn nguyên như cũ, không lưu được nửa vời.
+ * ============================================================ */
+
+/** Người đang đăng nhập có xem được màn này không (quản trị, hoặc đã được cấp màn đó). */
+function pf_can_view($module, $controller, $action)
+{
+    $user = permission_current_user();
+    if (permission_is_admin($user)) return true;
+    $view = permission_find_view($module, $controller, $action);
+    return $view && permission_user_has_view((int) ($user['id'] ?? 0), (int) $view['id']);
+}
+
+/** Mọi sản phẩm: tên, đơn vị, n = số thành phần, batches = số mẻ đã lưu. Món có công thức đứng trước. */
+function pf_phone_products()
+{
+    $rows = db_fetch_array(
+        "SELECT p.id, p.product_code AS code, p.product_name AS name, COALESCE(p.common_product_name, '') AS common,
+                COALESCE(p.unit, '') AS unit, COALESCE(pm.n, 0) AS n, COALESCE(br.n, 0) AS batches
+           FROM products p
+           LEFT JOIN (SELECT product_id, COUNT(*) AS n FROM product_materials GROUP BY product_id) pm ON pm.product_id = p.id
+           LEFT JOIN (SELECT product_id, COUNT(*) AS n FROM product_batch_recipes GROUP BY product_id) br ON br.product_id = p.id
+          ORDER BY (pm.n IS NULL), p.product_name"
+    ) ?: [];
+    foreach ($rows as &$r) {
+        foreach (['id', 'n', 'batches'] as $k) $r[$k] = (int) $r[$k];
+    }
+    unset($r);
+    return $rows;
+}
+
+/** Kế hoạch sản xuất đang chạy: ngày và các món. null = người này không được xem màn Kế hoạch sản xuất hằng ngày. */
+function pf_phone_plan()
+{
+    if (!pf_can_view('production_staff', 'production_staff', 'plan_for_staff')) return null;
+    require_once __DIR__ . '/../../../libraries/ltp_share_notify.php';
+    $rows = db_fetch_array(
+        "SELECT p.id, COALESCE(NULLIF(p.common_product_name, ''), p.product_name) AS name, COALESCE(p.unit, '') AS unit, pp.quantity AS qty
+           FROM production_plans pp
+           JOIN products p ON p.id = pp.product_id
+          ORDER BY pp.id"
+    ) ?: [];
+    foreach ($rows as &$r) {
+        foreach (['id', 'qty'] as $k) $r[$k] = (int) $r[$k];
+    }
+    unset($r);
+    return ['date' => ltpn_current_plan_date(), 'items' => $rows];
+}
+
+/** Mọi nguyên vật liệu và thành phẩm kèm tồn: xem tồn, thêm thành phần, đổi nguyên liệu. */
+function pf_phone_stock()
+{
+    $materials = db_fetch_array(
+        "SELECT mi.id, COALESCE(mi.material_name, '') AS name, COALESCE(mi.common_material_name, '') AS common,
+                COALESCE(mi.unit, '') AS unit, COALESCE(mi.classification, '') AS cls, COALESCE(inv.quantity, 0) AS stock
+           FROM material_information mi
+           LEFT JOIN material_inventory inv ON inv.material_id = mi.id
+          ORDER BY mi.material_name"
+    ) ?: [];
+    $products = db_fetch_array(
+        "SELECT p.id, p.product_name AS name, COALESCE(p.common_product_name, '') AS common, COALESCE(p.unit, '') AS unit, COALESCE(fgi.quantity, 0) AS stock
+           FROM products p
+           LEFT JOIN finished_goods_inventory fgi ON fgi.product_id = p.id
+          ORDER BY p.product_name"
+    ) ?: [];
+    foreach ([&$materials, &$products] as &$list) {
+        foreach ($list as &$r) {
+            $r['id']    = (int) $r['id'];
+            $r['stock'] = (float) $r['stock'];
+        }
+        unset($r);
+    }
+    unset($list);
+    return ['materials' => $materials, 'products' => $products];
+}
+
+/** Dấu vân tay công thức 1 đơn vị. Cùng bảng nên cùng cách tính với màn Định mức. */
+function pf_recipe_version($product_id)
+{
+    require_once __DIR__ . '/../../production_norm/models/production_normModel.php';
+    return pn_version(pn_get_rows($product_id));
+}
+
+/** Lưu trọn công thức 1 đơn vị, đi đúng đường của màn Định mức (chặn trùng nguyên liệu, so dấu vân tay). Xem pn_save_norm(). */
+function pf_save_recipe($product_id, array $items, $version)
+{
+    require_once __DIR__ . '/../../production_norm/models/production_normModel.php';
+    return pn_save_norm($product_id, $items, $version);
+}
+
+/** Dấu vân tay một mẻ đã lưu: ghi chú, số thực tế ra được, mọi dòng. '' = mẻ không còn. */
+function pf_batch_version($batch_id, $for_update = false)
+{
+    $bid  = (int) $batch_id;
+    $lock = $for_update ? ' FOR UPDATE' : '';
+    $head = db_fetch_row("SELECT id, note, output_qty FROM product_batch_recipes WHERE id = $bid$lock");
+    if (!$head) return '';
+    $rows = db_fetch_array(
+        "SELECT id, material_id, custom_name, quantity, unit, conv_unit, conv_ratio, sort_order
+           FROM product_batch_recipe_items WHERE batch_id = $bid ORDER BY id$lock"
+    ) ?: [];
+    return md5(json_encode([$head, $rows]));
+}
+
+/**
+ * Lưu một lượt sửa của mẻ đã lưu, theo đúng danh sách + thứ tự gửi lên. Dòng cũ (có id) chỉ đổi số lượng, quy đổi, thứ tự; dòng mới
+ * (id = 0) thêm vào; dòng không còn trong danh sách thì xóa.
+ *
+ * @param array  $items      [['id', 'material_id', 'custom_name', 'unit', 'quantity', 'conv_unit', 'conv_ratio'], ...]
+ * @param string $output_qty số thực tế ra được, '' = dùng số tự tính
+ * @param string $version    dấu vân tay lúc mở (pf_batch_version)
+ * @return array ['success' => bool, 'message' => string, 'conflict' => bool]
+ */
+function pf_save_batch_edit($batch_id, array $items, $note, $output_qty, $version)
+{
+    global $conn;
+    $fail = static function ($message, $conflict = false) {
+        return ['success' => false, 'message' => $message, 'conflict' => $conflict];
+    };
+    $bid = (int) $batch_id;
+
+    // 1) Chặn dữ liệu sai TRƯỚC khi đụng bảng.
+    if (!$items) return $fail('Mẻ phải còn ít nhất một thành phần. Muốn bỏ hẳn thì xóa mẻ.');
+    if (count($items) > 200) return $fail('Quá nhiều thành phần.');
+    $out = trim((string) $output_qty);
+    if ($out !== '' && (!is_numeric($out) || (float) $out <= 0 || (float) $out > 9999999999)) {
+        return $fail('Số thực tế ra được phải lớn hơn 0.');
+    }
+    $clean = [];
+    foreach ($items as $it) {
+        if (!is_array($it)) return $fail('Dữ liệu thành phần không hợp lệ.');
+        $qty = $it['quantity'] ?? null;
+        if (!is_numeric($qty) || (float) $qty < 0 || (float) $qty > 999999999) {
+            return $fail('Số lượng phải là số từ 0 trở lên và không quá lớn.');
+        }
+        $conv_unit  = trim((string) ($it['conv_unit'] ?? ''));
+        $conv_ratio = (float) ($it['conv_ratio'] ?? 0);
+        $has_conv   = $conv_unit !== '' && $conv_ratio > 0;
+        $row = [
+            'id'          => (int) ($it['id'] ?? 0),
+            'material_id' => (int) ($it['material_id'] ?? 0),
+            'custom_name' => trim((string) ($it['custom_name'] ?? '')),
+            'unit'        => trim((string) ($it['unit'] ?? '')),
+            'data'        => [
+                'quantity'   => number_format((float) $qty, 3, '.', ''),
+                'conv_unit'  => $has_conv ? $conv_unit : null,
+                'conv_ratio' => $has_conv ? number_format($conv_ratio, 6, '.', '') : null,
+                'sort_order' => count($clean) + 1,
+            ],
+        ];
+        if ($row['id'] <= 0 && $row['material_id'] <= 0 && $row['custom_name'] === '') return $fail('Có thành phần chưa có tên.');
+        if (mb_strlen($row['custom_name']) > 255 || mb_strlen($row['unit']) > 50 || mb_strlen($conv_unit) > 50) {
+            return $fail('Tên hoặc đơn vị quá dài.');
+        }
+        $clean[] = $row;
+    }
+
+    // 2) Ghi trong một giao dịch: khóa mẻ rồi mới so dấu vân tay.
+    mysqli_begin_transaction($conn);
+    $abort = static function ($message, $conflict = false) use ($conn, $fail) {
+        mysqli_rollback($conn);
+        return $fail($message, $conflict);
+    };
+    $current = pf_batch_version($bid, true);
+    if ($current === '') return $abort('Mẻ này vừa bị xóa ở nơi khác.');
+    if ($current !== (string) $version) return $abort('Mẻ này vừa được sửa ở nơi khác.', true);
+
+    $left = [];         // dòng đang có mà danh sách gửi lên chưa nhắc tới
+    foreach (db_fetch_array("SELECT id FROM product_batch_recipe_items WHERE batch_id = $bid") ?: [] as $r) $left[(int) $r['id']] = true;
+    foreach ($clean as $c) {
+        if ($c['id'] > 0) {
+            if (!isset($left[$c['id']])) return $abort('Dữ liệu thành phần không hợp lệ.');
+            unset($left[$c['id']]);
+            db_update('product_batch_recipe_items', $c['data'], "id = {$c['id']}");
+            continue;
+        }
+        $mid = $c['material_id'];
+        if ($mid > 0 && !db_fetch_row("SELECT id FROM material_information WHERE id = $mid LIMIT 1")) {
+            return $abort('Có nguyên liệu không còn trong danh mục.');
+        }
+        db_insert('product_batch_recipe_items', [
+            'batch_id'    => $bid,
+            'material_id' => $mid > 0 ? $mid : null,
+            'custom_name' => $mid > 0 ? null : $c['custom_name'],
+            'unit'        => $c['unit'],
+        ] + $c['data']);
+    }
+    foreach (array_keys($left) as $id) db_delete('product_batch_recipe_items', "id = $id");
+    db_update('product_batch_recipes', ['note' => (string) $note, 'output_qty' => $out === '' ? null : (float) $out], "id = $bid");
+    mysqli_commit($conn);
+
+    return ['success' => true, 'message' => '', 'conflict' => false];
 }

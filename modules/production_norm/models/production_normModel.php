@@ -22,16 +22,19 @@
 /** Trần của DECIMAL(14,6) — chặn trước để MySQL không cắt ngầm. */
 define('PN_QTY_MAX', 99999999.0);
 
-/**
- * Người đang đăng nhập có được xem "Định mức" không (admin, hoặc đã được gán view). Xem được thì thấy giá mua
- * từng nguyên liệu, CPSX và giá vốn.
- */
-function pn_user_can_view()
+/** Người đang đăng nhập có vào được màn này không (admin, hoặc đã được gán view). */
+function pn_user_has_view($module, $controller, $action)
 {
     $user = permission_current_user();
     if (permission_is_admin($user)) return true;
-    $view = permission_find_view('production_norm', 'production_norm', 'production_norm');
+    $view = permission_find_view($module, $controller, $action);
     return $view && permission_user_has_view((int) ($user['id'] ?? 0), (int) $view['id']);
+}
+
+/** Xem được "Định mức" thì thấy giá mua từng nguyên liệu, CPSX và giá vốn. */
+function pn_user_can_view()
+{
+    return pn_user_has_view('production_norm', 'production_norm', 'production_norm');
 }
 
 /**
@@ -40,10 +43,7 @@ function pn_user_can_view()
  */
 function pn_user_can_price_rule()
 {
-    if (pn_user_can_view()) return true;
-    $user = permission_current_user();
-    $view = permission_find_view('warehouse_outbound', 'warehouse_outbound', 'sales_delivery_note');
-    return $view && permission_user_has_view((int) ($user['id'] ?? 0), (int) $view['id']);
+    return pn_user_can_view() || pn_user_has_view('warehouse_outbound', 'warehouse_outbound', 'sales_delivery_note');
 }
 
 /* ============================================================

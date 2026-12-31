@@ -849,6 +849,68 @@ function admin_update_user_status($user_id, $status)
 }
 
 /* =====================================================================
+ *  QUYỀN CỦA TỪNG NGƯỜI — số liệu cho màn Phân quyền người dùng.
+ * =====================================================================*/
+
+/** Số màn đang cấp của từng người: [user_id => số]. Chỉ đếm các màn trong $view_ids. */
+function admin_user_view_counts(array $view_ids)
+{
+    $ids = implode(',', array_filter(array_map('intval', $view_ids)));
+    $out = [];
+    if ($ids !== '') {
+        foreach (db_fetch_array("SELECT user_id, COUNT(*) AS n FROM tbl_user_views WHERE view_id IN ({$ids}) GROUP BY user_id") as $r) {
+            $out[(int) $r['user_id']] = (int) $r['n'];
+        }
+    }
+    return $out;
+}
+
+/**
+ * Quyền đang lưu của 1 người, đúng 5 danh sách mà trang Phân quyền nhận và gửi.
+ * sig: dấu của bản này. Lúc lưu, trang gửi lại dấu đã nhận; khác dấu hiện tại nghĩa là máy khác vừa đổi quyền người này.
+ * $scope: xem admin_user_views_sig().
+ */
+function admin_user_views_state($user_id, $scope = null)
+{
+    $uid = (int) $user_id;
+    permission_ensure_edit_today_column();
+    permission_ensure_delete_today_column();
+    permission_ensure_check_db_column();
+    $out = ['view_ids' => [], 'view_only_ids' => [], 'edit_today_ids' => [], 'delete_today_ids' => [], 'check_db_ids' => []];
+    $rows = db_fetch_array(
+        "SELECT view_id, can_edit, can_edit_today, can_delete_today, can_check_db
+         FROM tbl_user_views WHERE user_id = {$uid} ORDER BY view_id"
+    );
+    foreach ($rows as $r) {
+        $vid = (int) $r['view_id'];
+        $out['view_ids'][] = $vid;
+        if (!(int) $r['can_edit'])        $out['view_only_ids'][]    = $vid;
+        if ((int) $r['can_edit_today'])   $out['edit_today_ids'][]   = $vid;
+        if ((int) $r['can_delete_today']) $out['delete_today_ids'][] = $vid;
+        if ((int) $r['can_check_db'])     $out['check_db_ids'][]     = $vid;
+    }
+    return $out + ['sig' => admin_user_views_sig($out, $scope)];
+}
+
+/**
+ * Dấu của một bản quyền (5 danh sách mã màn): hai bản cấp như nhau thì cùng dấu.
+ * $scope: chỉ tính trên các màn này, null = mọi màn. Dùng cho admin phó: ai đổi phần ngoài phạm vi thì lần lưu của họ cũng không đè lên.
+ */
+function admin_user_views_sig(array $l, $scope = null)
+{
+    $ids = array_unique(array_filter(array_map('intval', $l['view_ids'])));
+    sort($ids);
+    $sig = '';
+    foreach ($ids as $v) {
+        if ($scope !== null && !in_array($v, $scope, true)) continue;
+        $only = in_array($v, $l['view_only_ids'], true);
+        $sig .= $v . ($only ? 'x' : 's') . ($only && in_array($v, $l['edit_today_ids'], true) ? 'e' : '')
+              . ($only && in_array($v, $l['delete_today_ids'], true) ? 'd' : '') . (in_array($v, $l['check_db_ids'], true) ? '+' : '') . ';';
+    }
+    return md5($sig);
+}
+
+/* =====================================================================
  *  CHUYỂN QUYỀN ADMIN — gửi OTP tới admin hiện tại, khớp mới chuyển.
  * =====================================================================*/
 
@@ -1433,11 +1495,13 @@ function admin_merge_products($from_id, $into_id)
     $keep = [
         'product_info_basic', 'product_weights', 'product_prices', 'branch_product_selling_prices',
         'outer_packaging_specifications', 'pricing_policies', 'product_recipe_notes', 'bill_of_materials',
-        'product_materials', 'product_batch_recipes', 'key_product_stock_settings', 'fgi_discontinued_products',
+        'product_materials', 'product_batch_recipes', 'key_product_stock_settings',
         'om_slip_display_order', 'sf_product_display_order', 'product_reminders_pre_input', 'oc_recipes',
     ];
     // Bảng có khoá duy nhất ghép (product_id + cột khác): chuyển, dòng nào đụng khoá thì bỏ.
     $ignore = ['cp_setup_products', 'tsg_setup_products', 'im_dismissed_fg_products', 'sf_product_display_order_personal'];
+    // Thẻ "Ngưng bán": theo đúng bản được giữ, KHÔNG lấy thẻ của nguồn (bản trùng thường đã bị ngưng, đích đang bán thì vẫn bán).
+    $drop = ['fgi_discontinued_products'];
     // Lịch sử / nghiệp vụ: chuyển hết sang đích.
     $move = [
         'stock_exports', 'stock_imports', 'sales_returns', 'finished_product_production_data',
@@ -1446,7 +1510,7 @@ function admin_merge_products($from_id, $into_id)
         'pre_production_notes', 'product_files', 'product_purchase_prices', 'purchase_price_changes',
         'cp_packaging_ledger', 'tsg_ledger', 'product_pickup_reminders', 'product_reminders_pre_plan', 'de_items',
     ];
-    $handled = array_merge($keep, $ignore, $move, ['finished_goods_inventory', 'products']);
+    $handled = array_merge($keep, $ignore, $drop, $move, ['finished_goods_inventory', 'products']);
 
     $moved = [];
     try {
@@ -1478,6 +1542,9 @@ function admin_merge_products($from_id, $into_id)
             if (!admin_table_exists($t)) continue;
             admin_tx_exec("UPDATE IGNORE `$t` SET product_id = $into WHERE product_id = $from");
             admin_tx_exec("DELETE FROM `$t` WHERE product_id = $from");
+        }
+        foreach ($drop as $t) {
+            if (admin_table_exists($t)) admin_tx_exec("DELETE FROM `$t` WHERE product_id = $from");
         }
 
         // 3) Lịch sử nghiệp vụ: chuyển sang đích.
@@ -1786,11 +1853,12 @@ function admin_get_purchase_order_data($from = '', $to = '', $supplier_id = 0)
  * Đơn bán: GỘP 2 nguồn (mới → cũ), tên KH lấy customers.name theo customer_id.
  *   - sales_orders                    : lịch sử / nhập tay (value lưu theo ĐỒNG).
  *   - sales_warehouse_export_invoices : phiếu xuất kho bán hàng mới. goods_value
- *                                       lưu theo TRIỆU + ĐÃ LÀM TRÒN 2 số lẻ nên KHÔNG
+ *                                       của phiếu ghi trước bản sửa 29/12/2026 lưu theo TRIỆU +
+ *                                       ĐÃ LÀM TRÒN 2 số lẻ (phiếu mới lưu đúng số đồng) nên KHÔNG
  *                                       dùng làm giá trị tiền. Giá trị thật = SUM(total_amount)
  *                                       các dòng stock_exports cùng (customer_id, created_at,
  *                                       type_export='sales_issue', không phải dòng thiếu tồn).
- *                                       Chỉ fallback goods_value×1.000.000 cho phiếu cũ không
+ *                                       Chỉ fallback goods_value (số dưới 1.000 là TRIỆU) cho phiếu cũ không
  *                                       còn line-item khớp (vd dữ liệu import 14/05).
  * Mỗi dòng kèm:
  *   - source   : 'order' | 'export' (để debug / phân biệt nguồn).
@@ -1877,7 +1945,7 @@ function admin_get_sales_orders_data($from = '', $to = '', $customer_id = 0)
                            AND e.created_at  = s.created_at
                            AND e.type_export = 'sales_issue'
                            AND e.interpretation <> '{$shortage}'),
-                        s.goods_value * 1000000
+                        IF(s.goods_value < 1000, s.goods_value * 1000000, s.goods_value)
                     ) AS value, s.created_at,
                     c.name AS customer_name, c.short_name AS customer_short_name,
                     c.secondary_color AS customer_color,

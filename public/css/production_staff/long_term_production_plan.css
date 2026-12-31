@@ -296,7 +296,7 @@
 .ltp-modal-head h3 { margin: 0; font-size: 14px; font-weight: 600; }
 .ltp-modal-close { cursor: pointer; font-size: 22px; line-height: 1; }
 .ltp-modal-body { padding: 14px 16px; min-height: 340px; max-height: 65vh; overflow-y: auto; }
-.ltp-modal-foot { padding: 12px 16px; border-top: 1px solid #eee; text-align: right; flex: none; border-radius: 0 0 8px 8px; background: #fff; }
+.ltp-modal-foot { padding: 12px 16px; border-top: 1px solid #eee; text-align: right; flex: none; border-radius: 0 0 8px 8px; background: #fff; display: flex; align-items: center; gap: 10px; }
 
 .ltp-search-wrap { position: relative; }
 #ltp-product-search, #ltp-task-content {
@@ -311,6 +311,18 @@
 .ltp-suggest li { padding: 7px 10px; font-size: 13px; cursor: pointer; }
 .ltp-suggest li:hover { background: #eef5f0; }
 .ltp-suggest li.ltp-active { background: #dbeede; }
+
+/* Hộp hỏi lại (hàm hoi trong long_term_production_plan.js); trên điện thoại phải nằm trên hộp xem ngày #ltp-day-modal (.app-modal) */
+.ltp-hoi { z-index: 4500; }
+.ltp-hoi .ltp-modal-box { max-width: 480px; }
+.ltp-hoi .ltp-modal-body { min-height: 0; font-size: 14px; line-height: 1.5; }
+.ltp-hoi .ltp-modal-body p { margin: 0 0 10px; }
+.ltp-hoi .ltp-modal-body p:last-child { margin-bottom: 0; }
+.ltp-hoi .ltp-modal-foot { flex-wrap: wrap; justify-content: flex-end; }
+.ltp-hoi .ltp-btn { padding: 7px 16px; font-size: 13px; }
+.ltp-hoi-nhac { color: #92400e; }
+.ltp-btn-xoa { color: #b91c1c; border-color: #fca5a5; }
+.ltp-btn-xoa:hover { background: #fee2e2; }
 
 .ltp-staged { margin-top: 12px; }
 .ltp-staged-empty { color: #999; font-size: 13px; padding: 6px 0; }
@@ -488,72 +500,6 @@
 @keyframes ltpDayExportSpin { to { transform: rotate(360deg); } }
 
 /* =====================================================================================
-   CAI DAT XUAT KE HOACH DINH KY (nut #ltp-auto-setting + modal #ltp-modal-auto + toast)
-   Bam theo bo bien mau va bo class .ltp-modal-* co san phia tren file nay.
-   ===================================================================================== */
-
-.ltp-btn-setting { display: inline-flex; align-items: center; gap: 6px; }
-
-.ltp-auto-box { max-width: 560px; width: 100%; }
-.ltp-auto-body { display: flex; flex-direction: column; gap: 12px; max-height: 68vh; overflow-y: auto; }
-
-.ltp-auto-hint {
-    margin: 0; padding: 10px 12px; border-radius: 8px;
-    background: rgba(76, 175, 80, .10); border: 1px solid rgba(76, 175, 80, .30);
-    font-size: 12.5px; line-height: 1.5;
-}
-
-.ltp-auto-row { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
-.ltp-auto-switch { font-weight: 600; }
-
-.ltp-auto-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-
-.ltp-auto-field { display: flex; flex-direction: column; gap: 5px; font-size: 13px; }
-.ltp-auto-field > span { font-weight: 600; }
-.ltp-auto-field small { font-size: 11.5px; opacity: .75; line-height: 1.45; }
-.ltp-auto-field input[type="time"],
-.ltp-auto-field input[type="number"],
-.ltp-auto-field input[type="text"],
-.ltp-auto-field select {
-    width: 100%; padding: 8px 10px; border-radius: 8px;
-    border: 1px solid rgba(255, 255, 255, .18); background: rgba(255, 255, 255, .06);
-    color: inherit; font-size: 13px; font-family: inherit;
-}
-.ltp-auto-field select[multiple] { padding: 4px; }
-
-.ltp-auto-rtype { display: flex; gap: 16px; font-size: 12.5px; }
-.ltp-auto-rtype label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
-
-.ltp-auto-state { margin: 0; font-size: 12px; opacity: .8; font-style: italic; }
-.ltp-auto-msg { flex: 1; font-size: 12.5px; opacity: .9; }
-.ltp-modal-foot { display: flex; align-items: center; gap: 10px; }
-
-/* Thong bao noi goc phai duoi — dem nguoc truoc khi chup + ket qua sau khi chay. */
-.pae-toast {
-    position: fixed; right: 18px; bottom: 18px; z-index: 9999;
-    display: flex; align-items: center; gap: 12px;
-    padding: 12px 14px; border-radius: 10px;
-    background: #16281c; color: #e8f5e9;
-    border: 1px solid rgba(76, 175, 80, .45);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
-    font-size: 13px; max-width: min(90vw, 420px);
-}
-.pae-toast-cancel {
-    padding: 5px 12px; border-radius: 7px; cursor: pointer;
-    border: 1px solid rgba(255, 255, 255, .25);
-    background: transparent; color: inherit; font-size: 12.5px; font-weight: 600;
-}
-.pae-toast-cancel:hover { background: rgba(255, 255, 255, .10); }
-
-@media (max-width: 768px) {
-    .ltp-auto-grid { grid-template-columns: 1fr; }
-    .ltp-auto-box { max-width: none; }
-    /* iOS tu phong to trang khi focus o nhap co font < 16px. */
-    .ltp-auto-field input, .ltp-auto-field select { font-size: 16px; }
-    .pae-toast { left: 12px; right: 12px; bottom: 12px; max-width: none; }
-}
-
-/* =====================================================================================
    GO THANH .app-subtabs O RIENG TRANG NAY (anh Sau chot 11/8/2026).
    2 trang ke hoach da co muc rieng trong sidebar nen thanh nay chi lap lai dieu huong va an
    mat chieu cao — nhat la tren dien thoai.
@@ -599,10 +545,16 @@
 
 /* Lý do vì sao tên vừa gõ bị trả về — nếu chỉ nháy đỏ suông thì người dùng tưởng
    hệ thống tự đổi sản phẩm, đúng cái hiểu nhầm đã xảy ra với "Đường đen bí đao". */
-.ltp-item .ltp-name-warn {
+.ltp-item .ltp-name-warn,
+.ltp-backup-item .ltp-name-warn {
     flex: 1 0 100%;
     margin: 2px 0 0 26px;
     font-size: 11.5px;
     line-height: 1.4;
     color: #b91c1c;
+}
+/* Dòng dự phòng không xuống hàng được: dòng báo nổi ngay dưới. */
+.ltp-backup-item .ltp-name-warn {
+    position: absolute; right: 8px; top: 100%; z-index: 5; margin: 0; padding: 3px 8px;
+    background: #fff; border: 1px solid #fca5a5; border-radius: 4px;
 }

@@ -28,6 +28,44 @@
         }).then(function (r) { return r.json(); });
     }
 
+    /* Các lệnh gọi máy chủ: bản máy tính và bản điện thoại (cuối tệp) cùng dùng. overrides: { mã nhân viên: { ot_hours, … } } số nhập tay chưa lưu. */
+    function getMonth(y, m, overrides) { return post('payslip_data', { year: y, month: m, overrides: JSON.stringify(overrides || {}) }); }
+    function getSaved(y, m) { return post('load_history_month', { year: y, month: m }); }
+    function saveMonth(y, m, overrides) { return post('save_month', { year: y, month: m, overrides: JSON.stringify(overrides || {}) }); }
+    function getAdjustments(y, m) { return post('output_adjustments_list', { year: y, month: m }); }
+    function saveAdjustment(id, y, m, amount, note) { return post('output_adjustment_save', { id: id, year: y, month: m, amount: amount, note: note }); }
+    function deleteAdjustment(id, y, m) { return post('output_adjustment_delete', { id: id, year: y, month: m }); }
+    function getProducts(y, m, onlyNew) { return post('output_by_product', { year: y, month: m, only_new: onlyNew ? 1 : 0 }); }
+    function getWebStatus(y, m) { return post('web_status', { year: y, month: m }); }
+    /** Gửi lên app, gửi mail: luôn gửi bản ĐÃ LƯU. confirmed = đã hỏi người gửi khi bản đó khác số đang tính (máy chủ trả need_confirm). */
+    function sendWeb(empId, y, m, userId, confirmed) {
+        var params = { employee_id: empId, year: y, month: m };
+        if (userId) params.user_id = userId;
+        if (confirmed) params.confirm_saved = 1;
+        return post('send_payslip_web', params);
+    }
+    function sendMail(empId, y, m, confirmed) {
+        var params = { employee_id: empId, year: y, month: m };
+        if (confirmed) params.confirm_saved = 1;
+        return post('send_payslip_email', params);
+    }
+    function recallSent(empId, y, m) { return post('recall_payslip_web', { employee_id: empId, year: y, month: m }); }
+    function saveSetting(key, value) {
+        return post('save_setting', { key: key, value: value }).then(function (res) {
+            if (res && res.success) {
+                CFG.settings[key] = value;
+                if (key === 'payroll.new_product_bonus_rate') CFG.newProductBonusRate = Number(value);
+            }
+            return res;
+        });
+    }
+    function saveAllowance(empId, value) {
+        return post('save_position_allowance', { employee_id: empId, value: value }).then(function (res) {
+            if (res && res.success) renderPosAllowList(res.data);
+            return res;
+        });
+    }
+
     function esc(s) {
         var d = document.createElement('div');
         d.textContent = s == null ? '' : String(s);
@@ -58,6 +96,13 @@
     function moneyInputParse(v) {
         var digits = String(v == null ? '' : v).replace(/[^\d]/g, '');
         return digits === '' ? 0 : parseInt(digits, 10);
+    }
+    /** Đọc số kiểu Việt: "2.500" là hai nghìn năm trăm, "21,5" (hoặc "21.5") là hai mươi mốt phẩy năm. Không đọc được → NaN. */
+    function numParse(v) {
+        var s = String(v == null ? '' : v).replace(/[\s\u00a0]/g, '');
+        if (/^[+-]?[1-9]\d{0,2}(\.\d{3})+(,\d+)?$/.test(s)) s = s.replace(/\./g, '');
+        s = s.replace(',', '.');
+        return /^[+-]?(\d+\.?\d*|\.\d+)$/.test(s) ? Number(s) : NaN;
     }
 
     function ov(empId, field, def) {
@@ -117,23 +162,27 @@
     /* ============================================================
      *  Tải dữ liệu (live hoặc lịch sử)
      * ============================================================ */
+    var first = null;       // lần hỏi lúc mở trang: bản điện thoại cần đúng tháng đó thì dùng luôn, khỏi hỏi lại
+    var turn = 0;           // lần hỏi mới nhất: câu trả lời của lần trước về trễ thì bỏ, kẻo bảng hiện số của tháng khác
+
     function loadLive() {
         state.historyMode = false;
         document.getElementById('pyHistoryBanner').style.display = 'none';
         renderTitle();
-        var overridesPayload = {};
-        Object.keys(state.overrides).forEach(function (eid) { overridesPayload[eid] = state.overrides[eid]; });
-        return post('payslip_data', { year: state.year, month: state.month, overrides: JSON.stringify(overridesPayload) })
-            .then(function (res) {
-                if (!res || !res.success) return;
-                state.employees = res.employees || [];
-                state.summary = res.summary || null;
-                render();
-            });
+        var mine = ++turn, asked = getMonth(state.year, state.month, state.overrides);
+        if (!first) first = { year: state.year, month: state.month, asked: asked };
+        return asked.then(function (res) {
+            if (!res || !res.success || mine !== turn) return;
+            state.employees = res.employees || [];
+            state.summary = res.summary || null;
+            render();
+        });
     }
 
     function loadHistory(y, m) {
-        return post('load_history_month', { year: y, month: m }).then(function (res) {
+        var mine = ++turn;
+        return getSaved(y, m).then(function (res) {
+            if (mine !== turn) return;
             if (!res || !res.success || !res.summary) {
                 alert('Chưa có lịch sử lương cho tháng ' + m + '/' + y + '.');
                 return;
@@ -153,6 +202,9 @@
         document.getElementById('pyTitle').textContent = 'Bảng lương tháng ' + state.month + ' năm ' + state.year;
         var link = document.getElementById('pyTimesheetLink');
         if (link) link.href = '?mod=payroll&controllers=payroll&action=timesheet&year=' + state.year + '&month=' + state.month;
+        // Đang xem bản đã lưu thì không có nút Lưu: bấm vào là tính lại theo số liệu bây giờ rồi ghi đè bản đang xem.
+        var save = document.getElementById('pyBtnSave');
+        if (save) save.style.display = state.historyMode ? 'none' : '';
     }
 
     /* ============================================================
@@ -394,9 +446,9 @@
                 if (CFG.readOnly) { btn.disabled = true; btn.title = 'Chỉ xem — không thể gửi.'; }
                 btn.addEventListener('click', function () {
                     btn.disabled = true;
-                    post('send_payslip_email', { employee_id: emp.employee_id, year: state.year, month: state.month }).then(function (res) {
-                        alert((res && res.message) || (res && res.success ? 'Đã gửi.' : 'Gửi thất bại.'));
+                    postMail(emp.employee_id, false).then(function (res) {
                         btn.disabled = false;
+                        if (!res.cancelled) alert(res.message || (res.success ? 'Đã gửi.' : 'Gửi thất bại.'));
                     });
                 });
                 var webBtn = document.createElement('button');
@@ -422,6 +474,14 @@
         return td;
     }
 
+    /** Gửi mail cho 1 người; máy chủ cần hỏi lại (bản đã lưu khác số đang tính) thì hiện hộp xác nhận. */
+    function postMail(empId, confirmed) {
+        return sendMail(empId, state.year, state.month, confirmed).then(function (res) {
+            if (res && res.need_confirm) return confirm(res.message) ? postMail(empId, true) : { success: false, cancelled: true };
+            return res || { success: false };
+        }).catch(function () { return { success: false, message: 'Mất kết nối, chưa rõ đã gửi hay chưa.' }; });
+    }
+
     /** Gửi bảng lương lần lượt cho toàn bộ nhân viên hợp lệ (tuần tự, tránh dồn tải mail server). */
     function sendAllPayslipEmails(btn) {
         var targets = state.employees.filter(function (e) { return e.supported && e.email; });
@@ -429,17 +489,19 @@
         if (!confirm('Gửi bảng lương cho ' + targets.length + ' nhân viên?')) return;
 
         btn.disabled = true;
-        var okCount = 0, failCount = 0;
+        var okCount = 0, failed = [];
         var chain = Promise.resolve();
         targets.forEach(function (emp) {
             chain = chain.then(function () {
-                return post('send_payslip_email', { employee_id: emp.employee_id, year: state.year, month: state.month })
-                    .then(function (res) { if (res && res.success) okCount++; else failCount++; });
+                return postMail(emp.employee_id, false).then(function (res) {
+                    if (res.success) okCount++;
+                    else failed.push(emp.full_name + (res.cancelled ? ' (đã hủy)' : ': ' + (res.message || 'lỗi')));
+                });
             });
         });
         chain.then(function () {
             btn.disabled = false;
-            alert('Đã gửi: ' + okCount + ' thành công' + (failCount ? ', ' + failCount + ' thất bại' : '') + '.');
+            alert('Đã gửi: ' + okCount + ' thành công.' + (failed.length ? '\nChưa gửi:\n- ' + failed.join('\n- ') : ''));
         });
     }
 
@@ -451,7 +513,7 @@
 
     function loadWebStatus() {
         var y = state.year, m = state.month;
-        return post('web_status', { year: y, month: m }).then(function (res) {
+        return getWebStatus(y, m).then(function (res) {
             if (!res || !res.success || y !== state.year || m !== state.month) return;
             state.web = res;
             paintWebStatus();
@@ -596,10 +658,7 @@
 
     /** Gọi máy chủ gửi cho 1 người; máy chủ cần hỏi lại (số lệch, gửi điều chỉnh) thì hiện hộp xác nhận. */
     function postSendWeb(empId, userId, confirmSaved) {
-        var params = { employee_id: empId, year: state.year, month: state.month };
-        if (userId) params.user_id = userId;
-        if (confirmSaved) params.confirm_saved = 1;
-        return post('send_payslip_web', params).then(function (res) {
+        return sendWeb(empId, state.year, state.month, userId, confirmSaved).then(function (res) {
             if (res && res.need_confirm) {
                 if (!confirm(res.message)) return { success: false, cancelled: true };
                 return postSendWeb(empId, userId, true);
@@ -644,7 +703,7 @@
             + (info.adjust_no > 0 ? 'Bản điều chỉnh bị rút, nhân viên xem lại bản gửi trước đó.' : 'Nhân viên sẽ không còn thấy bảng lương tháng này.')
             + '\n' + (info.viewed_at ? 'Nhân viên ĐÃ XEM lúc ' + shortDateTime(info.viewed_at) + '.' : 'Nhân viên chưa xem.'))) return;
         btn.disabled = true;
-        post('recall_payslip_web', { employee_id: emp.employee_id, year: state.year, month: state.month })
+        recallSent(emp.employee_id, state.year, state.month)
             .catch(function () { return { success: false, message: 'Lỗi mạng, chưa thu hồi được.' }; })
             .then(function (res) {
                 btn.disabled = false;
@@ -871,7 +930,7 @@
         var body = document.getElementById('pyProductListBody');
         body.innerHTML = '<tr><td colspan="2" class="py-grid-loading">Đang tải...</td></tr>';
         document.getElementById('pyProductListModal').classList.add('show');
-        post('output_by_product', { year: state.year, month: state.month, only_new: onlyNew ? 1 : 0 }).then(function (res) {
+        getProducts(state.year, state.month, onlyNew).then(function (res) {
             var list = (res && res.success) ? (res.data || []) : [];
             if (!list.length) {
                 body.innerHTML = '<tr><td colspan="2" class="py-grid-loading">' + (onlyNew ? 'Chưa có sản lượng sản phẩm mới trong tháng này.' : 'Chưa có sản lượng trong tháng này.') + '</td></tr>';
@@ -926,13 +985,13 @@
             if (!CFG.readOnly) {
                 li.querySelector('.py-adjust-edit').addEventListener('click', function () {
                     adjustEditingId = a.id;
-                    document.getElementById('pyAdjustAmount').value = a.amount;
+                    document.getElementById('pyAdjustAmount').value = num2(a.amount);
                     document.getElementById('pyAdjustNote').value = a.note || '';
                     document.getElementById('pyAdjustAddBtn').textContent = 'Cập nhật';
                 });
                 li.querySelector('.py-adjust-del').addEventListener('click', function () {
                     if (!confirm('Xóa điều chỉnh này?')) return;
-                    post('output_adjustment_delete', { id: a.id }).then(function (res) {
+                    deleteAdjustment(a.id, state.year, state.month).then(function (res) {
                         renderAdjustList((res && res.data) || []);
                         if (adjustEditingId === a.id) resetAdjustForm();
                         refreshInfoModal();
@@ -953,7 +1012,7 @@
             document.getElementById('pyAdjustSum').textContent = (s.output_adjustment >= 0 ? '+' : '') + num2(s.output_adjustment);
             document.getElementById('pyAdjustFinal').textContent = num2(s.output_qty);
         });
-        post('output_adjustments_list', { year: state.year, month: state.month }).then(function (res) {
+        getAdjustments(state.year, state.month).then(function (res) {
             renderAdjustList((res && res.data) || []);
         });
     }
@@ -970,13 +1029,13 @@
         if (ev.target === document.getElementById('pyAdjustModal')) document.getElementById('pyAdjustModal').classList.remove('show');
     });
     document.getElementById('pyAdjustAddBtn').addEventListener('click', function () {
-        var amount = document.getElementById('pyAdjustAmount').value;
+        var amount = numParse(document.getElementById('pyAdjustAmount').value);
         var note = document.getElementById('pyAdjustNote').value;
-        if (amount === '' || isNaN(Number(amount)) || Number(amount) === 0) {
+        if (!amount) {
             alert('Nhập số lượng cộng/trừ khác 0 (số âm để trừ).');
             return;
         }
-        post('output_adjustment_save', { id: adjustEditingId, year: state.year, month: state.month, amount: amount, note: note }).then(function (res) {
+        saveAdjustment(adjustEditingId, state.year, state.month, amount, note).then(function (res) {
             if (!res || !res.success) { alert((res && res.message) || 'Không thể lưu.'); return; }
             resetAdjustForm();
             renderAdjustList(res.data || []);
@@ -989,18 +1048,28 @@
     /* ============================================================
      *  Lưu tháng
      * ============================================================ */
+    /** Hỏi trước khi ghi đè tháng đã lưu: nói rõ ai đổi thực lãnh. saved: bản đang lưu · live: số máy chủ vừa tính, đúng cái sẽ được lưu. */
+    function overwriteText(y, m, saved, live) {
+        var old = {}, lines = [], now = new Date();
+        saved.forEach(function (e) { old[e.employee_id] = Math.round(Number(e.net_pay)); });
+        live.forEach(function (e) {
+            if (!e.supported || old[e.employee_id] === Math.round(e.net_pay)) return;
+            lines.push('- ' + e.full_name + ': ' + (old[e.employee_id] === undefined ? 'chưa có trong bản đã lưu' : money(old[e.employee_id])) + ' → ' + money(e.net_pay));
+        });
+        return 'Bảng lương tháng ' + m + '/' + y + ' đã được lưu trước đó. Ghi đè?\n\n'
+            + (lines.length ? 'Thực lãnh sẽ đổi:\n' + lines.join('\n') : 'Thực lãnh của mọi người giống bản đã lưu.')
+            + (lines.length && y * 12 + m < now.getFullYear() * 12 + now.getMonth() + 1 ? '\n\nTháng này đã qua, số mới tính theo chấm công và cài đặt bây giờ.' : '');
+    }
+
     var pyBtnSaveEl = document.getElementById('pyBtnSave');
     if (pyBtnSaveEl) {
         pyBtnSaveEl.addEventListener('click', function () {
-            post('check_already_saved', { year: state.year, month: state.month }).then(function (res) {
-                var proceed = true;
-                if (res && res.already_saved) {
-                    proceed = confirm('Bảng lương tháng ' + state.month + '/' + state.year + ' đã được lưu trước đó. Ghi đè?');
-                }
-                if (!proceed) return;
-                var overridesPayload = {};
-                Object.keys(state.overrides).forEach(function (eid) { overridesPayload[eid] = state.overrides[eid]; });
-                post('save_month', { year: state.year, month: state.month, overrides: JSON.stringify(overridesPayload) }).then(function (r) {
+            var y = state.year, m = state.month;
+            Promise.all([getSaved(y, m), getMonth(y, m, state.overrides)]).then(function (got) {
+                var old = got[0], live = got[1];
+                if (!old || !old.success || !live || !live.success) { alert('Chưa so được với bản đã lưu, thử lại.'); return; }
+                if (old.summary && !confirm(overwriteText(y, m, old.employees || [], live.employees || []))) return;
+                saveMonth(y, m, state.overrides).then(function (r) {
                     if (!r || !r.success) { alert('Lưu thất bại.'); return; }
                     var msg = 'Đã lưu ' + r.saved + ' nhân viên.';
                     if (r.skipped && r.skipped.length) {
@@ -1049,16 +1118,18 @@
     });
     function saveSettingInput(input) {
         var tr = input.closest('tr');
-        var key = tr.getAttribute('data-key');
         var type = tr.getAttribute('data-type');
-        var raw = type === 'currency' ? input.value.replace(/[^\d]/g, '') : input.value.trim();
-        return post('save_setting', { key: key, value: raw }).then(function (res) {
-            if (res && res.success && type === 'currency') {
-                input.value = Number(raw || 0).toLocaleString('vi-VN', { maximumFractionDigits: 0 });
-            }
+        var value = type === 'currency' ? moneyInputParse(input.value) : type === 'text' ? input.value.trim() : numParse(input.value);
+        if (value !== value || value < 0 || (type === 'percent' && value > 100)) {
+            return Promise.resolve({ success: false, message: tr.cells[0].textContent.trim() + ': ' + (type === 'percent' ? 'nhập số từ 0 đến 100, ví dụ 21,5.' : 'nhập số, ví dụ 2.500.') });
+        }
+        return saveSetting(tr.getAttribute('data-key'), String(value)).then(function (res) {
+            if (res && res.success) input.value = settingText(value);
             return res;
         });
     }
+    /** Chữ trong ô Cài đặt, viết như lúc mở trang. */
+    function settingText(v) { return typeof v === 'number' ? v.toLocaleString('vi-VN', { maximumFractionDigits: 4 }) : v; }
 
     document.querySelectorAll('#pySettingsTable input.py-settings-input').forEach(function (input) {
         input.addEventListener('change', function () {
@@ -1077,7 +1148,7 @@
             btn.disabled = false;
             var failed = results.filter(function (r) { return !r || !r.success; });
             if (failed.length) {
-                alert('Có ' + failed.length + ' cài đặt không lưu được.');
+                alert('Có ' + failed.length + ' cài đặt không lưu được.' + failed.map(function (r) { return r && r.message ? '\n- ' + r.message : ''; }).join(''));
             } else {
                 loadLive();
                 alert('Đã áp dụng cài đặt vào bảng lương.');
@@ -1104,11 +1175,12 @@
     }
 
     document.getElementById('pyPosAllowSaveBtn').addEventListener('click', function () {
-        var empId = document.getElementById('pyPosAllowEmp').value;
-        var value = document.getElementById('pyPosAllowValue').value;
-        post('save_position_allowance', { employee_id: empId, value: value }).then(function (res) {
+        var input = document.getElementById('pyPosAllowValue');
+        if (!/\d/.test(input.value)) { alert('Nhập số tiền phụ cấp, 0 là bỏ phụ cấp.'); return; }
+        var value = moneyInputParse(input.value);
+        saveAllowance(document.getElementById('pyPosAllowEmp').value, value).then(function (res) {
             if (res && res.success) {
-                renderPosAllowList(res.data);
+                input.value = moneyInputFormat(value);
                 loadLive();
             } else {
                 alert((res && res.message) || 'Không thể lưu.');
@@ -1138,4 +1210,50 @@
      *  Khởi động
      * ============================================================ */
     loadLive();
+
+    /* ============================================================
+     *  Cho bản điện thoại (payslip_mobile.js): đúng những lệnh ở trên, hỏng thì Promise báo lỗi kèm câu của máy chủ
+     * ============================================================ */
+    function must(asked, msg) {
+        return asked.then(function (res) {
+            if (res && res.success) return res;
+            throw new Error((res && res.message) || msg);
+        });
+    }
+    /** Lệnh gửi: máy chủ hỏi lại (need_account, need_confirm) là câu trả lời bình thường, không phải lỗi. */
+    function mustSend(asked) {
+        return asked.then(function (res) {
+            if (res && (res.success || res.need_account || res.need_confirm)) return res;
+            throw new Error((res && res.message) || 'Gửi thất bại.');
+        });
+    }
+    var list = function (res) { return res.data || []; };
+    window.PS_CORE = {
+        month: function (y, m) {                                    // { summary, employees }: tính theo chấm công, cài đặt bây giờ và số nhập tay ĐÃ LƯU
+            var asked = first && first.year === y && first.month === m ? first.asked : getMonth(y, m);
+            first = {};
+            return must(asked, 'Chưa tải được bảng lương.');
+        },
+        check: function (y, m, overrides) { return must(getMonth(y, m, overrides), 'Chưa tính được lương.'); },      // như month, thêm số vừa nhập chưa lưu
+        saved: function (y, m) { return must(getSaved(y, m), 'Chưa tải được bản đã lưu.'); },                         // { summary, employees }, chưa lưu thì summary là null
+        months: function () { return must(post('saved_months'), 'Chưa tải được các tháng đã lưu.').then(list); },     // [{ year, month, saved_at, people, net_total }]
+        save: function (y, m, overrides) { return must(saveMonth(y, m, overrides), 'Lưu thất bại.'); },               // { saved, skipped }
+        adjustments: function (y, m) { return must(getAdjustments(y, m), 'Chưa tải được các lần điều chỉnh.').then(list); },
+        saveAdjustment: function (id, y, m, amount, note) { return must(saveAdjustment(id, y, m, amount, note), 'Không thể lưu.').then(list); },      // id = 0: thêm
+        deleteAdjustment: function (id, y, m) { return must(deleteAdjustment(id, y, m), 'Không thể xóa.').then(list); },
+        products: function (y, m, onlyNew) { return must(getProducts(y, m, onlyNew), 'Chưa tải được sản lượng.').then(list); },
+        status: function (y, m) { return must(getWebStatus(y, m), 'Chưa tải được tình trạng gửi.'); },                // { accounts, employees }
+        send: function (empId, y, m, userId, confirmed) { return mustSend(sendWeb(empId, y, m, userId, confirmed)); },
+        mail: function (empId, y, m, confirmed) { return mustSend(sendMail(empId, y, m, confirmed)); },
+        recall: function (empId, y, m) { return must(recallSent(empId, y, m), 'Thu hồi thất bại.'); },
+        saveSetting: function (key, value) {                        // value đã đọc thành số; ô ở khung Cài đặt của máy tính đổi theo
+            return must(saveSetting(key, String(value)), 'Không thể lưu cài đặt.').then(function () {
+                var input = document.querySelector('#pySettingsTable tr[data-key="' + key + '"] input');
+                if (input) input.value = settingText(value);
+            });
+        },
+        allowances: function () { return must(post('list_position_allowances'), 'Chưa tải được phụ cấp chức vụ.').then(list); },     // [{ employee_id, full_name, position_allowance }], chỉ người đang có
+        saveAllowance: function (empId, value) { return must(saveAllowance(empId, value), 'Không thể lưu.').then(list); },
+        reload: function () { return state.historyMode ? loadHistory(state.year, state.month) : loadLive(); }           // vẽ lại bảng máy tính theo số liệu mới
+    };
 })();

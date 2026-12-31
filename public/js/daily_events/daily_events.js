@@ -25,6 +25,9 @@
     var myAvatarUrl = '';
     var composerTags = [];   // [{id, fullname}]
     var commentFiles = {};   // key -> File[] đang chờ gửi kèm bình luận/trả lời
+    var sendingKeys = {};    // key -> true: ô đó đang chờ máy chủ trả lời, bấm Gửi / Enter lần nữa thì bỏ qua
+    // Mở từ chuông mà bài không còn (đã xóa, đã bỏ gắn thẻ) -> báo ở đầu trang.
+    var permalinkGone = !BOOT.permalink && /[?&]post=0*[1-9]/.test(location.search);
 
     /* ---------------- Helpers cơ bản ---------------- */
     function $(sel, ctx) { return (ctx || document).querySelector(sel); }
@@ -60,7 +63,19 @@
         return { hashtag: '', keyword: raw };
     }
 
-    function api(action, data, isForm) {
+    /** Chữ đang tìm -> RegExp khớp đúng như máy chủ (dew_search_regex trong libraries/daily_events_wall.php, sửa một chỗ thì
+     *  sửa cả hai): gõ không dấu thì khớp mọi kiểu dấu ("thung" ra "thùng"), gõ có dấu thì phải đúng dấu. Trống -> null. */
+    var ACCENTS = { a: 'àáạảãâầấậẩẫăằắặẳẵ', e: 'èéẹẻẽêềếệểễ', i: 'ìíịỉĩ', o: 'òóọỏõôồốộổỗơờớợởỡ', u: 'ùúụủũưừứựửữ', y: 'ỳýỵỷỹ', d: 'đ' };
+    function searchRegex(keyword) {
+        var words = String(keyword || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+        if (!words.length) return null;
+        return new RegExp(words.map(function (w) {
+            return w.replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&').replace(/[aeiouyd]/g, function (c) { return '[' + c + ACCENTS[c] + ']'; });
+        }).join('\\s+'), 'giu');
+    }
+
+    /** Gọi máy chủ → Promise<json>. Mất mạng, trả lời hỏng thì NÉM lỗi để bên gọi tự xử lý (bản điện thoại); bản máy tính gọi qua api(). */
+    function call(action, data, isForm) {
         var opt = { method: 'POST' };
         if (isForm) {
             opt.body = data; // FormData
@@ -77,8 +92,10 @@
             opt.headers = { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' };
             opt.body = parts.join('&');
         }
-        return fetch(ACT + action, opt).then(function (r) { return r.json(); })
-            .catch(function () { toast('Lỗi kết nối máy chủ.', false); return null; });
+        return fetch(ACT + action, opt).then(function (r) { return r.json(); });
+    }
+    function api(action, data, isForm) {
+        return call(action, data, isForm).catch(function () { toast('Lỗi kết nối máy chủ.', false); return null; });
     }
 
     function toast(msg, ok) {
@@ -87,7 +104,7 @@
         el.textContent = msg;
         document.body.appendChild(el);
         requestAnimationFrame(function () { el.classList.add('show'); });
-        setTimeout(function () { el.classList.remove('show'); setTimeout(function () { el.remove(); }, 250); }, 2200);
+        setTimeout(function () { el.classList.remove('show'); setTimeout(function () { el.remove(); }, 250); }, Math.max(2200, String(msg).length * 50)); // câu dài thì để lâu hơn cho kịp đọc
     }
 
     /* ---------------- Thời gian tương đối ---------------- */
@@ -115,11 +132,17 @@
 
     /* ---------------- Định dạng chữ [b]/[i]/[u]/[color=..] — cùng quy ước với chat ---------------- */
     // Chạy trên text ĐÃ esc() (an toàn XSS: chỉ 4 mẫu cố định được thay, không chèn HTML tự do).
-    function applyTextFormatDisplay(html) {
-        html = html.replace(/\[color=(red|yellow|blue|green)\]([\s\S]*?)\[\/color\]/g, '<span class="dew-fmt-color-$1">$2</span>');
+    // editable = true: ra <font color>, <u> THẬT như nút định dạng vẫn tạo ra. serializeEditable() chỉ đọc lại được các thẻ
+    // đó; dùng class như lúc hiển thị thì mở bài ra sửa là mất màu, mất gạch chân.
+    function applyTextFormatDisplay(html, editable) {
+        html = html.replace(/\[color=(red|yellow|blue|green)\]([\s\S]*?)\[\/color\]/g, function (m, color, inner) {
+            return editable
+                ? '<font color="' + DEW_FMT_COLORS[color] + '">' + inner + '</font>'
+                : '<span class="dew-fmt-color-' + color + '">' + inner + '</span>';
+        });
         html = html.replace(/\[b\]([\s\S]*?)\[\/b\]/g, '<strong>$1</strong>');
         html = html.replace(/\[i\]([\s\S]*?)\[\/i\]/g, '<em>$1</em>');
-        html = html.replace(/\[u\]([\s\S]*?)\[\/u\]/g, '<span class="dew-fmt-underline">$1</span>');
+        html = html.replace(/\[u\]([\s\S]*?)\[\/u\]/g, editable ? '<u>$1</u>' : '<span class="dew-fmt-underline">$1</span>');
         return html;
     }
 
@@ -250,7 +273,7 @@
      *  (hiển thị định dạng THẬT thay vì thẻ ngoặc vuông thô) — không linkify #hashtag ở đây
      *  (tránh chèn <a> làm rối lúc gõ tiếp/serialize lại qua serializeEditable()). */
     function rawContentToEditableHtml(content) {
-        return applyTextFormatDisplay(esc(content)).replace(/\n/g, '<br>');
+        return applyTextFormatDisplay(esc(content), true).replace(/\n/g, '<br>');
     }
     /** Đưa con trỏ về cuối nội dung 1 ô contenteditable đang giữ focus. */
     function moveCursorToEnd(el) {
@@ -265,7 +288,8 @@
 
     /* ---------------- Nội dung: định dạng + xuống dòng + #hashtag click được ---------------- */
     function linkify(text) {
-        var out = applyTextFormatDisplay(esc(text));
+        // Dấu ' thành &apos; chứ không phải &#39;: "#39" trong đó bị nhận nhầm là #chủ_đề, chữ "it's" hiện thành "it&#39;s".
+        var out = applyTextFormatDisplay(esc(text).replace(/&#39;/g, '&apos;'));
         out = out.replace(/\n/g, '<br>');
         out = out.replace(/#([\p{L}\p{N}_]{2,100})/gu, function (m, tag) {
             return '<a href="#" class="dew-hashtag" data-tag="' + esc(tag.toLowerCase()) + '">#' + esc(tag) + '</a>';
@@ -319,6 +343,151 @@
         }).join('') + '</div>';
     }
 
+    /* ---------------- Ảnh / tệp kèm: gửi sau khi bài, bình luận đã vào máy chủ ----------------
+     * Gửi từng tệp một. Mất mạng hay máy chủ không nhận thì tệp nằm lại ở đúng bài / bình luận đó (còn mở trang này),
+     * có dải báo với nút Gửi lại và Bỏ. */
+    var BLOCKED_EXT = ['php', 'php3', 'php4', 'php5', 'phtml', 'phar', 'exe', 'sh', 'bat', 'cmd', 'htaccess']; // như dew_save_attachments()
+    var MAX_FILE_MB = 25;
+    var NO_NETWORK = 'Mất mạng';
+    var uploads = [];         // [{ type: 'post' | 'comment', id, postId, file, error, known, unsure }]
+    var uploading = false;
+    var savedIds = [];        // mã các tệp trang này đã gửi xong
+
+    /** Các tệp máy chủ chắc chắn không nhận -> câu báo; gửi được hết -> ''. */
+    function fileRefusal(files) {
+        return files.map(function (f) {
+            var name = f.name || 'Tệp', ext = (/\.([^.]*)$/.exec(name) || ['', ''])[1].toLowerCase();
+            if (BLOCKED_EXT.indexOf(ext) !== -1) return 'Không gửi được tệp .' + ext + ': ' + name + '.';
+            return f.size > MAX_FILE_MB * 1024 * 1024 ? 'Tệp nặng hơn ' + MAX_FILE_MB + ' MB nên không gửi được: ' + name + '.' : '';
+        }).filter(Boolean).join(' ');
+    }
+    function findPost(id) {
+        return state.rows.filter(function (r) { return r.id === id; })[0] || (BOOT.permalink && BOOT.permalink.id === id ? BOOT.permalink : null);
+    }
+    /** Bài, hoặc bình luận / trả lời mã id nằm trong dữ liệu bài p. Không còn -> null. */
+    function ownerOf(p, type, id) {
+        if (!p || type === 'post') return p || null;
+        return (p.comments || []).reduce(function (all, c) { return all.concat(c, c.replies || []); }, [])
+            .filter(function (c) { return c.id === id; })[0] || null;
+    }
+    /** known: mã các tệp bài / bình luận đã có sẵn trước khi gửi tệp này. */
+    function uploadItem(type, id, postId, file) {
+        var owner = ownerOf(findPost(postId), type, id);
+        return { type: type, id: id, postId: postId, file: file, error: '', unsure: false, known: ((owner && owner.attachments) || []).map(function (a) { return a.id; }) };
+    }
+    function uploadsOf(type, id) { return uploads.filter(function (x) { return x.type === type && x.id === id; }); }
+    function uploadNoun(list) { return list.every(function (x) { return /^image\//.test(x.file.type); }) ? 'ảnh' : 'tệp'; }
+
+    /** Gửi 1 tệp -> Promise<{ ok, message }>; mất mạng, trả lời hỏng thì ném lỗi.
+     *  Lần trước mất câu trả lời (unsure) thì đọc lại bài xem tệp đã vào chưa rồi mới gửi, kẻo một ảnh vào hai lần. */
+    function uploadOne(it) {
+        var check = !it.unsure ? Promise.resolve(false) : call('wall_post_get', { id: it.postId }).then(function (j) {
+            var now = ownerOf(j.data, it.type, it.id);
+            if (!now) return true; // bài / bình luận đã bị xóa: thôi không gửi nữa
+            return now.attachments.some(function (a) {
+                if (a.name !== it.file.name || it.known.indexOf(a.id) !== -1 || savedIds.indexOf(a.id) !== -1) return false;
+                savedIds.push(a.id);
+                return true;
+            });
+        });
+        return check.then(function (done) {
+            if (done) return { ok: true };
+            var fd = new FormData();
+            fd.append('owner_type', it.type);
+            fd.append('owner_id', it.id);
+            fd.append('files[]', it.file, it.file.name);
+            it.unsure = true;
+            return call('wall_upload_add', fd, true).then(function (r) {
+                it.unsure = false;
+                if (!r.saved || !r.saved.length) return { ok: false, message: (r.errors || []).join('. ') || 'Máy chủ không nhận tệp' };
+                r.saved.forEach(function (a) { savedIds.push(a.id); });
+                return { ok: true };
+            });
+        });
+    }
+
+    /** Gửi lần lượt mọi tệp đang chờ; gửi xong tệp cuối của bài / bình luận nào thì đọc lại bài đó cho ảnh hiện ra. */
+    function runUploads() {
+        if (uploading) return;
+        var it = uploads.filter(function (x) { return !x.error; })[0];
+        if (!it) return;
+        uploading = true;
+        uploadOne(it).then(function (r) {
+            uploading = false;
+            if (r.ok) uploads = uploads.filter(function (x) { return x !== it; });
+            else { it.error = r.message; toast(r.message, false); }
+            if (!uploadsOf(it.type, it.id).some(function (x) { return !x.error; })) refreshPost(it.postId);
+            renderPending();
+            runUploads();
+        }, function (err) {
+            uploading = false;
+            // Mất mạng thì các tệp sau cũng không đi được: dừng cả hàng, chờ bấm Gửi lại.
+            uploads.forEach(function (x) { if (!x.error) x.error = err instanceof TypeError ? NO_NETWORK : 'Máy chủ trả lời không đúng'; });
+            renderPending();
+            toast(uploads.length + ' ' + uploadNoun(uploads) + ' chưa gửi được' + (err instanceof TypeError ? ' vì mất mạng.' : '.'), false);
+        });
+    }
+
+    /** Dải báo tệp chưa gửi xong của 1 bài / bình luận; không có thì ''. */
+    function pendingHtml(type, id) {
+        var list = uploadsOf(type, id);
+        if (!list.length) return '';
+        var failed = list.filter(function (x) { return x.error; })[0], noun = uploadNoun(list), inner;
+        if (!failed) {
+            inner = '<i class="fa-solid fa-spinner fa-spin"></i><div>Đang gửi ' + list.length + ' ' + noun + '…</div>';
+        } else {
+            var offline = failed.error === NO_NETWORK;
+            inner = '<i class="fa-solid fa-triangle-exclamation"></i><div>'
+                + '<b>' + list.length + ' ' + noun + ' chưa gửi được' + (offline ? ' vì mất mạng' : '') + '</b>'
+                + '<span>' + (offline ? '' : esc(failed.error.replace(/\.$/, '')) + '. ') + (type === 'post' ? 'Bài đã đăng' : 'Bình luận đã gửi') + ', '
+                    + noun + ' còn giữ ở trang này. Đóng trang là mất.</span>'
+                + '<div class="dew-pending-actions">'
+                    + '<button type="button" class="dew-btn dew-pending-retry">Gửi lại</button>'
+                    + '<button type="button" class="dew-btn dew-pending-drop">Bỏ ' + noun + '</button>'
+                + '</div></div>';
+        }
+        return '<div class="dew-pending' + (failed ? ' is-err' : '') + '" data-type="' + type + '" data-id="' + id + '">' + inner + '</div>';
+    }
+    /** Vẽ lại các dải báo đang có. Chưa kịp hiện ra vì mất mạng ngay sau khi gửi: bình luận thì dải nằm trên ô viết của bài,
+     *  bài thì dải nằm đầu Tường. */
+    function renderPending() {
+        $all('.dew-pending').forEach(function (el) {
+            el.outerHTML = pendingHtml(el.getAttribute('data-type'), Number(el.getAttribute('data-id')));
+        });
+        uploads.forEach(function (it) {
+            if ($('.dew-pending[data-type="' + it.type + '"][data-id="' + it.id + '"]')) return;
+            var posts = $all('.dew-post[data-id="' + it.postId + '"]');
+            posts.forEach(function (post) {
+                var next = post.querySelector(it.type === 'post' ? '.dew-post-actions' : '.dew-comments > .dew-comment-compose');
+                if (next) next.insertAdjacentHTML('beforebegin', pendingHtml(it.type, it.id));
+            });
+            if (!posts.length) $('#dew-feed').insertAdjacentHTML('afterbegin', pendingHtml(it.type, it.id));
+        });
+    }
+    function retryUploads() {
+        uploads.forEach(function (x) { x.error = ''; });
+        renderPending();
+        runUploads();
+    }
+    /** Bỏ các tệp chưa gửi được. Bài / bình luận không chữ, không ảnh nào thì để lại chỉ là một ô trống: hỏi rồi xóa luôn. */
+    function dropUploads(type, id, post) {
+        var all = uploadsOf(type, id), failed = all.filter(function (x) { return x.error; });
+        if (!failed.length) return;
+        var postId = failed[0].postId, owner = ownerOf(post === undefined ? findPost(postId) : post, type, id);
+        if (!owner && post === undefined) { // chưa hiện ra trên trang: đọc lại mới biết có chữ hay không
+            api('wall_post_get', { id: postId }).then(function (j) { if (j) dropUploads(type, id, j.data || null); });
+            return;
+        }
+        var forget = function () { uploads = uploads.filter(function (x) { return failed.indexOf(x) === -1; }); renderPending(); };
+        if (!owner || owner.content || owner.attachments.length || failed.length < all.length) { forget(); return; }
+        if (!confirm((type === 'post' ? 'Bài' : 'Bình luận') + ' này không có chữ. Bỏ ' + uploadNoun(failed) + ' thì xóa luôn ' + (type === 'post' ? 'bài' : 'bình luận') + '?')) return;
+        api(type === 'post' ? 'wall_post_delete' : 'wall_comment_delete', { id: id }).then(function (res) {
+            if (!res || !res.success) { if (res) toast(res.message || 'Không thể xóa.', false); return; }
+            forget();
+            if (type === 'post') removePost(id); else refreshPost(postId);
+        });
+    }
+
     /* ---------------- Cảm xúc (post + comment) ---------------- */
     function reactionsHtml(targetType, id, reactions) {
         if (!reactions || !reactions.length) return '';
@@ -335,8 +504,11 @@
         }).join('') + '</div>';
     }
 
+    /** Như dew_can_view_post(): quản trị xem được bài người khác, nhưng chưa được gắn thẻ thì máy chủ không nhận bình luận. */
+    function canComment(p) { return !!p.is_mine || !!p.my_tag; }
+
     /* ---------------- Bình luận + trả lời (thụt lề, tối đa 1 cấp) ---------------- */
-    function commentHtml(c, isReply) {
+    function commentHtml(c, isReply, canReply) {
         var cls = 'dew-comment' + (isReply ? ' dew-comment-reply' : '');
         var moreMenu = c.can_delete
             ? '<div class="dew-comment-more-wrap">'
@@ -346,10 +518,10 @@
                 + '</div>'
               + '</div>'
             : '';
-        var replyBtn = !isReply ? '<button type="button" class="dew-comment-replybtn" data-id="' + c.id + '">Trả lời</button>' : '';
+        var replyBtn = !isReply && canReply ? '<button type="button" class="dew-comment-replybtn" data-id="' + c.id + '">Trả lời</button>' : '';
         var repliesHtml = (!isReply && c.replies && c.replies.length)
             ? '<div class="dew-comment-replies">' + c.replies.map(function (r) { return commentHtml(r, true); }).join('') + '</div>' : '';
-        var replyBox = !isReply
+        var replyBox = !isReply && canReply
             ? '<div class="dew-reply-compose" data-parent-id="' + c.id + '" style="display:none;">'
                 + composeRowHtml('reply:' + c.id)
               + '</div>' : '';
@@ -365,6 +537,7 @@
                     + moreMenu
                 + '</div>'
                 + renderAttachments(c.attachments)
+                + pendingHtml('comment', c.id)
                 + '<div class="dew-comment-meta">'
                     + '<span class="dew-comment-time">' + timeAgo(c.created_at) + '</span>'
                     + '<span class="dew-reactbtn-wrap">'
@@ -399,7 +572,7 @@
      *    kèm / gửi nằm sau nút "..." — bấm mới xổ ra. */
     function composeRowHtml(key) {
         var n = (commentFiles[key] || []).length;
-        return '<div class="dew-comment-compose" data-key="' + esc(key) + '">'
+        return '<div class="dew-comment-compose' + (sendingKeys[key] ? ' is-sending' : '') + '" data-key="' + esc(key) + '">'
             + '<div class="dew-comment-compose-wrap">'
                 + commentFmtPopHtml()
                 + '<div class="dew-comment-compose-body">'
@@ -419,8 +592,22 @@
         + '</div>';
     }
 
+    /** Ảnh, tệp đang có của bài, hiện trong khung sửa để bỏ bớt: bấm × chỉ đánh dấu (is-dropped), lưu bài mới xóa trên máy chủ. */
+    function editOldFilesHtml(list) {
+        if (!list || !list.length) return '';
+        return '<div class="dew-edit-old">' + list.map(function (a) {
+            return '<div class="iu-thumb" data-id="' + a.id + '">'
+                + (a.is_image
+                    ? '<img src="' + esc(a.file_url) + '" alt="">'
+                    : '<i class="fa-solid fa-file-lines iu-file-ico"></i><span class="iu-file-name">' + esc(a.name || 'Tệp đính kèm') + '</span>')
+                + '<button type="button" class="iu-remove dew-old-remove" title="Bỏ ' + (a.is_image ? 'ảnh' : 'tệp') + ' này khỏi bài">&times;</button>'
+            + '</div>';
+        }).join('') + '</div>';
+    }
+
     /* ---------------- Bài đăng ---------------- */
     function postHtml(p) {
+        var canReply = canComment(p);
         var canPin = p.my_tag !== null && p.my_tag !== undefined;
         var pinBar = '';
         if (canPin) {
@@ -445,9 +632,9 @@
                 + '<i class="fa-solid fa-chevron-up"></i> Xem thêm ' + olderComments.length + ' bình luận</button>'
             : '';
         var olderHtml = olderComments.length
-            ? '<div class="dew-comments-older" style="display:none;">' + olderComments.map(function (c) { return commentHtml(c, false); }).join('') + '</div>'
+            ? '<div class="dew-comments-older" style="display:none;">' + olderComments.map(function (c) { return commentHtml(c, false, canReply); }).join('') + '</div>'
             : '';
-        var latestHtml = latestComment ? commentHtml(latestComment, false) : '';
+        var latestHtml = latestComment ? commentHtml(latestComment, false, canReply) : '';
 
         var editBox = p.can_edit
             ? '<div class="dew-post-editbox" style="display:none;">'
@@ -460,6 +647,7 @@
                         + '<ul class="dew-dropdown dew-edit-tag-dropdown"></ul>'
                     + '</div>'
                 + '</div>'
+                + editOldFilesHtml(p.attachments)
                 + '<div class="wp-invoice-upload dew-dropzone dew-edit-dropzone">'
                     + '<div class="iu-dropzone">'
                         + '<i class="fa-solid fa-paste"></i>'
@@ -490,6 +678,7 @@
             + (p.content || p.can_edit ? '<div class="dew-post-content">' + linkify(p.content) + '</div>' : '')
             + editBox
             + renderAttachments(p.attachments)
+            + pendingHtml('post', p.id)
             + tagsHtml
             + pinBar
             + reactionsHtml('post', p.id, p.reactions)
@@ -506,26 +695,56 @@
                 + moreToggle
                 + olderHtml
                 + latestHtml
-                + composeRowHtml('post:' + p.id)
+                + (canReply ? composeRowHtml('post:' + p.id)
+                    : '<div class="dew-readonly-note">Bạn đang xem bằng quyền quản trị. Người đăng gắn thẻ bạn thì bạn mới bình luận được.</div>')
             + '</div>'
         + '</article>';
     }
 
     /* ---------------- Render Tường ---------------- */
+    function isSearching() { return !!(state.hashtag || state.keyword); }
+    /** Khung "mở từ thông báo" nằm trên Tường. Đang tìm thì tạm ẩn (bài đó khớp thì có trong kết quả). -> đang hiện hay không */
+    function showPermalinkBox() {
+        var on = !isSearching() && !!(BOOT.permalink || permalinkGone);
+        $('#dew-permalink').style.display = on ? '' : 'none';
+        return on;
+    }
+    var typing = {};      // id bài -> ô bình luận đang gõ dở: bài khuất đi lúc tìm thì chữ chờ ở đây, bài hiện lại thì trả về
     function renderFeed() {
         var feed = $('#dew-feed');
-        feed.innerHTML = state.rows.map(postHtml).join('');
+        $all('.dew-post', feed).forEach(function (el) {
+            var st = keepTyping(el);
+            if (Object.keys(st.saved).length) typing[el.getAttribute('data-id')] = st;
+            else delete typing[el.getAttribute('data-id')];
+        });
+        // Bài đang nằm ở khung phía trên thì Tường không lặp lại.
+        var topId = showPermalinkBox() && BOOT.permalink ? BOOT.permalink.id : 0;
+        feed.innerHTML = state.rows.filter(function (p) { return p.id !== topId; }).map(postHtml).join('');
+        $all('.dew-post', feed).forEach(function (el) {
+            var st = typing[el.getAttribute('data-id')];
+            if (st) putTyping(el, st);
+        });
+        Object.keys(typing).forEach(function (id) {      // bài đang khuất: lúc hiện lại không giành con trỏ của ô khác
+            Object.keys(typing[id].saved).forEach(function (key) { typing[id].saved[key].focused = false; });
+        });
         $('#dew-feed-empty').style.display = state.rows.length ? 'none' : '';
         $('#dew-load-more').style.display = state.rows.length < state.total ? '' : 'none';
         rememberSignatures();
+        renderPending(); // dải báo của bài vừa đăng mà chưa có trên Tường
     }
 
     function renderPermalink() {
         var box = $('#dew-permalink');
         var p = BOOT.permalink;
-        if (!p) { box.style.display = 'none'; box.innerHTML = ''; return; }
-        box.style.display = '';
-        box.innerHTML = '<div class="dew-permalink-badge"><i class="fa-solid fa-link"></i> Bài viết bạn được gắn thẻ (mở từ thông báo)</div>' + postHtml(p);
+        showPermalinkBox();
+        if (!p) {
+            box.innerHTML = !permalinkGone ? '' : '<div class="dew-gone"><i class="fa-solid fa-link-slash"></i>'
+                + '<div><b>Bài này không xem được nữa</b><span>Người đăng đã xóa bài, hoặc đã bỏ gắn thẻ bạn.</span></div>'
+                + '<button type="button" class="dew-gone-close" title="Đóng">&times;</button></div>';
+            return;
+        }
+        box.innerHTML = '<div class="dew-permalink-badge"><i class="fa-solid fa-link"></i> '
+            + (p.my_tag && !p.is_mine ? 'Bài viết bạn được gắn thẻ (mở từ thông báo)' : 'Bài viết mở từ thông báo') + '</div>' + postHtml(p);
         rememberSignatures();
     }
 
@@ -577,39 +796,49 @@
         });
     }
 
+    /** Trước khi vẽ lại một bài: nhớ chữ đang gõ, các ô trả lời đang mở, phần "bình luận trước" đang mở. */
+    function keepTyping(el) {
+        var older = el.querySelector('.dew-comments-older');
+        return {
+            replies: $all('.dew-reply-compose', el)
+                .filter(function (b) { return b.style.display !== 'none'; })
+                .map(function (b) { return b.getAttribute('data-parent-id'); }),
+            older: !!older && older.style.display !== 'none',
+            saved: saveComposeState(el)
+        };
+    }
+    function putTyping(el, st) {
+        st.replies.forEach(function (pid) {
+            var box = el.querySelector('.dew-reply-compose[data-parent-id="' + pid + '"]');
+            if (box) box.style.display = '';
+        });
+        if (st.older) {
+            var older = el.querySelector('.dew-comments-older');
+            var toggle = el.querySelector('.dew-comments-more');
+            if (older) older.style.display = '';
+            if (toggle) toggle.innerHTML = '<i class="fa-solid fa-chevron-down"></i> Ẩn bớt bình luận';
+        }
+        restoreComposeState(el, st.saved);
+    }
+
     /** Vẽ lại đúng 1 bài (không đụng các bài khác) — dùng cho poll realtime + sau khi thêm/xóa bình luận/cảm xúc. */
     function updatePostInPlace(p) {
-        var findIn = function (root) { return root.querySelector('.dew-post[data-id="' + p.id + '"]'); };
-        var el = findIn($('#dew-feed')) || findIn($('#dew-permalink'));
-        if (!el) return;
-
-        // Đang sửa dở bài -> bỏ qua lượt này, tránh mất nội dung đang gõ.
+        // Đang tìm thì bài mở từ chuông có hai bản (khung trên đang ẩn + trong kết quả): vẽ lại cả hai.
+        $all('#dew-permalink .dew-post[data-id="' + p.id + '"], #dew-feed .dew-post[data-id="' + p.id + '"]').forEach(function (el) { redrawPost(el, p); });
+    }
+    function redrawPost(el, p) {
+        // Đang sửa dở bài, hoặc đang chờ lưu -> bỏ qua lượt này, tránh mất nội dung đang gõ.
         var editBox = el.querySelector('.dew-post-editbox');
-        if (editBox && editBox.style.display !== 'none') return;
+        if (editBox && (editBox.style.display !== 'none' || editBox.__saving)) return;
 
-        var openReplyIds = $all('.dew-reply-compose', el)
-            .filter(function (b) { return b.style.display !== 'none'; })
-            .map(function (b) { return b.getAttribute('data-parent-id'); });
-        var olderBoxEl = el.querySelector('.dew-comments-older');
-        var olderWasOpen = !!olderBoxEl && olderBoxEl.style.display !== 'none';
-        var saved = saveComposeState(el);
+        var st = keepTyping(el);
 
         var wrap = document.createElement('div');
         wrap.innerHTML = postHtml(p);
         var newEl = wrap.firstChild;
         el.replaceWith(newEl);
 
-        openReplyIds.forEach(function (pid) {
-            var box = newEl.querySelector('.dew-reply-compose[data-parent-id="' + pid + '"]');
-            if (box) box.style.display = '';
-        });
-        if (olderWasOpen) {
-            var newOlder = newEl.querySelector('.dew-comments-older');
-            var newToggle = newEl.querySelector('.dew-comments-more');
-            if (newOlder) newOlder.style.display = '';
-            if (newToggle) newToggle.innerHTML = '<i class="fa-solid fa-chevron-down"></i> Ẩn bớt bình luận';
-        }
-        restoreComposeState(newEl, saved);
+        putTyping(newEl, st);
         postSignatures[p.id] = postSignature(p);
     }
 
@@ -656,15 +885,45 @@
     }
 
     /* ---------------- Tải trang / tìm theo hashtag ---------------- */
-    function reloadFeed(page) {
-        return api('wall_post_list', { page: page || 1, hashtag: state.hashtag, keyword: state.keyword }).then(function (j) {
-            if (!j || !j.success) return;
-            if ((page || 1) === 1) state.rows = j.rows || [];
-            else state.rows = state.rows.concat(j.rows || []);
+    var feedSeq = 0;
+    function reloadFeed() {
+        var seq = ++feedSeq;
+        return api('wall_post_list', { page: 1, hashtag: state.hashtag, keyword: state.keyword }).then(function (j) {
+            if (!j || !j.success || seq !== feedSeq) return; // đã tìm chữ khác, bấm lần khác: câu trả lời cũ về trễ thì bỏ
+            state.rows = j.rows || [];
             state.total = j.total || 0;
             state.page = j.page || 1;
             renderFeed();
         });
+    }
+
+    /** "Xem thêm bài cũ hơn". Vừa xóa bài thì các bài sau dồn lên trang trước, nên hỏi lại từ trang còn thiếu và bỏ bài đã có. */
+    function loadMore() {
+        var seq = ++feedSeq, last = state.page + 1, asks = [];
+        for (var p = Math.floor(state.rows.length / state.perPage) + 1; p <= last; p++) {
+            asks.push(api('wall_post_list', { page: p, hashtag: state.hashtag, keyword: state.keyword }));
+        }
+        return Promise.all(asks).then(function (all) {
+            if (seq !== feedSeq || !all.every(function (j) { return j && j.success; })) return;
+            var have = {};
+            state.rows.forEach(function (r) { have[r.id] = true; });
+            all.forEach(function (j) {
+                (j.rows || []).forEach(function (r) {
+                    if (!have[r.id]) { have[r.id] = true; state.rows.push(r); }
+                });
+                state.total = j.total || 0;
+            });
+            state.page = last;
+            renderFeed();
+        });
+    }
+
+    /** Xóa ô tìm (chưa tải lại Tường). */
+    function clearSearch() {
+        $('#dew-hashtag-search').value = '';
+        $('#dew-hashtag-clear').style.display = 'none';
+        state.hashtag = '';
+        state.keyword = '';
     }
 
     /* ---------------- Modal đăng bài ---------------- */
@@ -809,6 +1068,8 @@
         var msgEl = $('#dew-compose-msg');
         msgEl.textContent = '';
         if (!content && !files.length) { msgEl.textContent = 'Vui lòng nhập nội dung hoặc đính kèm ảnh/file.'; return; }
+        var refusal = fileRefusal(files);
+        if (refusal) { msgEl.textContent = refusal + ' Bỏ tệp này ra rồi đăng lại.'; return; }
 
         var btn = $('#dew-compose-submit');
         btn.disabled = true;
@@ -817,33 +1078,37 @@
             tagged: composerTags.map(function (t) { return t.id; }),
             has_attachments: files.length ? 1 : 0
         }).then(function (res) {
-            if (!res || !res.success) { toast((res && res.message) || 'Không thể đăng bài.', false); btn.disabled = false; return; }
-            var afterUpload = files.length ? uploadFiles('post', res.id, files) : Promise.resolve();
-            afterUpload.then(function () {
-                input.innerHTML = '';
-                composerTags = [];
-                renderComposerTags();
-                if (composeDropzone) composeDropzone.clear();
-                btn.disabled = false;
-                closeComposeModal();
-                reloadFeed(1);
-                toast('Đã đăng bài.');
-            });
+            btn.disabled = false;
+            if (!res || !res.success) { toast((res && res.message) || 'Không thể đăng bài.', false); return; }
+            files.forEach(function (f) { uploads.push(uploadItem('post', res.id, res.id, f)); });
+            input.innerHTML = '';
+            composerTags = [];
+            renderComposerTags();
+            if (composeDropzone) composeDropzone.clear();
+            closeComposeModal();
+            clearSearch(); // đang tìm thì thôi tìm, để thấy ngay bài vừa đăng
+            reloadFeed().then(runUploads);
+            toast('Đã đăng bài.');
         });
     }
 
-    function uploadFiles(ownerType, ownerId, files) {
-        if (!files || !files.length) return Promise.resolve();
-        var fd = new FormData();
-        fd.append('owner_type', ownerType);
-        fd.append('owner_id', ownerId);
-        files.forEach(function (f) { fd.append('files[]', f); });
-        return api('wall_upload_add', fd, true);
-    }
-
     /* ---------------- Bình luận: gửi + đính kèm ---------------- */
+    /** Các ô viết mang khóa key đang có trên trang. Bài có thể vừa được vẽ lại, nên lúc cần thì tìm, đừng giữ ô cũ. */
+    function composeBoxes(key) {
+        return $all('.dew-comment-compose').filter(function (b) { return b.getAttribute('data-key') === key; });
+    }
+    function setSending(key, on) {
+        if (on) sendingKeys[key] = true; else delete sendingKeys[key];
+        composeBoxes(key).forEach(function (b) { b.classList.toggle('is-sending', on); });
+    }
+    function showFileCount(box) {
+        var n = (commentFiles[box.getAttribute('data-key')] || []).length, cnt = box.querySelector('.dew-comment-filecount');
+        cnt.textContent = n + ' tệp';
+        cnt.style.display = n ? '' : 'none';
+    }
     function handleCommentSend(box) {
         var key = box.getAttribute('data-key');
+        if (sendingKeys[key]) return; // lần bấm trước còn đang gửi: bấm nữa là ra hai bình luận
         var isReply = key.indexOf('reply:') === 0;
         var postId, parentId = 0;
         if (isReply) {
@@ -857,19 +1122,24 @@
         var files = commentFiles[key] || [];
         if (!content && !files.length) return;
 
+        setSending(key, true);
         // has_attachments: báo trước cho máy chủ là sẽ có ảnh gửi kèm ngay sau (upload là
         // request thứ 2) -> bình luận CHỈ CÓ ẢNH, không gõ chữ, vẫn gửi được.
         api('wall_comment_add', {
             post_id: postId, content: content, parent_id: parentId,
             has_attachments: files.length ? 1 : 0
         }).then(function (res) {
+            setSending(key, false);
             if (!res || !res.success) { toast((res && res.message) || 'Không thể gửi bình luận.', false); return; }
-            var afterUpload = files.length ? uploadFiles('comment', res.id, files) : Promise.resolve();
-            afterUpload.then(function () {
-                delete commentFiles[key];
-                input.innerHTML = '';
-                refreshPost(postId);
+            commentFiles[key] = (commentFiles[key] || []).filter(function (f) { return files.indexOf(f) === -1; });
+            files.forEach(function (f) { uploads.push(uploadItem('comment', res.id, postId, f)); });
+            composeBoxes(key).forEach(function (b) {
+                var inp = b.querySelector('.dew-comment-input'), now = serializeEditable(inp).trim();
+                if (now === content) inp.innerHTML = '';
+                else if (content && now.indexOf(content) === 0) inp.innerHTML = rawContentToEditableHtml(now.slice(content.length).trim()); // gõ thêm trong lúc chờ: giữ phần gõ thêm
+                showFileCount(b);
             });
+            refreshPost(postId).then(runUploads);
         });
     }
 
@@ -910,62 +1180,137 @@
         box.__editDropzone = window.InvoiceDropzone.create(root);
         return box.__editDropzone;
     }
-    function editBoxChanged(box) {
-        var ta = box.querySelector('.dew-edit-input');
-        if (serializeEditable(ta).trim() !== (ta.getAttribute('data-orig') || '').trim()) return true;
+    function editTagsChanged(box) {
         var cur = editBoxTagIds(box).slice().sort();
         var orig = editBoxOrigTagIds(box).slice().sort();
         if (cur.length !== orig.length) return true;
         for (var i = 0; i < cur.length; i++) if (cur[i] !== orig[i]) return true;
-        if (box.__editDropzone && box.__editDropzone.count()) return true;
         return false;
     }
+    function editText(box) { return serializeEditable(box.querySelector('.dew-edit-input')).trim(); }
+    /** Mã các ảnh, tệp cũ vừa bấm × trong khung sửa. */
+    function droppedFileIds(box) {
+        return $all('.dew-edit-old .is-dropped', box).map(function (x) { return Number(x.getAttribute('data-id')); });
+    }
+    function editBoxChanged(box) {
+        // So với chữ lúc vừa mở khung (startText), không so với data-orig: mở ra rồi đóng lại thì không tính là đã sửa.
+        if (editText(box) !== box.__startText) return true;
+        if (editTagsChanged(box) || droppedFileIds(box).length) return true;
+        return !!(box.__editDropzone && box.__editDropzone.count());
+    }
+    /** Mở / đóng khung sửa của 1 bài. Đang mở thì ẩn chữ và cụm ảnh lớn của bài (is-editing), trong khung đã có đủ. */
+    function showEditBox(box, on) {
+        var postEl = box.closest('.dew-post');
+        box.style.display = on ? '' : 'none';
+        postEl.querySelector('.dew-post-content').style.display = on ? 'none' : '';
+        postEl.classList.toggle('is-editing', on);
+    }
+    /** Lưu bài đang sửa rồi đóng khung. Còn thiếu gì thì báo và để khung mở; mất mạng thì mở lại khung, chữ và ảnh còn nguyên. */
     function saveEditBox(box, postId) {
-        var newContent = serializeEditable(box.querySelector('.dew-edit-input')).trim();
-        var tagIds = editBoxTagIds(box);
+        var ta = box.querySelector('.dew-edit-input');
+        var text = editText(box);
+        if (text === box.__startText) text = (ta.getAttribute('data-orig') || '').trim(); // không sửa chữ: gửi lại đúng nguyên bản
         var dz = box.__editDropzone;
         var files = dz ? dz.getFiles() : [];
-        api('wall_post_update', { id: postId, content: newContent, tagged: tagIds }).then(function (res) {
-            if (!res || !res.success) { toast((res && res.message) || 'Không thể lưu.', false); return; }
-            var afterUpload = files.length ? uploadFiles('post', postId, files) : Promise.resolve();
-            afterUpload.then(function () {
-                if (dz) dz.clear();
-                refreshPost(postId);
-                toast('Đã lưu thay đổi.');
+        var dropped = droppedFileIds(box);
+        var kept = $all('.dew-edit-old .iu-thumb', box).length - dropped.length;
+        if (!text && !kept && !files.length) { toast('Vui lòng nhập nội dung hoặc đính kèm ảnh/file.', false); return; }
+        var refusal = fileRefusal(files);
+        if (refusal) { toast(refusal + ' Bỏ tệp này ra rồi lưu lại.', false); return; }
+
+        // Tệp nào lần lưu trước đã vào rồi (done) thì lần này không gửi lại.
+        var items = box.__items = files.map(function (f) {
+            return (box.__items || []).filter(function (x) { return x.file === f; })[0] || uploadItem('post', postId, postId, f);
+        });
+        var data = { id: postId, content: text };
+        // Không gửi "tagged" = giữ nguyên người được gắn thẻ; gửi rỗng = bỏ hết (mảng rỗng thì trình duyệt không gửi gì cả).
+        if (editTagsChanged(box)) { data.tagged = editBoxTagIds(box); if (!data.tagged.length) data.tagged = ''; }
+
+        box.__saving = true;
+        showEditBox(box, false);
+        // Bài không còn chữ, không còn ảnh cũ: máy chủ đòi phải có ảnh sẵn, nên gửi ảnh mới lên trước.
+        var before = text || kept ? Promise.resolve('') : items.reduce(function (p, it) {
+            return p.then(function (err) {
+                if (err || it.done) return err;
+                return uploadOne(it).then(function (r) { it.done = r.ok; return r.ok ? '' : r.message; });
             });
+        }, Promise.resolve(''));
+        before.then(function (err) {
+            return err ? { success: false, message: err, reopen: true } : call('wall_post_update', data);
+        }).then(function (res) {
+            if (!res.success) {
+                box.__saving = false;
+                toast(res.message || 'Không thể lưu.', false);
+                if (res.reopen && document.body.contains(box)) showEditBox(box, true);
+                return null;
+            }
+            // Lưu xong mới bỏ ảnh cũ, từng ảnh một; trả về số ảnh chưa bỏ được.
+            return dropped.reduce(function (p, id) {
+                return p.then(function (bad) {
+                    return call('wall_attachment_delete', { id: id }).then(function (r) { return bad + (r.success ? 0 : 1); }, function () { return bad + 1; });
+                });
+            }, Promise.resolve(0)).then(function (bad) {
+                box.__saving = false;
+                box.__items = null;
+                if (dz) dz.clear();
+                items.forEach(function (it) { if (!it.done) uploads.push(it); });
+                refreshPost(postId).then(runUploads);
+                if (bad) toast('Đã lưu bài, nhưng còn ' + bad + ' ảnh chưa bỏ được. Bấm sửa bài rồi bỏ lại.', false);
+                else toast('Đã lưu thay đổi.');
+            });
+        }).catch(function () {
+            box.__saving = false;
+            toast('Mất kết nối máy chủ, bài chưa lưu. Chữ và ảnh còn nguyên, có mạng thì bấm Lưu lại.', false);
+            if (document.body.contains(box)) showEditBox(box, true);
         });
     }
     function cancelEditBox(box) {
         var ta = box.querySelector('.dew-edit-input');
         ta.innerHTML = rawContentToEditableHtml(ta.getAttribute('data-orig') || '');
         resetEditTagChips(box);
+        $all('.dew-edit-old .is-dropped', box).forEach(function (x) { x.classList.remove('is-dropped'); });
         if (box.__editDropzone) box.__editDropzone.clear();
+        box.__items = null;
     }
     /** Click ra ngoài ô đang sửa: có thay đổi -> tự lưu; không đổi gì -> hủy về ban đầu. */
     function closeEditBoxesIfOpen(exceptBox) {
         $all('.dew-post-editbox').forEach(function (box) {
             if (box === exceptBox || box.style.display === 'none') return;
-            var postEl = box.closest('.dew-post');
-            var postId = postEl ? parseInt(postEl.getAttribute('data-id'), 10) : 0;
-            var changed = editBoxChanged(box);
-            box.style.display = 'none';
-            var contentEl = postEl && postEl.querySelector('.dew-post-content');
-            if (contentEl) contentEl.style.display = '';
-            if (changed) saveEditBox(box, postId);
-            else cancelEditBox(box);
+            if (editBoxChanged(box)) { saveEditBox(box, parseInt(box.closest('.dew-post').getAttribute('data-id'), 10)); return; }
+            cancelEditBox(box);
+            showEditBox(box, false);
         });
     }
 
     /** Tải lại 1 bài (sau khi thêm bình luận/trả lời/xóa) — cập nhật tại chỗ, không vẽ lại cả Tường. */
+    var readSeq = {}; // postId -> lần đọc mới nhất
     function refreshPost(postId) {
-        api('wall_post_get', { id: postId }).then(function (j) {
-            if (!j || !j.success || !j.data) { reloadFeed(1); return; }
+        var seq = readSeq[postId] = (readSeq[postId] || 0) + 1;
+        return api('wall_post_get', { id: postId }).then(function (j) {
+            if (!j || seq !== readSeq[postId]) return; // mất mạng (đã báo), hoặc đã có lần đọc sau
+            if (!j.success || !j.data) { // bài vừa bị xóa, hoặc mình vừa bị bỏ gắn thẻ
+                if (BOOT.permalink && BOOT.permalink.id === postId) permalinkGone = true;
+                removePost(postId);
+                return reloadFeed();
+            }
+            // Bình luận đã bị xóa thì thôi giữ tệp chờ của nó.
+            uploads = uploads.filter(function (x) { return x.postId !== postId || !!ownerOf(j.data, x.type, x.id); });
             touchLocal(postId); // đánh dấu vừa có thay đổi tại máy này -> bản poll cũ hơn đang bay về sẽ bị bỏ qua
             var idx = state.rows.findIndex(function (r) { return r.id === postId; });
             if (idx >= 0) state.rows[idx] = j.data;
             if (BOOT.permalink && BOOT.permalink.id === postId) BOOT.permalink = j.data;
             updatePostInPlace(j.data);
+            if (idx < 0 && !(BOOT.permalink && BOOT.permalink.id === postId)) return reloadFeed(); // bài vừa đăng lúc mất mạng, chưa có trên Tường
         });
+    }
+    /** Bài không còn (vừa xóa): bỏ khỏi trang cùng các tệp đang chờ gửi của nó. */
+    function removePost(postId) {
+        var n = state.rows.length;
+        state.rows = state.rows.filter(function (r) { return r.id !== postId; });
+        state.total = Math.max(0, state.total - (n - state.rows.length));
+        uploads = uploads.filter(function (x) { return x.postId !== postId; });
+        if (BOOT.permalink && BOOT.permalink.id === postId) { BOOT.permalink = null; renderPermalink(); }
+        renderFeed();
     }
 
     /* =====================================================================
@@ -1295,6 +1640,8 @@
         });
 
         document.addEventListener('click', function (e) {
+            // Nút vừa bấm đã tự biến mất (vd. × bỏ một ảnh mới chọn trong khung sửa bài): không phải bấm ra ngoài.
+            if (!document.body.contains(e.target)) return;
             var root = e.target.closest('#dew-feed, #dew-permalink');
             if (!root) {
                 // đóng popup emoji + menu "..." khi click ra ngoài
@@ -1319,8 +1666,9 @@
                 e.preventDefault();
                 var tag = hashtag.getAttribute('data-tag');
                 $('#dew-hashtag-search').value = '#' + tag;
+                $('#dew-hashtag-clear').style.display = '';
                 state.hashtag = tag; state.keyword = '';
-                reloadFeed(1);
+                reloadFeed();
                 return;
             }
 
@@ -1408,6 +1756,17 @@
                 return;
             }
 
+            if (e.target.closest('.dew-gone-close')) { permalinkGone = false; renderPermalink(); return; }
+
+            // Dải báo ảnh, tệp chưa gửi được.
+            if (e.target.closest('.dew-pending-retry')) { retryUploads(); return; }
+            var dropBtn = e.target.closest('.dew-pending-drop');
+            if (dropBtn) {
+                var strip = dropBtn.closest('.dew-pending');
+                dropUploads(strip.getAttribute('data-type'), Number(strip.getAttribute('data-id')));
+                return;
+            }
+
             var sendBtn = e.target.closest('.dew-comment-send');
             if (sendBtn) { handleCommentSend(sendBtn.closest('.dew-comment-compose')); return; }
 
@@ -1465,8 +1824,9 @@
                 var postEl3 = editBtn2.closest('.dew-post');
                 var box3 = postEl3.querySelector('.dew-post-editbox');
                 closeEditBoxesIfOpen(box3); // đóng ô sửa khác (nếu có) trước khi mở ô này
-                postEl3.querySelector('.dew-post-content').style.display = 'none';
-                box3.style.display = '';
+                if (box3.__saving) return; // lần lưu trước chưa xong
+                if (box3.__startText === undefined) box3.__startText = editText(box3); // chỉ lần mở đầu tiên, lúc chữ còn nguyên
+                showEditBox(box3, true);
                 editBoxDropzone(box3);
                 moveCursorToEnd(box3.querySelector('.dew-edit-input'));
                 return;
@@ -1476,20 +1836,18 @@
             if (editCancel) {
                 var box4 = editCancel.closest('.dew-post-editbox');
                 cancelEditBox(box4);
-                box4.style.display = 'none';
-                box4.closest('.dew-post').querySelector('.dew-post-content').style.display = '';
+                showEditBox(box4, false);
                 return;
             }
 
             var editSave = e.target.closest('.dew-edit-save');
             if (editSave) {
-                var pidEdit = parseInt(editSave.getAttribute('data-id'), 10);
-                var box5 = editSave.closest('.dew-post-editbox');
-                box5.style.display = 'none';
-                box5.closest('.dew-post').querySelector('.dew-post-content').style.display = '';
-                saveEditBox(box5, pidEdit);
+                saveEditBox(editSave.closest('.dew-post-editbox'), parseInt(editSave.getAttribute('data-id'), 10));
                 return;
             }
+
+            var oldRemove = e.target.closest('.dew-old-remove');
+            if (oldRemove) { oldRemove.closest('.iu-thumb').classList.add('is-dropped'); return; }
 
             var editTagPick = e.target.closest('.dew-edit-tag-dropdown li[data-id]');
             if (editTagPick) {
@@ -1523,9 +1881,7 @@
                 var pid = parseInt(delPost.getAttribute('data-id'), 10);
                 api('wall_post_delete', { id: pid }).then(function (res) {
                     if (!res || !res.success) { toast((res && res.message) || 'Không thể xóa.', false); return; }
-                    state.rows = state.rows.filter(function (r) { return r.id !== pid; });
-                    renderFeed();
-                    if (BOOT.permalink && BOOT.permalink.id === pid) { BOOT.permalink = null; renderPermalink(); }
+                    removePost(pid);
                     toast('Đã xóa bài viết.');
                 });
                 return;
@@ -1541,7 +1897,7 @@
                         BOOT.permalink.my_tag = { pinned: res.pinned };
                         renderPermalink();
                     }
-                    reloadFeed(1); // ghim/gỡ đều làm thay đổi danh sách "Tường của tôi"
+                    reloadFeed(); // ghim/gỡ đều làm thay đổi danh sách "Tường của tôi"
                 });
                 return;
             }
@@ -1549,12 +1905,13 @@
 
         // Thêm file vào hàng chờ đính kèm của 1 ô bình luận/trả lời + cập nhật số đếm hiển thị.
         function addCommentFiles(box, files) {
+            var refusal = fileRefusal(files);
+            if (refusal) toast(refusal, false);
+            files = files.filter(function (f) { return !fileRefusal([f]); });
             if (!files.length) return;
             var key = box.getAttribute('data-key');
             commentFiles[key] = (commentFiles[key] || []).concat(files);
-            var cnt = box.querySelector('.dew-comment-filecount');
-            cnt.textContent = commentFiles[key].length + ' tệp';
-            cnt.style.display = '';
+            showFileCount(box);
             // Đã có tệp chờ gửi -> xổ luôn cụm nút để thấy nút Gửi (khỏi phải bấm "..." lần nữa).
             var bodyEl = box.querySelector('.dew-comment-compose-body');
             if (bodyEl) bodyEl.classList.add('is-tools-open');
@@ -1635,11 +1992,14 @@
             e.preventDefault();
             if (e.altKey) { insertAtCursor(ta, '\n'); return; }
             var box = ta.closest('.dew-post-editbox');
-            var postEl = box.closest('.dew-post');
-            var postId = parseInt(postEl.getAttribute('data-id'), 10);
-            box.style.display = 'none';
-            postEl.querySelector('.dew-post-content').style.display = '';
-            saveEditBox(box, postId);
+            saveEditBox(box, parseInt(box.closest('.dew-post').getAttribute('data-id'), 10));
+        });
+
+        // Còn ảnh, tệp chưa gửi xong mà đóng trang thì trình duyệt hỏi lại.
+        window.addEventListener('beforeunload', function (e) {
+            if (!uploads.length) return;
+            e.preventDefault();
+            e.returnValue = '';
         });
 
         // Chuẩn hóa về rỗng thật sự để CSS :empty hiện lại placeholder (giống ô soạn bài).
@@ -1782,7 +2142,7 @@
             if (pop && pop.style.display !== 'none') syncFormatButtons(pop);
         });
 
-        $('#dew-load-more').addEventListener('click', function () { reloadFeed(state.page + 1); });
+        $('#dew-load-more').addEventListener('click', loadMore);
 
         var hashInput = $('#dew-hashtag-search');
         var hashClear = $('#dew-hashtag-clear');
@@ -1791,17 +2151,35 @@
             state.hashtag = parsed.hashtag;
             state.keyword = parsed.keyword;
             hashClear.style.display = hashInput.value.trim() ? '' : 'none';
-            reloadFeed(1);
+            reloadFeed();
         }, 300));
-        hashClear.addEventListener('click', function () {
-            hashInput.value = ''; state.hashtag = ''; state.keyword = ''; hashClear.style.display = 'none'; reloadFeed(1);
-        });
+        hashClear.addEventListener('click', function () { clearSearch(); reloadFeed(); });
 
         wireGlobalEvents();
+        if (!dangNgu) moTuong();
+    }
+    function moTuong() {
         renderPermalink();
         renderFeed();
         startPoll();
     }
+
+    /* ---------------- Dùng chung với bản điện thoại (daily_events_mobile.js) ----------------
+     * Điện thoại có màn riêng: ngu() thì Tường ở đây không vẽ (khỏi tải ảnh cho một trang đang ẩn) và không hỏi máy chủ;
+     * thuc() khi về khổ máy tính thì vẽ rồi lấy lại từ máy chủ, vì trên điện thoại có thể vừa đăng, vừa bình luận. */
+    var dangNgu = false;
+    window.DEW_CORE = {
+        boot: BOOT, me: ME, emojis: QUICK_EMOJIS, colors: DEW_FMT_COLORS,
+        call: call, parseSearch: parseSearchInput, searchRe: searchRegex, timeAgo: timeAgo,
+        ngu: function () { dangNgu = true; stopPoll(); },
+        thuc: function () {
+            if (!dangNgu) return;
+            dangNgu = false;
+            moTuong();
+            if (!BOOT.only_post) reloadFeed();
+            if (BOOT.permalink) refreshPost(BOOT.permalink.id);
+        }
+    };
 
     document.addEventListener('DOMContentLoaded', init);
 })();

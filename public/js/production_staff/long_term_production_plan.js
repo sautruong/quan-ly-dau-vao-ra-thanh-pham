@@ -27,18 +27,100 @@
         return String(s == null ? '' : s)
             .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     }
+    var dangGui = [];        // các lần gọi máy chủ chưa xong
     function post(action, data) {
         var body = new URLSearchParams();
         Object.keys(data).forEach(function (k) { body.append(k, data[k]); });
-        return fetch(BASE + action, {
+        var p = fetch(BASE + action, {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
             body: body.toString()
         }).then(function (r) { return r.json(); });
+        var xong = function () { dangGui.splice(dangGui.indexOf(p), 1); };
+        dangGui.push(p);
+        p.then(xong, xong);
+        return p;
+    }
+    /** Chờ mọi lần lưu đang chạy xong, kể cả lần hỏng và lần gọi nối tiếp. */
+    function choLuuXong() {
+        if (!dangGui.length) return Promise.resolve();
+        return Promise.all(dangGui.map(function (p) { return p.catch(function () {}); })).then(choLuuXong);
     }
     function fmtQty(n) {
         n = Number(n) || 0;
         return n.toLocaleString('en-US', { maximumFractionDigits: 2 }).replace(/,/g, '');
+    }
+    /**
+     * Đọc số lượng gõ tay: "1,5" và "1.5" là một rưỡi; "1.500" và "1,500" là một nghìn rưỡi (số lượng chỉ lưu 2 số lẻ
+     * nên ba số sau dấu luôn là hàng nghìn); để trống là 0. Không đọc được hoặc số âm -> NaN.
+     * Trước đây gửi nguyên chữ lên máy chủ nên "1,5" lưu thành 1, "1.500" lưu thành 1,5.
+     */
+    function docSo(s) {
+        var t = String(s == null ? '' : s).replace(/[\s\u00a0]/g, '');
+        if (t === '') return 0;
+        var phay = t.lastIndexOf(','), cham = t.lastIndexOf('.');
+        if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(t) || /^[1-9]\d{0,2}(,\d{3})+$/.test(t)) t = t.replace(/[.,]/g, '');
+        else if (phay >= 0 && cham >= 0) t = phay > cham ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
+        else if (phay >= 0) t = t.replace(',', '.');
+        return /^(\d+\.?\d*|\.\d+)$/.test(t) ? Math.round(Number(t) * 100) / 100 : NaN;
+    }
+    /** Ghi số ĐÃ LƯU vào ô; defaultValue giữ số đã lưu gần nhất để trả về khi gõ sai hoặc lưu hỏng. */
+    function ghiSo(o, n) {
+        o.defaultValue = fmtQty(n);
+        o.value = o.defaultValue;
+    }
+    /** Dòng chữ báo lý do ngay dưới ô, tự tắt sau 2,6 giây. */
+    function baoDuoiO(o, lyDo) {
+        var li = o.closest('.ltp-item, .ltp-backup-item');
+        if (!li || li.querySelector('.ltp-name-warn')) return;
+        var tip = document.createElement('div');
+        tip.className = 'ltp-name-warn';
+        tip.textContent = lyDo;
+        li.appendChild(tip);
+        setTimeout(function () { if (tip.parentNode) tip.parentNode.removeChild(tip); }, 2600);
+    }
+    /**
+     * Hộp hỏi lại trước thao tác không lấy lại được.
+     * hoi({ ten, than: [dòng HTML], nut: [{ ma, chu, kieu }] }) -> Promise trả ma của nút đã bấm, '' khi đóng hộp (×, Esc, bấm ra ngoài).
+     * kieu: 'chinh' nút xanh, 'xoa' nút đỏ. Nút có san: true được đặt sẵn con trỏ, bấm Enter là chọn nút đó.
+     */
+    function hoi(o) {
+        return new Promise(function (xong) {
+            var m = document.createElement('div');
+            m.className = 'ltp-modal-mask open ltp-hoi';
+            m.innerHTML = '<div class="ltp-modal-box" role="dialog" aria-modal="true">' +
+                '<div class="ltp-modal-head"><h3>' + esc(o.ten) + '</h3><span class="ltp-modal-close" data-ma="">&times;</span></div>' +
+                '<div class="ltp-modal-body">' + o.than.filter(Boolean).map(function (d) { return '<p>' + d + '</p>'; }).join('') + '</div>' +
+                '<div class="ltp-modal-foot">' + o.nut.map(function (n) {
+                    return '<button type="button" class="ltp-btn' + (n.kieu === 'chinh' ? ' ltp-btn-primary' : n.kieu === 'xoa' ? ' ltp-btn-xoa' : '') +
+                           '" data-ma="' + n.ma + '"' + (n.san ? ' data-san' : '') + '>' + esc(n.chu) + '</button>';
+                }).join('') + '</div></div>';
+            function dong(ma) {
+                document.removeEventListener('keydown', phim, true);
+                m.remove();
+                xong(ma);
+            }
+            function phim(e) {
+                if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); dong(''); }
+            }
+            m.addEventListener('click', function (e) {
+                e.stopPropagation();
+                var nut = e.target.closest('[data-ma]');
+                if (nut) dong(nut.getAttribute('data-ma'));
+                else if (e.target === m) dong('');
+            });
+            document.addEventListener('keydown', phim, true);
+            document.body.appendChild(m);
+            m.querySelector('[data-san]').focus();
+        });
+    }
+    /** "Thứ tư (30/12/2026)" của một thẻ ngày. */
+    function tenNgay(card) {
+        return ['.wd', '.dt'].map(function (s) { return card.querySelector('.ltp-day ' + s).textContent.trim(); }).join(' ');
+    }
+    /** "3 sản phẩm và 2 việc khác". */
+    function demMon(sp, viec) {
+        return [sp ? sp + ' sản phẩm' : '', viec ? viec + ' việc khác' : ''].filter(Boolean).join(' và ');
     }
     // Xóa nhẹ nhàng: thêm class hiệu ứng rồi gỡ DOM sau khi chạy transition.
     function fadeRemove(el) {
@@ -120,7 +202,7 @@
                 var lq = (res && res.success && res.data) ? res.data.last_quantity : '';
                 if (lq === '' || lq == null) return;
                 if (entry.qty !== '') return; // user đã tự nhập -> không ghi đè
-                entry.qty = String(lq);
+                entry.qty = fmtQty(lq);
                 var rows = document.querySelectorAll('#ltp-staged .ltp-staged-row');
                 Array.prototype.forEach.call(rows, function (row) {
                     if (staged[parseInt(row.getAttribute('data-i'), 10)] === entry) {
@@ -189,7 +271,7 @@
         box.innerHTML = staged.map(function (s, i) {
             return '<div class="ltp-staged-row" data-i="' + i + '">' +
                    '<span class="ltp-staged-name">' + esc(s.product_name) + '</span>' +
-                   '<input type="number" class="ltp-staged-qty" min="0" step="any" placeholder="SL" value="' + esc(s.qty) + '">' +
+                   '<input type="text" class="ltp-staged-qty" inputmode="decimal" placeholder="SL" value="' + esc(s.qty) + '">' +
                    '<span class="ltp-staged-remove" title="Bỏ">&times;</span>' +
                    '</div>';
         }).join('');
@@ -215,22 +297,34 @@
             if (!activeCard) return;
             var date = activeCard.getAttribute('data-date');
             var list = activeCard.querySelector('.ltp-product-list');
-            var toAdd = staged.filter(function (s) { return (parseFloat(s.qty) || 0) > 0; });
-            if (!toAdd.length) { alert('Hãy nhập số lượng cho sản phẩm.'); return; }
+            var ten = function (s) { return s.product_name; };
+            if (!staged.length) { alert('Hãy chọn sản phẩm và nhập số lượng.'); return; }
+            // Món chưa có số lượng: giữ hộp lại, nêu tên. Trước đây các món đó bị bỏ mà không báo.
+            var thieu = staged.filter(function (s) { return !(docSo(s.qty) > 0); });
+            if (thieu.length) {
+                alert('Chưa có số lượng: ' + thieu.map(ten).join(', ') + '.\nNhập số lượng, hoặc bấm × để bỏ món đó.');
+                document.querySelector('#ltp-staged .ltp-staged-row[data-i="' + staged.indexOf(thieu[0]) + '"] .ltp-staged-qty').focus();
+                return;
+            }
 
+            addProdBtn.disabled = true;     // bấm nhanh hai lần không thêm trùng
+            var ds = staged, hong = [];
             var chain = Promise.resolve();
-            toAdd.forEach(function (s) {
+            ds.slice().forEach(function (s) {
                 chain = chain.then(function () {
-                    return post('ltp_add_product', { plan_date: date, product_id: s.product_id, quantity: s.qty })
-                        .then(function (res) {
-                            if (res && res.ok) list.insertAdjacentHTML('beforeend', itemHtml(res.item));
-                        });
-                });
+                    return post('ltp_add_product', { plan_date: date, product_id: s.product_id, quantity: docSo(s.qty) });
+                }).then(function (res) {
+                    if (res && res.ok) list.insertAdjacentHTML('beforeend', itemHtml(res.item));
+                    else hong.push(s);
+                }, function () { hong.push(s); });
             });
             chain.then(function () {
-                staged = [];
+                addProdBtn.disabled = false;
+                if (hong.length) alert('Chưa thêm được: ' + hong.map(ten).join(', ') + '. Bấm "Thêm" lần nữa để thử lại.');
+                if (staged !== ds) return;  // hộp đã được mở lại cho lượt chọn khác
+                staged = hong;
                 renderStaged();
-                closeModal('ltp-modal-product');
+                if (!hong.length) closeModal('ltp-modal-product');
             });
         });
     }
@@ -434,13 +528,7 @@
         input.value = input.getAttribute('data-name') || '';
         input.classList.add('ltp-name-revert');
         setTimeout(function () { input.classList.remove('ltp-name-revert'); }, 1000);
-        var li = input.closest('.ltp-item');
-        if (!li || li.querySelector('.ltp-name-warn')) return;
-        var tip = document.createElement('div');
-        tip.className = 'ltp-name-warn';
-        tip.textContent = lyDo;
-        li.appendChild(tip);
-        setTimeout(function () { if (tip.parentNode) tip.parentNode.removeChild(tip); }, 2600);
+        baoDuoiO(input, lyDo);
     }
 
     document.addEventListener('focusout', function (e) {
@@ -479,7 +567,7 @@
         post('get_product_data', { product_id: pid }).then(function (res) {
             var lq = (res && res.success && res.data) ? res.data.last_quantity : '';
             if (lq === '' || lq == null) return;
-            qtyInput.value = fmtQty(lq);
+            ghiSo(qtyInput, lq);
             var id = item.getAttribute('data-id');
             if (id) post('ltp_update_product', { id: id, quantity: lq });
         });
@@ -494,7 +582,7 @@
         post('get_product_data', { product_id: pid }).then(function (res) {
             var lq = (res && res.success && res.data) ? res.data.last_quantity : '';
             if (lq === '' || lq == null) return;
-            qtyInput.value = fmtQty(lq);
+            ghiSo(qtyInput, lq);
             var id = bli.getAttribute('data-id');
             if (id) post('ltp_backup_update', { id: id, quantity: lq });
         });
@@ -504,14 +592,14 @@
         var item = input.closest('.ltp-item');
         if (!item) return;
         var qtyInput = item.querySelector('.ltp-item-qty');
-        var qty = qtyInput ? qtyInput.value : '';
+        var qty = qtyInput ? (docSo(qtyInput.value) || 0) : 0;
         var id  = item.getAttribute('data-id');
 
         // Dòng nháp (chưa có id): tạo mới trong ngày của card -> giữ lại dòng.
         if (!id) {
             var card = item.closest('.ltp-card');
             if (!card) { hideInlineSuggest(); return; }
-            post('ltp_add_product', { plan_date: card.getAttribute('data-date'), product_id: pid, quantity: qty || 0 })
+            post('ltp_add_product', { plan_date: card.getAttribute('data-date'), product_id: pid, quantity: qty })
                 .then(function (res) {
                     hideInlineSuggest();
                     if (dangCommit === input) dangCommit = null;
@@ -553,7 +641,7 @@
         var qtyInput = bli.querySelector('.ltp-bk-qty');
         var id = bli.getAttribute('data-id');
         if (id) {
-            post('ltp_backup_update', { id: id, quantity: qtyInput.value || 0, product_id: pid }).then(function (res) {
+            post('ltp_backup_update', { id: id, quantity: docSo(qtyInput.value) || 0, product_id: pid }).then(function (res) {
                 if (res && res.ok) {
                     input.value = name; input.setAttribute('data-name', name); bli.setAttribute('data-product-id', pid);
                     applyBackupLastQty(bli, pid); // điền SL sản xuất gần nhất
@@ -562,7 +650,7 @@
                 qtyInput.focus(); qtyInput.select();
             });
         } else {
-            post('ltp_backup_add', { product_id: pid, quantity: qtyInput.value || 0 }).then(function (res) {
+            post('ltp_backup_add', { product_id: pid, quantity: docSo(qtyInput.value) || 0 }).then(function (res) {
                 hideInlineSuggest();
                 if (res && res.ok) {
                     bli.setAttribute('data-id', res.item.id);
@@ -571,7 +659,7 @@
                     input.setAttribute('data-name', input.value);
                     var dateEl = bli.querySelector('.ltp-bk-date');
                     if (dateEl) dateEl.textContent = res.item.created_at ? 'Tạo: ' + fmtDate(res.item.created_at) : '';
-                    if (res.item.quantity) qtyInput.value = fmtQty(res.item.quantity);
+                    if (res.item.quantity) ghiSo(qtyInput, res.item.quantity);
                     applyBackupLastQty(bli, pid); // điền SL sản xuất gần nhất
                     qtyInput.focus(); qtyInput.select();
                 } else { bli.remove(); refreshBackupEmpty(); }
@@ -745,28 +833,53 @@
         }
     });
 
+    /** Lưu ô số lượng vừa đổi của một dòng. Gõ không ra số hoặc lưu hỏng -> trả về số đã lưu, báo ngay dưới ô. */
+    function luuSoLuong(o, dong, action) {
+        var id = dong && dong.getAttribute('data-id');
+        if (!id) return; // chưa chọn sản phẩm -> chưa lưu
+        var n = docSo(o.value);
+        if (isNaN(n)) {
+            baoDuoiO(o, 'Số lượng "' + o.value.trim() + '" không đọc được, đã trả về số cũ.');
+            o.value = o.defaultValue;
+            return;
+        }
+        post(action, { id: id, quantity: n }).then(function (res) {
+            if (!res || !res.ok) throw new Error('luu hong');
+            ghiSo(o, n);
+        }).catch(function () {
+            o.value = o.defaultValue;
+            baoDuoiO(o, 'Chưa lưu được số lượng, hãy thử lại.');
+        });
+    }
+    /** Rút ngắn thời hạn tự xóa: máy chủ trả tên các món đã quá hạn mới (lần mở trang sau sẽ xóa) và CHƯA lưu; đồng ý thì gửi lại kèm confirm. */
+    var ttlDaLuu = (document.querySelector('input[name="ltp-bk-ttl"]:checked') || {}).value;
+    function doiThoiHan(ttl, dongY) {
+        post('ltp_backup_set_ttl', dongY ? { ttl: ttl, confirm: 1 } : { ttl: ttl }).then(function (res) {
+            if (res && res.ok) { ttlDaLuu = ttl; return; }
+            if (!res || !res.expired || !res.expired.length) throw new Error('luu hong');
+            return hoi({
+                ten: 'Đổi thời hạn tự xóa?',
+                than: [res.expired.length + ' món dự phòng đã quá thời hạn mới, đổi xong sẽ bị xóa: <b>' + res.expired.map(esc).join(', ') + '</b>.'],
+                nut: [{ ma: '', chu: 'Thôi', san: true }, { ma: 'xoa', chu: 'Đổi và xóa', kieu: 'xoa' }]
+            }).then(function (ma) {
+                if (ma) doiThoiHan(ttl, true);
+                else chonThoiHan(ttlDaLuu);
+            });
+        }).catch(function () {
+            chonThoiHan(ttlDaLuu);
+            alert('Chưa đổi được thời hạn tự xóa, hãy thử lại.');
+        });
+    }
+    function chonThoiHan(ttl) {
+        document.querySelectorAll('input[name="ltp-bk-ttl"]').forEach(function (r) { r.checked = r.value === ttl; });
+    }
+
     // lưu số lượng khi đổi (blur/Enter) — item ngày & dòng dự phòng; cài đặt TTL
     document.addEventListener('change', function (e) {
         var t = e.target;
-        if (t.classList && t.classList.contains('ltp-item-qty')) {
-            var item = t.closest('.ltp-item');
-            if (!item) return;
-            post('ltp_update_product', { id: item.getAttribute('data-id'), quantity: t.value })
-                .then(function (res) { if (res && res.ok) t.value = fmtQty(t.value); });
-            return;
-        }
-        if (t.classList && t.classList.contains('ltp-bk-qty')) {
-            var bli = t.closest('.ltp-backup-item');
-            if (!bli) return;
-            var id = bli.getAttribute('data-id');
-            if (!id) return; // chưa chọn sản phẩm -> chưa lưu
-            post('ltp_backup_update', { id: id, quantity: t.value })
-                .then(function (res) { if (res && res.ok) t.value = fmtQty(t.value); });
-            return;
-        }
-        if (t.name === 'ltp-bk-ttl') {
-            post('ltp_backup_set_ttl', { ttl: t.value });
-        }
+        if (t.classList && t.classList.contains('ltp-item-qty')) luuSoLuong(t, t.closest('.ltp-item'), 'ltp_update_product');
+        else if (t.classList && t.classList.contains('ltp-bk-qty')) luuSoLuong(t, t.closest('.ltp-backup-item'), 'ltp_backup_update');
+        else if (t.name === 'ltp-bk-ttl') doiThoiHan(t.value);
     });
 
     // xóa nhanh 1 sản phẩm (nút ×)
@@ -1081,12 +1194,14 @@
         var dateA = dragSrc.getAttribute('data-date');
         var dateB = target.getAttribute('data-date');
 
-        // tráo NỘI DUNG (card-body), ngày (head) giữ nguyên
+        // tráo NỘI DUNG (card-body), ngày (head) giữ nguyên. Chuyển chính các dòng, không chép innerHTML:
+        // innerHTML mang theo giá trị lúc tải trang nên ô vừa sửa hiện lại số cũ.
         var bodyA = dragSrc.querySelector('.ltp-card-body');
         var bodyB = target.querySelector('.ltp-card-body');
-        var tmp = bodyA.innerHTML;
-        bodyA.innerHTML = bodyB.innerHTML;
-        bodyB.innerHTML = tmp;
+        var tam = document.createDocumentFragment();
+        while (bodyA.firstChild) tam.appendChild(bodyA.firstChild);
+        while (bodyB.firstChild) bodyA.appendChild(bodyB.firstChild);
+        bodyB.appendChild(tam);
 
         post('ltp_swap_days', { date_a: dateA, date_b: dateB });
     });
@@ -1094,14 +1209,35 @@
     /* ---------------- xóa ngày (nút 'x') ----------------
      * - Card đầu/cuối: xóa hẳn card (mode 'removed') -> fade rồi reload để lịch
      *   canh đúng cột.
-     * - Card giữa: chỉ xóa nội dung (mode 'cleared') -> giữ card, dọn body tại chỗ. */
+     * - Card giữa: chỉ xóa nội dung (mode 'cleared') -> giữ card, dọn body tại chỗ.
+     * - Ngày còn nội dung thì hỏi trước. Ngày đầu bảng đã qua hoặc là hôm nay có thêm lựa chọn "Cất vào
+     *   Đã hoàn thành" (keep=1): bảng dời qua ngày đó, nội dung giữ nguyên. Ngày trống thì làm luôn. */
+    function hoiXoaNgay(card) {
+        var dem = demMon(card.querySelectorAll('.ltp-item[data-id]').length, card.querySelectorAll('.ltp-task[data-id]').length);
+        if (!dem) return Promise.resolve('xoa');
+        var cac = document.querySelectorAll('.ltp-card');
+        if (card === cac[0] && cac.length > 1 && (card.classList.contains('is-past') || card.classList.contains('is-today'))) {
+            return hoi({
+                ten: 'Bỏ ' + tenNgay(card) + ' khỏi bảng?',
+                than: ['Ngày này còn <b>' + dem + '</b>.', 'Cất đi thì xem lại được ở khối "Đã hoàn thành". Xóa hẳn thì không lấy lại được.'],
+                nut: [{ ma: '', chu: 'Thôi' }, { ma: 'xoa', chu: 'Xóa hẳn', kieu: 'xoa' }, { ma: 'cat', chu: 'Cất vào Đã hoàn thành', kieu: 'chinh', san: true }]
+            });
+        }
+        return hoi({
+            ten: 'Xóa kế hoạch ' + tenNgay(card) + '?',
+            than: ['<b>' + dem + '</b> sẽ bị xóa, không lấy lại được.'],
+            nut: [{ ma: '', chu: 'Thôi', san: true }, { ma: 'xoa', chu: 'Xóa', kieu: 'xoa' }]
+        });
+    }
     document.addEventListener('click', function (e) {
         var x = e.target.closest && e.target.closest('.ltp-card-del');
         if (!x) return;
         var card = x.closest('.ltp-card');
         if (!card) return;
         var date = card.getAttribute('data-date');
-        post('ltp_remove_day', { plan_date: date }).then(function (res) {
+        hoiXoaNgay(card).then(function (ma) {
+            if (ma) return post('ltp_remove_day', ma === 'cat' ? { plan_date: date, keep: 1 } : { plan_date: date });
+        }).then(function (res) {
             if (!res || !res.ok) return;
             if (res.mode === 'removed') {
                 card.classList.add('ltp-removing');
@@ -1119,7 +1255,26 @@
      * Chạy HOÀN TOÀN server-side: chỉ gửi plan_date của card, server đọc thẳng
      * long_term_production_plans của ngày đó rồi ghi sang production_plans/additional_tasks
      * (export_plan_by_date → pae_export_plan_date). Không cào DOM nên không còn lỗi "không có sản
-     * phẩm" do dòng chưa kịp gắn data-product-id. */
+     * phẩm" do dòng chưa kịp gắn data-product-id.
+     * Xuất là thay luôn kế hoạch đang chạy và reo chuông, nên hỏi lại trước; nội dung câu hỏi do máy chủ
+     * trả về (preview=1, không ghi gì). */
+    function hoiXuat(card, x) {
+        var chay = x.running;
+        return hoi({
+            ten: 'Xuất kế hoạch ' + tenNgay(card) + '?',
+            than: [
+                '<b>' + demMon(x.item_count, x.task_count) + '</b> sẽ sang Kế hoạch sản xuất hằng ngày. Chuông sẽ báo cho những người xem được màn đó.',
+                !chay ? '' : chay.same_date
+                    ? '<b class="ltp-hoi-nhac">Ngày này đã xuất rồi (' + chay.item_count + ' sản phẩm). Xuất lại thì những chỗ đã sửa bên Kế hoạch sản xuất hằng ngày sẽ mất.</b>'
+                    : 'Kế hoạch đang chạy, ngày ' + fmtDate(chay.date) + ' (' + chay.item_count + ' sản phẩm), sẽ được thay bằng kế hoạch này.',
+                x.no_quantity.length ? '<span class="ltp-hoi-nhac">Chưa có số lượng: ' + x.no_quantity.map(esc).join(', ') + '.</span>' : '',
+                x.rounded.length ? '<span class="ltp-hoi-nhac">Kế hoạch hằng ngày chỉ nhận số nguyên, sẽ làm tròn: ' + x.rounded.map(function (r) {
+                    return esc(r.name) + ' ' + String(r.from).replace('.', ',') + ' thành ' + r.to;
+                }).join('; ') + '.</span>' : ''
+            ],
+            nut: [{ ma: '', chu: 'Thôi' }, { ma: 'xuat', chu: 'Xuất kế hoạch', kieu: 'chinh', san: true }]
+        });
+    }
     document.addEventListener('click', function (e) {
         var btn = e.target.closest && e.target.closest('.ltp-export-plan');
         if (!btn) return;
@@ -1134,14 +1289,16 @@
         if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
 
         btn.disabled = true;
-        post('export_plan_by_date', { plan_date: planDate })
+        // "Việc khác" lưu trễ 150ms sau khi rời ô: chờ hết các lần lưu rồi mới đọc kế hoạch.
+        new Promise(function (r) { setTimeout(r, 200); }).then(choLuuXong)
+            .then(function () { return post('export_plan_by_date', { plan_date: planDate, preview: 1 }); })
+            .then(function (x) { return x && x.success ? hoiXuat(card, x).then(function (ma) {
+                return ma ? post('export_plan_by_date', { plan_date: planDate }) : null;
+            }) : (x || {}); })
             .then(function (res) {
-                if (res && res.success) {
-                    window.location.href = BASE + 'plan_for_staff';
-                } else {
-                    btn.disabled = false;
-                    alert((res && res.message) || 'Xuất kế hoạch thất bại.');
-                }
+                if (res && res.success) { window.location.href = BASE + 'plan_for_staff'; return; }
+                btn.disabled = false;
+                if (res) alert(res.message || 'Xuất kế hoạch thất bại.');
             })
             .catch(function () { btn.disabled = false; alert('Lỗi mạng khi xuất kế hoạch.'); });
     });
@@ -1314,6 +1471,8 @@
         });
     })();
 
+    /* Bản điện thoại (long_term_production_plan_mobile.js) đọc số gõ tay đúng một cách với bản này. */
+    window.LTP_CORE = { docSo: docSo };
 })();
 
 /* Modal "xem kế hoạch 1 ngày" trên mobile đã tách sang public/js/shared/day_plan_modal.js

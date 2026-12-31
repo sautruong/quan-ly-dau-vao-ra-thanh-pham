@@ -165,6 +165,7 @@ $pf_share = function_exists('pf_get_share_settings')
                                 <button type="button" class="pf-save-batch" id="pf-save-batch">
                                     <i class="fa-solid fa-floppy-disk"></i> Lưu công thức mẻ
                                 </button>
+                                <p class="pf-control-hint">Sửa ở đây chỉ nằm trong công thức mẻ. Công thức gốc (x1) không đổi.</p>
                             </div>
 
                             <div class="pf-control-group">
@@ -492,13 +493,17 @@ $pf_share = function_exists('pf_get_share_settings')
 
     <script>
         window.PF_CONFIG = {
-            baseUrl: '?mod=production_formula&controllers=production_formula&action='
+            baseUrl: '?mod=production_formula&controllers=production_formula&action=',
+            canEdit: <?php echo permission_user_can_edit('production_formula', 'production_formula', 'production_formula') ? 'true' : 'false'; ?>
         };
     </script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <script src="<?php echo asset_ver('public/js/production_formula/production_formula.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/shared/check_database.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/shared/app_shell.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_app.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_receipt.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/production_formula/production_formula_mobile.js'); ?>"></script>
 </body>
 
 </html>

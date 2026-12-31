@@ -114,10 +114,13 @@
             exportBtn.disabled = true;
             exportBtn.classList.add('is-busy');
             goc.click();
-            // Thất bại thì handler gốc alert rồi bật lại nút gốc — mở khoá nút này theo để bấm lại.
-            setTimeout(function () {
-                if (!goc.disabled) { exportBtn.disabled = false; exportBtn.classList.remove('is-busy'); }
-            }, 1200);
+            // Nút gốc khoá suốt lúc hỏi lại và xuất; chọn "Thôi" hoặc xuất hỏng thì nó mở lại — mở khoá nút này theo.
+            var theo = setInterval(function () {
+                if (goc.disabled) return;
+                clearInterval(theo);
+                exportBtn.disabled = false;
+                exportBtn.classList.remove('is-busy');
+            }, 200);
         });
     }
 

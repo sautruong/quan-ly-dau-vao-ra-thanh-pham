@@ -89,6 +89,16 @@
     color: #0a741c;
 }
 
+/* Người chỉ xem: không bày nút cài đặt (máy chủ cũng từ chối). Đổi kỳ tính vẫn bấm được, chỉ đổi trên máy người đó. */
+.dd2-chi-xem #dd2-settings-btn,
+.dd2-chi-xem #dd2-export-settings-btn,
+.dd2-chi-xem #dd2-fund-opening-btn,
+.dd2-chi-xem #dd2-sw-settings-btn,
+.dd2-chi-xem .dd2-hdr-brand-edit,
+.dd2-chi-xem .dd2-sw-hide {
+    display: none !important;
+}
+
 /* justify-content:flex-start ghi đè .app-header (space-between) — cần cho mẹo margin:0 auto
    bên dưới tự canh giữa .dd2-hdr-middle trong khoảng trống còn lại, bất kể brand/actions/avatar
    có cùng bề rộng hay không. */
@@ -3141,3 +3151,27 @@ html.dd2-cap-mobile .dd2-col-export .dd2-export-today {
 @keyframes dd2CaptureSpin {
     to { transform: rotate(360deg); }
 }
+/* ---------- Tờ gọn gửi đi từ bản điện thoại: dọc, chữ to, xem trên điện thoại không phải phóng ---------- */
+.dd2-tall-stage { position: fixed; left: -10000px; top: 0; filter: none !important; }
+.dd2-tall { width: 390px; padding: 11px 14px 13px; border-top: 7px solid #1e6b34; border-bottom: 7px solid #1e6b34; background: #fff; color: #111827; font-size: 14px; line-height: 1.4; }
+.dd2-tall small { display: block; font-size: 12px; font-weight: 400; color: #4b5563; }
+.dd2-tall p { margin: 0; padding: 9px 4px 0; font-size: 12.5px; line-height: 1.5; color: #374151; }
+.dd2-t-head { display: flex; align-items: center; gap: 10px; padding-bottom: 9px; border-bottom: 2px solid #2e7d32; color: #1b5e20; }
+.dd2-t-head img { flex: none; width: 44px; height: 44px; object-fit: contain; filter: none !important; }
+.dd2-t-head b { font-size: 15px; font-weight: 800; }
+.dd2-t-title { padding: 11px 0 10px; text-align: center; }
+.dd2-t-title span { display: block; font-size: 12px; font-weight: 700; letter-spacing: .8px; color: #4b5563; }
+.dd2-t-title b { display: block; margin-top: 2px; font-size: 18px; font-weight: 800; }
+.dd2-tall table { width: 100%; border-collapse: collapse; }
+.dd2-tall th { padding: 7px 5px; background: #e3f1e3; color: #1b5e20; font-size: 12.5px; font-weight: 700; text-align: left; }
+.dd2-tall td { padding: 8px 5px; border-bottom: 1px solid #e5e7eb; }
+.dd2-tall th:first-child, .dd2-tall td:first-child { width: 34px; text-align: center; }
+.dd2-tall th:last-child, .dd2-tall td:last-child { text-align: right; white-space: nowrap; }
+.dd2-tall td:last-child { font-weight: 700; }
+.dd2-tall .dd2-t-sum td { background: #f4f6f8; font-weight: 700; }
+.dd2-t-grid { display: grid; grid-template-columns: 1fr 1fr; margin-top: 9px; border-top: 2px solid #2e7d32; }
+.dd2-t-grid div { padding: 9px 8px; border-bottom: 1px solid #e5e7eb; }
+.dd2-t-grid div:nth-child(odd) { border-right: 1px solid #e5e7eb; }
+.dd2-t-grid b { display: block; font-size: 17px; font-weight: 800; }
+.dd2-tall .dd2-t-none { padding: 14px 0; border: solid #e5e7eb; border-width: 1px 0; font-size: 14px; text-align: center; }
+.dd2-tall .dd2-t-date { font-size: 12px; text-align: right; color: #4b5563; }

@@ -274,7 +274,21 @@ function set_user_classificationAction()
 /** Trang gán quyền: chọn 1 user rồi tick các view được phép truy cập. */
 function manage_permissionsAction()
 {
-    $me       = permission_require_admin_or_deputy();
+    load_view('manage_permissions', admin_permission_page_data(permission_require_admin_or_deputy()));
+}
+
+/** AJAX, chỉ đọc: số liệu mới nhất cho bản điện thoại của trang trên (để máy nằm lâu rồi mở lại, khỏi tải lại cả trang). */
+function permission_overviewAction()
+{
+    $me = permission_require_admin_or_deputy(true);
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode(['ok' => true] + admin_permission_mobile_data(admin_permission_page_data($me)), JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+/** Số liệu của trang Phân quyền, đã giới hạn theo phạm vi nếu $me là admin phó. */
+function admin_permission_page_data($me)
+{
     $is_admin = permission_is_admin($me);
     $groups   = permission_all_views_grouped();
     $users    = admin_get_user_list();
@@ -289,7 +303,7 @@ function manage_permissionsAction()
         }));
     }
 
-    load_view('manage_permissions', [
+    return [
         'page_title'             => 'Phân quyền người dùng',
         'users'                  => $users,
         'groups'                 => $groups,
@@ -304,7 +318,71 @@ function manage_permissionsAction()
         'edit_today_capable_ids' => permission_edit_today_capable_ids(),
         // View hỗ trợ "chỉ xóa trong ngày" (1/12/2026) — hiện chỉ Hình ảnh mua hàng.
         'delete_today_capable_ids' => permission_delete_today_capable_ids(),
-    ]);
+    ];
+}
+
+/** Cũng số liệu đó, viết gọn cho bản điện thoại: nhóm màn, tài khoản kèm số màn đang cấp, admin phó, giờ nhắc nhập sản lượng. */
+function admin_permission_mobile_data(array $d)
+{
+    $me       = $d['current_admin'];
+    $is_admin = $d['is_admin'];
+    $groups   = [];
+    $view_ids = [];
+    foreach ($d['groups'] as $label => $items) {
+        $views = [];
+        foreach ($items as $v) {
+            $id = $view_ids[] = (int) $v['id'];
+            $views[] = [
+                'id'           => $id,
+                'label'        => (string) $v['label'],
+                'key'          => $v['module'] . '/' . $v['action'],
+                'view_only'    => in_array($id, $d['view_only_capable_ids'], true),
+                'edit_today'   => in_array($id, $d['edit_today_capable_ids'], true),
+                'delete_today' => in_array($id, $d['delete_today_capable_ids'], true),
+            ];
+        }
+        $groups[] = ['label' => (string) $label, 'menu' => permission_group_display_label((string) $label), 'views' => $views];
+    }
+
+    // Admin phó: số màn chỉ đếm trong phạm vi được giao
+    $counts = admin_user_view_counts($view_ids);
+    $users  = array_map(static fn($u) => [
+        'id'       => (int) $u['id'],
+        'name'     => trim((string) $u['fullname']) ?: (string) $u['username'],
+        'username' => (string) $u['username'],
+        'role'     => (string) $u['role'],
+        'status'   => (string) $u['status'],
+        'class_id' => (int) $u['classification_id'],
+        'count'    => $counts[(int) $u['id']] ?? 0,
+    ], $d['users']);
+
+    $classes = $d['classifications'];
+    if (!$is_admin) {
+        $allow   = permission_deputy_class_ids((int) $me['id']);
+        $classes = array_values(array_filter(admin_get_user_classifications(), static fn($c) => in_array((int) $c['id'], $allow, true)));
+    }
+
+    $remind = null;
+    if ($is_admin) {
+        prm_boot();
+        $c      = prm_config();
+        $remind = ['on' => $c && (int) $c['is_active'] === 1, 'time' => $c ? substr((string) $c['remind_time'], 0, 5) : '', 'skip_sunday' => $c && (int) $c['skip_sunday'] === 1];
+    }
+
+    return [
+        'me' => [
+            'id'       => (int) $me['id'],
+            'name'     => trim((string) $me['fullname']) ?: (string) $me['username'],
+            'username' => (string) $me['username'],
+            'admin'    => $is_admin,
+            'email'    => trim((string) ($me['email'] ?? '')) === '' ? '' : admin_mask_email(trim((string) $me['email'])),
+        ],
+        'users'    => $users,
+        'groups'   => $groups,
+        'classes'  => array_map(static fn($c) => ['id' => (int) $c['id'], 'name' => (string) $c['name']], $classes),
+        'deputies' => array_map(static fn($p) => ['user_id' => $p['user_id'], 'status' => $p['status'], 'groups' => $p['groups'], 'class_ids' => $p['class_ids']], $d['deputies']),
+        'remind'   => $remind,
+    ];
 }
 
 /**
@@ -639,18 +717,14 @@ function user_views_getAction()
         echo json_encode(['ok' => false, 'message' => 'Ngoài phạm vi quản lý của bạn.']);
         exit;
     }
-    $view_only_ids = array_map(static fn($r) => (int) $r['view_id'], db_fetch_array(
-        "SELECT view_id FROM tbl_user_views WHERE user_id = {$uid} AND can_edit = 0"
-    ) ?: []);
-    echo json_encode([
-        'ok'             => true,
-        'view_ids'       => permission_granted_view_ids($uid),
-        'view_only_ids'  => $view_only_ids,
-        'edit_today_ids' => permission_user_edit_today_ids($uid),
-        'delete_today_ids' => permission_user_delete_today_ids($uid),
-        'check_db_ids'   => permission_user_check_db_ids($uid),
-    ]);
+    echo json_encode(['ok' => true] + admin_user_views_state($uid, admin_permission_scope_ids($me)));
     exit;
+}
+
+/** Các màn $me được phân quyền: admin trưởng = null (mọi màn), admin phó = các màn trong nhóm được giao. */
+function admin_permission_scope_ids($me)
+{
+    return permission_is_admin($me) ? null : permission_view_ids_in_groups(permission_deputy_groups((int) $me['id']));
 }
 
 /* =====================================================================================
@@ -718,7 +792,10 @@ function production_reminder_saveAction()
     exit;
 }
 
-/** AJAX: lưu (ghi đè) tập view của 1 user. POST: user_id, view_ids[] */
+/**
+ * AJAX: lưu (ghi đè) tập view của 1 user. POST: user_id, view_ids[], view_only_ids[], edit_today_ids[], delete_today_ids[], check_db_ids[],
+ * base = dấu của bản quyền mà trang đang sửa (sig của user_views_get). Dấu đó cũ rồi thì KHÔNG lưu, trả changed + quyền hiện tại để trang gộp.
+ */
 function user_views_saveAction()
 {
     $me = permission_require_admin_or_deputy(true);
@@ -761,21 +838,43 @@ function user_views_saveAction()
     $check_db_ids   = array_map('intval', $check_db_ids);
     $delete_today_ids = array_map('intval', $delete_today_ids);
 
-    if (permission_is_admin($me)) {
-        permission_set_user_views($uid, $view_ids, $view_only_ids, $edit_today_ids, $check_db_ids, $delete_today_ids);
-        echo json_encode(['ok' => true, 'count' => count($view_ids)]);
+    $deputy_id = permission_is_admin($me) ? 0 : (int) $me['id'];
+    $target    = admin_get_user_by_id($uid);
+    $refuse    = '';
+    if (!$target)                                                                       $refuse = 'Tài khoản này không còn trong hệ thống. Tải lại trang để lấy danh sách mới.';
+    elseif ($target['role'] === 'admin')                                                $refuse = 'Admin trưởng dùng được mọi màn, không cần cấp quyền.';
+    elseif ($deputy_id === $uid)                                                        $refuse = 'Bạn không tự đổi quyền của mình được. Cần thêm màn nào thì nhờ admin trưởng.';
+    elseif ($deputy_id > 0 && !permission_deputy_can_manage_user($deputy_id, $uid))     $refuse = 'User này ngoài nhóm phân loại bạn được giao.';
+    if ($refuse !== '') {
+        echo json_encode(['ok' => false, 'message' => $refuse]);
         exit;
     }
 
-    // ----- Admin phó: kiểm tra phạm vi + giữ nguyên view ngoài phạm vi + báo admin trưởng -----
-    $deputy_id = (int) $me['id'];
-    if (!permission_deputy_can_manage_user($deputy_id, $uid)) {
-        echo json_encode(['ok' => false, 'message' => 'User này ngoài nhóm phân loại bạn được giao.']);
+    // So dấu rồi lưu trong MỘT giao dịch: hai máy cùng lưu quyền một người thì máy sau đợi máy trước xong mới so; lưu hỏng giữa chừng thì quyền cũ còn nguyên.
+    $scope_ids = admin_permission_scope_ids($me);
+    admin_user_views_state($uid);           // thêm cột còn thiếu, nếu có. Phải trước giao dịch: ALTER TABLE tự chốt giao dịch đang mở
+    db_query('START TRANSACTION');
+    db_fetch_row("SELECT id FROM tbl_users WHERE id = {$uid} FOR UPDATE");
+    $now = admin_user_views_state($uid, $scope_ids);
+    if (isset($_POST['base']) && (string) $_POST['base'] !== $now['sig']) {
+        db_query('ROLLBACK');
+        // Lần trước đã lưu mà câu trả lời rớt giữa đường, người dùng bấm Lưu lại: quyền đang đúng như bản vừa gửi thì coi như xong.
+        $sent = ['view_ids' => $view_ids, 'view_only_ids' => $view_only_ids, 'edit_today_ids' => $edit_today_ids, 'delete_today_ids' => $delete_today_ids, 'check_db_ids' => $check_db_ids];
+        echo json_encode(admin_user_views_sig($sent, $scope_ids) === $now['sig']
+            ? ['ok' => true, 'count' => count($view_ids), 'sig' => $now['sig']]
+            : ['ok' => false, 'changed' => true, 'message' => 'Quyền của người này vừa được đổi ở máy khác. Tải lại rồi sửa tiếp.'] + $now);
         exit;
     }
-    $allowed_groups = permission_deputy_groups($deputy_id);
-    $scope_ids      = permission_view_ids_in_groups($allowed_groups);          // view_id trong phạm vi
-    $scope_set      = array_flip($scope_ids);
+
+    if ($deputy_id === 0) {
+        permission_set_user_views($uid, $view_ids, $view_only_ids, $edit_today_ids, $check_db_ids, $delete_today_ids);
+        db_query('COMMIT');
+        echo json_encode(['ok' => true, 'count' => count($view_ids), 'sig' => admin_user_views_state($uid)['sig']]);
+        exit;
+    }
+
+    // ----- Admin phó: giữ nguyên view ngoài phạm vi + báo admin trưởng -----
+    $scope_set = array_flip($scope_ids);          // view_id trong phạm vi
     // Chỉ nhận các view thuộc phạm vi; phần ngoài phạm vi của user được giữ lại.
     $submitted_in_scope = array_values(array_filter($view_ids, static fn($v) => isset($scope_set[$v])));
     $existing           = permission_granted_view_ids($uid);
@@ -823,9 +922,9 @@ function user_views_saveAction()
     $final_check_db = array_values(array_unique(array_merge($keep_check_db_out_of_scope, $submitted_check_db_in_scope)));
 
     permission_set_user_views($uid, $final, $final_view_only, $final_edit_today, $final_check_db, $final_delete_today);
+    db_query('COMMIT');
 
     // Đẩy chuông cho admin trưởng tại thời điểm lưu.
-    $target = admin_get_user_by_id($uid);
     $tname  = trim((string) ($target['fullname'] ?? '')) ?: (string) ($target['username'] ?? ('#' . $uid));
     $dname  = trim((string) ($me['fullname'] ?? '')) ?: (string) ($me['username'] ?? ('#' . $deputy_id));
     notify_admins(
@@ -834,7 +933,7 @@ function user_views_saveAction()
         '?mod=admin_factory&controllers=admin&action=manage_permissions',
         'deputy_grant'
     );
-    echo json_encode(['ok' => true, 'count' => count($submitted_in_scope)]);
+    echo json_encode(['ok' => true, 'count' => count($submitted_in_scope), 'sig' => admin_user_views_state($uid, $scope_ids)['sig']]);
     exit;
 }
 
@@ -1003,6 +1102,7 @@ function update_product_fieldAction()
 function upload_product_imageAction()
 {
     header('Content-Type: application/json; charset=utf-8');
+    permission_require_can_edit('admin_factory', 'admin', 'manage_product_list', 'ok');
     $product_id = (int) ($_POST['product_id'] ?? 0);
     if ($product_id <= 0 || empty($_FILES['image'])) {
         echo json_encode(['ok' => false, 'message' => 'Thiếu tham số.']);

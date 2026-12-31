@@ -336,13 +336,15 @@
     border: 1px solid transparent;
 }
 
-.material-actions .btn-add-material {
+.material-actions .btn-add-material,
+.material-actions .btn-restore-production-cost {
     background-color: var(--color-white);
     border-color: var(--color-green-light);
     color: var(--color-green-dark);
 }
 
-.material-actions .btn-add-material:hover {
+.material-actions .btn-add-material:hover,
+.material-actions .btn-restore-production-cost:hover {
     background-color: var(--color-green-soft, #ecfdf5);
 }
 
@@ -1007,6 +1009,17 @@ textarea.input-material-name {
     }
 }
 
+/* Màn hình laptop, 2 cột sản phẩm: tên thành phần nằm riêng một dòng, ba ô số ở dưới.
+   Để chung một dòng thì ở 1366px ô tên chỉ còn 18px, mỗi dòng một chữ. */
+@media (min-width: 1101px) and (max-width: 1600px) {
+    .list-material .name-material {
+        grid-template-columns: minmax(0, 1fr) 90px 130px;
+    }
+    .list-material .material-name-field {
+        grid-column: 1 / -1;
+    }
+}
+
 @media (max-width: 768px) {
 
     /* ----- Ẩn icon ngày giờ gốc (đã gom vào nút "...") ----- */
@@ -1140,7 +1153,8 @@ textarea.input-material-name {
         flex-direction: column;
         padding: 4px 8px 10px;
     }
-    .material-actions .btn-add-material {
+    .material-actions .btn-add-material,
+    .material-actions .btn-restore-production-cost {
         width: 100%;
         text-align: center;
     }

@@ -9,6 +9,22 @@
  * Yêu cầu config: window.JE_CONFIG = { transactionGroup, ajaxBase }.
  */
 (function () {
+    // Đọc số tiền người dùng gõ. Chấm / phẩy chia nhóm 3 số là hàng nghìn ("4.500.000 đ", "4,500,000", "150.000");
+    // còn lại là phần lẻ ("12,5", "150000.00"). Không đọc được thì 0. Màn nào có ô tiền thì dùng chung cách đọc này.
+    function parseAmt(s) {
+        let t = String(s == null ? '' : s).replace(/[^\d.,-]/g, '');
+        const cham = t.lastIndexOf('.'), phay = t.lastIndexOf(',');
+        if (cham >= 0 && phay >= 0) {                   // có cả hai: dấu đứng sau là phần lẻ
+            t = cham > phay ? t.replace(/,/g, '') : t.replace(/\./g, '').replace(',', '.');
+        } else if (/^-?[1-9]\d{0,2}([.,])\d{3}(?:\1\d{3})*$/.test(t)) {
+            t = t.replace(/[.,]/g, '');
+        } else if (phay >= 0) {
+            t = phay === t.indexOf(',') ? t.replace(',', '.') : t.replace(/,/g, '');
+        }
+        return Number(t) || 0;
+    }
+    window.JE_parseAmt = parseAmt;          // có ngay khi nạp tệp; window.JE thì phải chờ trang dựng xong
+
     if (!window.JE_CONFIG || !window.JE_CONFIG.transactionGroup) return;
 
     const GROUP    = window.JE_CONFIG.transactionGroup;
@@ -120,6 +136,14 @@
     function trySave(els, cache, onSaved) {
         const name = els.txName.value.trim();
         if (name === '') return; // bỏ qua nếu chưa có transaction_name
+        // Ô Nợ / Có đang trống (xóa để gõ lại, hoặc xóa nhầm) thì không ghi đè lên tài khoản mẫu đã lưu.
+        const saved = cache.find(m => m.transaction_name === name);
+        const hasAccount = side => !!(saved && saved.entries && saved.entries[side] && saved.entries[side].account_code);
+        const noDebit = els.debit.value.trim() === '', noCredit = els.credit.value.trim() === '';
+        if ((noDebit && noCredit) || (noDebit && hasAccount('debit')) || (noCredit && hasAccount('credit'))) {
+            setStatus(els.status, '', '');
+            return;
+        }
 
         const body = new URLSearchParams();
         body.set('transaction_group', GROUP);
@@ -204,6 +228,9 @@
         if (!list || !tpl) return;
 
         let cache = []; // [{transaction_name, description, entries:{debit,credit}}]
+        // Mỗi lần dựng cụm (từ mẫu hay từ phiếu) thì tăng 1: danh sách mẫu về trễ vì mạng chậm không đè lên cụm dựng sau nó,
+        // vd bấm "Sửa" một phiếu ngay khi trang vừa mở. reset() không tính: lúc mở trang nó chạy trước khi mẫu kịp về.
+        let buildSeq = 0;
 
         function blockEls(block) {
             return {
@@ -306,9 +333,11 @@
         // (.je-block je-entry), nhưng bỏ trống "Giá trị" (#je-amount) để user tự
         // nhập cho phiếu hiện tại. Dùng lúc tải trang (ghi mới).
         function prefillFromHistory() {
+            const seq = ++buildSeq;
             return loadList().then(l => {
                 cache = l;
                 renderDatalist(datalist, cache);
+                if (seq !== buildSeq) return;
                 removeExtraBlocks();
                 let first = list.querySelector('.je-block');
                 if (!first) first = addBlock();
@@ -390,11 +419,12 @@
         // prefillMode = 'none' → trang tự quản việc prefill (vd cash_transactions theo
         // Phân loại + Tài khoản): chỉ nạp datalist để autocomplete Diễn giải hoạt động.
         const initMode = (window.JE_CONFIG && window.JE_CONFIG.prefillMode) || 'all';
+        let templatesReady;                     // xong khi danh sách mẫu đã về
         if (initMode === 'none') {
-            loadList().then(l => { cache = l; renderDatalist(datalist, cache); })
+            templatesReady = loadList().then(l => { cache = l; renderDatalist(datalist, cache); })
                 .catch(err => console.error('[journal_entry multi] load list error:', err));
         } else {
-            prefillFromHistory()
+            templatesReady = prefillFromHistory()
                 // Báo cho trang chủ quản biết các cụm bút toán đã dựng xong (async) — trang nào
                 // prefill dữ liệu hàng hóa TRƯỚC khi cụm kịp dựng (vd sales_issue prefill từ
                 // sessionStorage của branch_orders) nghe event này để đồng bộ lại Giá trị.
@@ -402,11 +432,8 @@
                 .catch(err => console.error('[journal_entry multi] prefill error:', err));
         }
 
-        function parseAmt(s) {
-            return Number(String(s == null ? '' : s).replace(/[^\d.-]/g, '')) || 0;
-        }
-
         window.JE = {
+            parseAmt: parseAmt,
             // Thu thập tất cả bút toán đang nhập (bỏ block trống hoàn toàn).
             collectEntries() {
                 const out = [];
@@ -432,9 +459,11 @@
             // Sửa: dựng lại cụm từ các mẫu định khoản đã lưu của group (theo tên).
             // Giữ nguyên cụm đầu (có id) — chỉ điền lại; cụm thừa = clone.
             loadTemplatesAsBlocks() {
+                const seq = ++buildSeq;
                 return loadList().then(l => {
                     cache = l;
                     renderDatalist(datalist, cache);
+                    if (seq !== buildSeq) return;
                     removeExtraBlocks();
                     let first = list.querySelector('.je-block');
                     if (!first) first = addBlock();
@@ -450,6 +479,7 @@
             },
             // Dựng cụm từ danh sách entries tường minh (giữ cụm đầu).
             setEntries(entries) {
+                buildSeq++;
                 entries = entries || [];
                 removeExtraBlocks();
                 let first = list.querySelector('.je-block');
@@ -461,6 +491,22 @@
                     clearBlockFields(first);
                 }
                 updateRemoveButtons();
+            },
+            // Cụm dựng từ phiếu đã ghi chỉ có tài khoản và số tiền: điền tên nghiệp vụ, tên tài khoản, diễn giải
+            // của mẫu có cùng cặp Nợ / Có cho dễ đọc. Ô đã có chữ thì giữ nguyên.
+            fillNames() {
+                const code = (m, side) => (m.entries && m.entries[side] && m.entries[side].account_code) || '';
+                const name = (m, side) => (m.entries && m.entries[side] && m.entries[side].account_name) || '';
+                return templatesReady.then(() => list.querySelectorAll('.je-block').forEach(b => {
+                    const e = blockEls(b), debit = e.debit.value.trim(), credit = e.credit.value.trim();
+                    const m = (debit || credit) && cache.find(x => code(x, 'debit') === debit && code(x, 'credit') === credit);
+                    if (!m) return;
+                    const put = ($o, v) => { if ($o && !$o.value.trim()) $o.value = v || ''; };
+                    put(e.txName, m.transaction_name);
+                    put(e.debitName, name(m, 'debit'));
+                    put(e.creditName, name(m, 'credit'));
+                    put(e.description, m.description);
+                }));
             },
             reset() {
                 removeExtraBlocks();

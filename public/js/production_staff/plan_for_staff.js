@@ -3,8 +3,8 @@
 
     var ACT = '?mod=production_staff&controllers=production_staff&action=';
 
-    /* Dirty-state cho nút "Lưu & Gửi kế hoạch" (admin): mọi thao tác GHI đi qua postForm với action
-       dưới đây sẽ bật cờ "có thay đổi" → nút sáng lên + chặn rời trang. */
+    /* Dirty-state cho nút "Lưu & Gửi kế hoạch" (admin): thao tác GHI nào dưới đây máy chủ nhận xong
+       thì bật cờ "có thay đổi" → nút sáng lên + chặn rời trang. */
     var EDIT_ACTIONS = {
         ajax_update_plan_qc: 1, ajax_update_plan_quantity: 1, ajax_add_plan_product: 1,
         ajax_add_task: 1, ajax_delete_task: 1, ajax_delete_plan_product: 1,
@@ -12,28 +12,69 @@
         save_material_common_name: 1, ajax_update_product_basic: 1
     };
     var pfDirty = false;
+    var pfPending = 0;       // số lệnh ghi đang chờ máy chủ
+    var pfLeaving = false;   // bản điện thoại đã tự hỏi trước khi rời màn → trình duyệt không hỏi thêm lần nữa
     function pfMarkDirty() {
-        if (pfDirty) return;
-        pfDirty = true;
         var b = document.getElementById('pf-save-send');
-        if (b) { b.disabled = false; b.classList.add('is-dirty'); }
+        if (pfDirty || !b) return;   // không có nút Gửi (không phải admin) thì không có gì để nhắc
+        pfDirty = true;
+        b.disabled = false; b.classList.add('is-dirty');
+        changed();
     }
     function pfClearDirty() {
         pfDirty = false;
         var b = document.getElementById('pf-save-send');
         if (b) { b.disabled = true; b.classList.remove('is-dirty'); }
+        changed();
     }
 
     function postForm(action, payload) {
-        if (EDIT_ACTIONS[action]) pfMarkDirty();
+        var edit = !!EDIT_ACTIONS[action];
         var body = new URLSearchParams();
         Object.keys(payload || {}).forEach(function (k) { body.append(k, payload[k]); });
+        if (edit) pfPending++;
         return fetch(ACT + action, {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: body.toString()
-        }).then(function (r) { return r.json(); });
+            body: body.toString(),
+            keepalive: edit   // sửa xong rời trang ngay thì lệnh ghi vẫn tới máy chủ
+        }).then(function (r) { return r.json(); }).then(function (res) {
+            if (edit) { pfPending--; if (res && res.success) pfMarkDirty(); }
+            return res;
+        }, function (err) {
+            if (edit) pfPending--;
+            throw err;
+        });
     }
+
+    /* ============================================================
+       PF_CORE: các thao tác dùng chung với bản điện thoại (plan_for_staff_mobile.js). Mỗi hàm tự ghi lên máy chủ,
+       tự cập nhật danh sách trên trang rồi trả { ok, message }. Chúng KHÔNG tự hỏi, KHÔNG tự báo — nơi gọi lo phần đó
+       (máy tính dùng hộp của trình duyệt, điện thoại dùng khung của nó). Danh sách đổi thì document phát 'pf:changed'.
+       ============================================================ */
+    var core = window.PF_CORE = {};
+    var changedTimer = 0;
+    function changed() {   // nhiều thay đổi liền nhau gom thành một lần
+        if (changedTimer) return;
+        changedTimer = setTimeout(function () { changedTimer = 0; document.dispatchEvent(new CustomEvent('pf:changed')); }, 16);
+    }
+    /** Gửi một lệnh ghi, không ném lỗi. refused / offline: câu báo khi máy chủ từ chối mà không nói lý do / khi không tới được máy chủ. */
+    function write(action, payload, refused, offline) {
+        return postForm(action, payload).then(function (res) {
+            var ok = !!(res && res.success);
+            return { ok: ok, message: ok ? '' : (res && res.message) || refused || 'Lưu thất bại.', res: res };
+        }, function () {
+            return { ok: false, message: offline || 'Lỗi kết nối khi lưu.', res: null };
+        });
+    }
+    function say(r) { if (!r.ok && r.message) alert(r.message); return r; }
+
+    /** Dữ liệu PHP gửi kèm trang (#pf-data): quyền, ngày, trạng thái công thức. */
+    function readData(doc) {
+        try { return JSON.parse(doc.getElementById('pf-data').textContent) || {}; } catch (x) { return {}; }
+    }
+    var DATA = readData(document);
+    function cardOf(pid) { return document.querySelector('#list-product > .product-item[data-product-id="' + (parseInt(pid, 10) || 0) + '"]'); }
 
     function escapeHtml(s) {
         return String(s == null ? '' : s)
@@ -435,23 +476,24 @@
     }
 
     function saveBasic(productId, field, value, el) {
-        postForm('ajax_update_product_basic', { product_id: productId, field: field, value: value })
-            .then(function (res) {
-                if (res && res.success) { flashOk(el); }
-                else { alert((res && res.message) || 'Lưu thất bại.'); }
-            })
-            .catch(function () { alert('Lỗi kết nối khi lưu.'); });
+        return write('ajax_update_product_basic', { product_id: productId, field: field, value: value })
+            .then(function (r) { if (r.ok) flashOk(el); changed(); return r; });
     }
 
     // Gõ tay trực tiếp vào ô bao bì trong/ngoài (không chọn từ dropdown) -> đổi
     // "tên thường gọi" của NVL đang liên kết (không đổi liên kết NVL).
     function saveMaterialCommonName(materialId, value, el) {
-        postForm('save_material_common_name', { material_id: materialId, value: value })
-            .then(function (res) {
-                if (res && res.success) { flashOk(el); }
-                else { alert((res && res.message) || 'Lưu thất bại.'); }
-            })
-            .catch(function () { alert('Lỗi kết nối khi lưu.'); });
+        return write('save_material_common_name', { material_id: materialId, value: value }).then(function (r) {
+            if (r.ok) {
+                flashOk(el);
+                // Một bao bì có thể gắn cho nhiều sản phẩm: các ô khác đang gắn nó cũng đổi tên theo.
+                document.querySelectorAll('#list-product .pkg-picker[data-id="' + materialId + '"] .pkg-search').forEach(function (inp) {
+                    if (inp !== el) { inp.value = value; inp.dataset.orig = value; }
+                });
+            }
+            changed();
+            return r;
+        });
     }
 
     function hideResults(el) { if (el) { el.style.display = 'none'; el.innerHTML = ''; el.classList.remove('drop-up'); } }
@@ -493,103 +535,106 @@
         placeResults(el);
     }
 
+    /** Gắn ô tìm bao bì của một thẻ sản phẩm (lúc tải trang, và khi vừa thêm sản phẩm). */
+    function wirePicker(wrap) {
+        var field   = wrap.getAttribute('data-field');
+        var pid     = wrap.getAttribute('data-product-id');
+        var input   = wrap.querySelector('.pkg-search');
+        var results = wrap.querySelector('.search-results');
+        var timer   = null;
+        var activeIdx = -1;
+
+        input.dataset.orig = (input.value || '').trim();
+
+        function highlight(items) {
+            items.forEach(function (it) { it.classList.remove('active'); });
+            if (activeIdx >= 0 && activeIdx < items.length) {
+                items[activeIdx].classList.add('active');
+                items[activeIdx].scrollIntoView({ block: 'nearest' });
+            }
+        }
+
+        input.addEventListener('input', function () {
+            var kw = (input.value || '').trim();
+            clearTimeout(timer);
+            wrap._justPicked = false;
+            activeIdx = -1;
+            if (kw.length < 1) { hideResults(results); return; }
+            timer = setTimeout(function () {
+                postForm('search_material', { keyword: kw }).then(function (res) {
+                    // Kết quả của từ khóa cũ về trễ (đã gõ tiếp / đã xóa) -> bỏ, khỏi ghi đè dropdown mới.
+                    if ((input.value || '').trim() !== kw) return;
+                    activeIdx = -1;
+                    renderResults(results, res.data || [], function (item) {
+                        wrap._justPicked = true;
+                        input.value = item.material_name;
+                        input.dataset.orig = item.material_name;
+                        wrap.setAttribute('data-id', item.id);
+                        hideResults(results);
+                        saveBasic(pid, field, item.id, input).then(say);
+                    });
+                });
+            }, 300);
+        });
+
+        // Điều khiển bằng bàn phím: ↑/↓ di chuyển, Enter/Tab chọn, Escape đóng.
+        input.addEventListener('keydown', function (e) {
+            if (results.style.display !== 'block') return;
+            var items = results.querySelectorAll('.result-item');
+            if (!items.length) return;
+            if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                activeIdx = (activeIdx + 1) % items.length;
+                highlight(items);
+            } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                activeIdx = (activeIdx - 1 + items.length) % items.length;
+                highlight(items);
+            } else if (e.key === 'Enter' || e.key === 'Tab') {
+                // Chỉ "cướp" phím khi đang trỏ vào 1 gợi ý; nếu chưa chọn dòng nào
+                // thì để Tab/Enter chạy mặc định (blur -> lưu tên thường gọi).
+                if (activeIdx >= 0 && activeIdx < items.length) {
+                    e.preventDefault();
+                    items[activeIdx].click(); // -> onPick: gán value + lưu + ẩn dropdown
+                }
+            } else if (e.key === 'Escape') {
+                hideResults(results);
+            }
+        });
+
+        // Rời khỏi ô: nếu vừa chọn từ dropdown thì bỏ qua (đã lưu ở onPick).
+        // Xóa trắng -> gỡ liên kết NVL. Gõ tay đổi chữ (không chọn dropdown) ->
+        // đổi "tên thường gọi" của NVL đang liên kết, không đổi liên kết.
+        input.addEventListener('blur', function () {
+            setTimeout(function () {
+                if (wrap._justPicked) { wrap._justPicked = false; return; }
+                var val = (input.value || '').trim();
+                if (val === '') {
+                    wrap.setAttribute('data-id', 0);
+                    input.dataset.orig = '';
+                    saveBasic(pid, field, 0, input).then(say);
+                    return;
+                }
+                var curId = parseInt(wrap.getAttribute('data-id'), 10) || 0;
+                if (curId > 0 && val !== input.dataset.orig) {
+                    input.dataset.orig = val;
+                    saveMaterialCommonName(curId, val, input).then(say);
+                }
+            }, 200);
+        });
+    }
+
     var content = document.querySelector('.content');
     if (content) {
         // 1. Quy cách (info-field): lưu khi thay đổi
         content.addEventListener('change', function (e) {
             var f = e.target.closest('.info-field');
             if (!f) return;
-            saveBasic(f.getAttribute('data-product-id'), f.getAttribute('data-field'), f.value, f);
+            saveBasic(f.getAttribute('data-product-id'), f.getAttribute('data-field'), f.value, f).then(say);
         });
 
         // 2. Bao bì trong/ngoài (pkg-picker): autocomplete nguyên liệu
-        content.querySelectorAll('.pkg-picker').forEach(function (wrap) {
-            var field   = wrap.getAttribute('data-field');
-            var pid     = wrap.getAttribute('data-product-id');
-            var input   = wrap.querySelector('.pkg-search');
-            var results = wrap.querySelector('.search-results');
-            var timer   = null;
-            var activeIdx = -1;
-
-            input.dataset.orig = (input.value || '').trim();
-
-            function highlight(items) {
-                items.forEach(function (it) { it.classList.remove('active'); });
-                if (activeIdx >= 0 && activeIdx < items.length) {
-                    items[activeIdx].classList.add('active');
-                    items[activeIdx].scrollIntoView({ block: 'nearest' });
-                }
-            }
-
-            input.addEventListener('input', function () {
-                var kw = (input.value || '').trim();
-                clearTimeout(timer);
-                wrap._justPicked = false;
-                activeIdx = -1;
-                if (kw.length < 1) { hideResults(results); return; }
-                timer = setTimeout(function () {
-                    postForm('search_material', { keyword: kw }).then(function (res) {
-                        // Kết quả của từ khóa cũ về trễ (đã gõ tiếp / đã xóa) -> bỏ, khỏi ghi đè dropdown mới.
-                        if ((input.value || '').trim() !== kw) return;
-                        activeIdx = -1;
-                        renderResults(results, res.data || [], function (item) {
-                            wrap._justPicked = true;
-                            input.value = item.material_name;
-                            input.dataset.orig = item.material_name;
-                            wrap.setAttribute('data-id', item.id);
-                            hideResults(results);
-                            saveBasic(pid, field, item.id, input);
-                        });
-                    });
-                }, 300);
-            });
-
-            // Điều khiển bằng bàn phím: ↑/↓ di chuyển, Enter/Tab chọn, Escape đóng.
-            input.addEventListener('keydown', function (e) {
-                if (results.style.display !== 'block') return;
-                var items = results.querySelectorAll('.result-item');
-                if (!items.length) return;
-                if (e.key === 'ArrowDown') {
-                    e.preventDefault();
-                    activeIdx = (activeIdx + 1) % items.length;
-                    highlight(items);
-                } else if (e.key === 'ArrowUp') {
-                    e.preventDefault();
-                    activeIdx = (activeIdx - 1 + items.length) % items.length;
-                    highlight(items);
-                } else if (e.key === 'Enter' || e.key === 'Tab') {
-                    // Chỉ "cướp" phím khi đang trỏ vào 1 gợi ý; nếu chưa chọn dòng nào
-                    // thì để Tab/Enter chạy mặc định (blur -> lưu tên thường gọi).
-                    if (activeIdx >= 0 && activeIdx < items.length) {
-                        e.preventDefault();
-                        items[activeIdx].click(); // -> onPick: gán value + lưu + ẩn dropdown
-                    }
-                } else if (e.key === 'Escape') {
-                    hideResults(results);
-                }
-            });
-
-            // Rời khỏi ô: nếu vừa chọn từ dropdown thì bỏ qua (đã lưu ở onPick).
-            // Xóa trắng -> gỡ liên kết NVL. Gõ tay đổi chữ (không chọn dropdown) ->
-            // đổi "tên thường gọi" của NVL đang liên kết, không đổi liên kết.
-            input.addEventListener('blur', function () {
-                setTimeout(function () {
-                    if (wrap._justPicked) { wrap._justPicked = false; return; }
-                    var val = (input.value || '').trim();
-                    if (val === '') {
-                        wrap.setAttribute('data-id', 0);
-                        input.dataset.orig = '';
-                        saveBasic(pid, field, 0, input);
-                        return;
-                    }
-                    var curId = parseInt(wrap.getAttribute('data-id'), 10) || 0;
-                    if (curId > 0 && val !== input.dataset.orig) {
-                        input.dataset.orig = val;
-                        saveMaterialCommonName(curId, val, input);
-                    }
-                }, 200);
-            });
-        });
+        content.querySelectorAll('.pkg-picker').forEach(wirePicker);
 
         // Ẩn dropdown khi click ra ngoài picker
         document.addEventListener('mousedown', function (e) {
@@ -602,21 +647,8 @@
         content.addEventListener('change', function (e) {
             var cb = e.target.closest('.list-QC input[type="checkbox"]');
             if (!cb) return;
-            var planId = cb.getAttribute('data-plan-id');
-            var field  = cb.getAttribute('data-field');
-            if (!planId || !field) return;
-            var wasChecked = cb.checked;
-            postForm('ajax_update_plan_qc', { plan_id: planId, field: field, value: wasChecked ? 1 : 0 })
-                .then(function (res) {
-                    if (!res || !res.success) {
-                        cb.checked = !wasChecked;
-                        alert((res && res.message) || 'Lưu thất bại.');
-                    }
-                })
-                .catch(function () {
-                    cb.checked = !wasChecked;
-                    alert('Lỗi kết nối khi lưu.');
-                });
+            if (!cb.getAttribute('data-plan-id') || !cb.getAttribute('data-field')) return;
+            saveQc(cb).then(say);
         });
 
         // 4. Tên sản phẩm (.pf-name-text): hover hiện bút chì -> click sửa tại chỗ,
@@ -653,28 +685,45 @@
             if (val === '') { textEl.textContent = textEl.dataset.orig || ''; return; }
             textEl.textContent = val;
             if (val === textEl.dataset.orig) return;
-            var pid = textEl.getAttribute('data-product-id');
-            postForm('save_product_common_name', { product_id: pid, value: val }).then(function (res) {
-                if (res && res.success) flashOk(textEl);
-                else alert((res && res.message) || 'Lưu thất bại.');
-            });
+            saveName(textEl, val, textEl.dataset.orig || '').then(say);
         }, true);
 
         // 5. Số lượng sản xuất (.pf-qty-input): cho sửa trực tiếp -> lưu vào production_plans
         content.addEventListener('change', function (e) {
             var inp = e.target.closest('.pf-qty-input');
             if (!inp) return;
-            var planId = inp.getAttribute('data-plan-id');
-            if (!planId) return;
-            var qty = parseInt(String(inp.value).replace(/[^\d-]/g, ''), 10) || 0;
-            inp.value = qty;
-            postForm('ajax_update_plan_quantity', { plan_id: planId, quantity: qty })
-                .then(function (res) {
-                    if (res && res.success) flashOk(inp);
-                    else alert((res && res.message) || 'Lưu thất bại.');
-                });
+            if (!inp.getAttribute('data-plan-id')) return;
+            saveQty(inp).then(say);
         });
     }
+
+    /** Lưu ô kiểm tra vừa đổi. Hỏng thì ô trở về như cũ. */
+    function saveQc(cb) {
+        var on = cb.checked;
+        return write('ajax_update_plan_qc', { plan_id: cb.getAttribute('data-plan-id'), field: cb.getAttribute('data-field'), value: on ? 1 : 0 })
+            .then(function (r) { if (!r.ok) cb.checked = !on; changed(); return r; });
+    }
+    /** Lưu tên gọi của sản phẩm. Hỏng thì hiện lại tên cũ. */
+    function saveName(textEl, value, old) {
+        return write('save_product_common_name', { product_id: textEl.getAttribute('data-product-id'), value: value }).then(function (r) {
+            if (r.ok) flashOk(textEl); else textEl.textContent = old;
+            changed();
+            return r;
+        });
+    }
+    /** Lưu số đang có ở ô Số lượng. Hỏng thì ô trở về số máy chủ đang giữ (defaultValue). */
+    function saveQty(inp) {
+        var qty = parseInt(String(inp.value).replace(/[^\d-]/g, ''), 10) || 0;
+        var seq = inp._pfSeq = (inp._pfSeq || 0) + 1;
+        inp.value = qty;
+        return write('ajax_update_plan_quantity', { plan_id: inp.getAttribute('data-plan-id'), quantity: qty }).then(function (r) {
+            if (r.ok) { inp.defaultValue = qty; flashOk(inp); }
+            else if (seq === inp._pfSeq) { inp.value = inp.defaultValue; recheck(inp.closest('.product-item')); }   // đã gõ số khác thì để số mới
+            changed();
+            return r;
+        });
+    }
+    var recheck = function () {};   // tính lại cảnh báo thiếu NVL của một thẻ — khối Đối chiếu bên dưới gán vào
 
     /* ============================================================
        "VIỆC KHÁC": nhân viên tự thêm / gỡ bớt việc, lưu thẳng vào additional_tasks
@@ -709,35 +758,43 @@
             else openForm();
         });
 
+        core.addTask = function (desc) {
+            return write('ajax_add_task', { description: desc }, 'Thêm thất bại.').then(function (r) {
+                if (!r.ok) return r;
+                var li = document.createElement('li');
+                li.className = 'other-work-item';
+                li.setAttribute('data-task-id', r.res.id);
+                li.innerHTML =
+                    '<div class="serial"><p></p></div>' +
+                    '<div class="content-other-work"><span class="other-work-text">' + escapeHtml(desc) + '</span></div>' +
+                    '<button type="button" class="task-delete" title="Gỡ việc này">&times;</button>';
+                list.appendChild(li);
+                renumber();
+                changed();
+                return r;
+            });
+        };
+        core.removeTask = function (id) {
+            return write('ajax_delete_task', { task_id: id }, 'Gỡ thất bại.').then(function (r) {
+                var li = list.querySelector('.other-work-item[data-task-id="' + (parseInt(id, 10) || 0) + '"]');
+                if (r.ok && li) { li.remove(); renumber(); }
+                changed();
+                return r;
+            });
+        };
+
         input.addEventListener('keydown', function (e) {
             if (e.key === 'Enter') {
                 e.preventDefault();
                 var desc = input.value.trim();
                 if (desc === '') return;
                 input.disabled = true;
-                postForm('ajax_add_task', { description: desc })
-                    .then(function (res) {
-                        input.disabled = false;
-                        if (!res || !res.success) {
-                            alert((res && res.message) || 'Thêm thất bại.');
-                            return;
-                        }
-                        var li = document.createElement('li');
-                        li.className = 'other-work-item';
-                        li.setAttribute('data-task-id', res.id);
-                        li.innerHTML =
-                            '<div class="serial"><p></p></div>' +
-                            '<div class="content-other-work"><span class="other-work-text">' + escapeHtml(desc) + '</span></div>' +
-                            '<button type="button" class="task-delete" title="Gỡ việc này">&times;</button>';
-                        list.appendChild(li);
-                        renumber();
-                        input.value = '';
-                        input.focus();
-                    })
-                    .catch(function () {
-                        input.disabled = false;
-                        alert('Lỗi kết nối khi lưu.');
-                    });
+                core.addTask(desc).then(function (r) {
+                    input.disabled = false;
+                    if (!r.ok) { say(r); return; }
+                    input.value = '';
+                    input.focus();
+                });
             } else if (e.key === 'Escape') {
                 closeForm();
             }
@@ -750,15 +807,7 @@
             var taskId = li && li.getAttribute('data-task-id');
             if (!taskId) return;
             if (!confirm('Gỡ việc này khỏi danh sách?')) return;
-            postForm('ajax_delete_task', { task_id: taskId })
-                .then(function (res) {
-                    if (!res || !res.success) {
-                        alert((res && res.message) || 'Gỡ thất bại.');
-                        return;
-                    }
-                    li.remove();
-                    renumber();
-                });
+            core.removeTask(taskId).then(say);
         });
     })();
 
@@ -770,27 +819,27 @@
         var btnReset = document.getElementById('btn-reset');
         var listProduct = document.getElementById('list-product');
         var listTasks = document.getElementById('list-other-work');
-        if (!btnReset) return;
 
+        /** Kế hoạch không còn sản phẩm nào: hiện câu "chưa có kế hoạch", việc khác cũng hết. */
+        core.showEmpty = function () {
+            if (listProduct) {
+                listProduct.innerHTML = '<li class="list-product-empty" style="grid-column:1/-1;text-align:center;padding:40px;color:#6b7280;font-style:italic;list-style:none;">Chưa có kế hoạch sản xuất được gửi xuống.</li>';
+            }
+            if (listTasks) listTasks.innerHTML = '';
+        };
+        core.reset = function () {
+            return write('save_plan', { items: '[]', tasks: '[]', force_clear: 1 }, 'Reset thất bại.', 'Lỗi kết nối khi reset.').then(function (r) {
+                if (r.ok) core.showEmpty();
+                changed();
+                return r;
+            });
+        };
+
+        if (!btnReset) return;
         btnReset.addEventListener('click', function () {
             if (!confirm('Xóa toàn bộ kế hoạch sản xuất hiện tại?')) return;
             btnReset.disabled = true;
-            postForm('save_plan', { items: '[]', tasks: '[]', force_clear: 1 })
-                .then(function (res) {
-                    btnReset.disabled = false;
-                    if (!res || !res.success) {
-                        alert((res && res.message) || 'Reset thất bại.');
-                        return;
-                    }
-                    if (listProduct) {
-                        listProduct.innerHTML = '<li class="list-product-empty" style="grid-column:1/-1;text-align:center;padding:40px;color:#6b7280;font-style:italic;list-style:none;">Chưa có kế hoạch sản xuất được gửi xuống.</li>';
-                    }
-                    if (listTasks) listTasks.innerHTML = '';
-                })
-                .catch(function () {
-                    btnReset.disabled = false;
-                    alert('Lỗi kết nối khi reset.');
-                });
+            core.reset().then(function (r) { btnReset.disabled = false; say(r); });
         });
     })();
 
@@ -875,29 +924,39 @@
                             '</li>' +
                         '</ul>' +
                     '</div>' +
+                    (plan.pre_note ? '<div class="note"><strong>Lưu ý:</strong> <input type="text" class="pf-note-input" data-product-id="' + pid + '" value="' + escapeHtml(plan.pre_note) + '" readonly></div>' : '') +
                     '<div class="pf-card-actions">' +
                         '<button type="button" class="pf-mc-btn" data-product-id="' + pid + '">Đối chiếu</button>' +
-                        '<button type="button" class="pf-formula-btn pf-formula-admin" data-product-id="' + pid + '">Công thức</button>' +
+                        // Như trang tải mới: quản trị quản lý công thức, người khác chỉ có nút xem khi đã duyệt.
+                        (DATA.isAdmin ? '<button type="button" class="pf-formula-btn pf-formula-admin" data-product-id="' + pid + '">Công thức</button>'
+                            : (plan.formula && plan.formula.approved) ? '<button type="button" class="pf-formula-btn pf-formula-view" data-product-id="' + pid + '">Xem công thức</button>' : '') +
                         '<button type="button" class="pf-del-product" data-plan-id="' + plan.plan_id + '">Xoá</button>' +
                     '</div>' +
                     '</div>' + // .pf-acc-body
                 '</li>';
         }
 
-        function addPlan(productId) {
-            if ($list.querySelector('.product-item[data-product-id="' + productId + '"]')) {
-                alert('Sản phẩm đã có trong kế hoạch.');
-                hideDropdown();
-                return;
-            }
-            postForm('ajax_add_plan_product', { product_id: productId }).then(function (res) {
-                if (!res || !res.success || !res.plan) {
-                    alert((res && res.message) || 'Thêm sản phẩm thất bại.');
-                    return;
-                }
+        /** Thêm sản phẩm vào cuối kế hoạch. */
+        core.addProduct = function (productId) {
+            if (cardOf(productId)) return Promise.resolve({ ok: false, message: 'Sản phẩm đã có trong kế hoạch.' });
+            return write('ajax_add_plan_product', { product_id: productId }, 'Thêm sản phẩm thất bại.', 'Lỗi kết nối khi thêm sản phẩm.').then(function (r) {
+                var plan = r.res && r.res.plan;
+                if (r.ok && !plan) return { ok: false, message: 'Thêm sản phẩm thất bại.' };
+                if (!r.ok) return r;
                 var emptyEl = $list.querySelector('.list-product-empty');
                 if (emptyEl) emptyEl.remove();
-                $list.insertAdjacentHTML('beforeend', buildCardHtml(res.plan));
+                $list.insertAdjacentHTML('beforeend', buildCardHtml(plan));
+                $list.lastElementChild.querySelectorAll('.pkg-picker').forEach(wirePicker);
+                $list.lastElementChild._pfNew = true;
+                if (DATA.formula && plan.formula) DATA.formula[plan.product_id] = plan.formula;
+                changed();
+                return r;
+            });
+        };
+        function addPlan(productId) {
+            if (cardOf(productId)) hideDropdown();
+            core.addProduct(productId).then(function (r) {
+                if (!r.ok) { say(r); return; }
                 $search.value = '';
                 hideDropdown();
             });
@@ -1026,7 +1085,7 @@
         function checkShort(item) {
             var btn = item.querySelector('.pf-mc-btn');
             var qtyInp = item.querySelector('.pf-qty-input');
-            if (!btn && !qtyInp) return Promise.resolve();
+            if (!btn) return Promise.resolve();   // trang ngày cũ không có nút này: tồn hôm nay không nói gì về ngày đó
             var pid = item.getAttribute('data-product-id');
             // Gõ đổi SL liên tiếp: kết quả của lần gọi cũ về chậm không được đè lên kết quả mới.
             var seq = (item._pfMcSeq = (item._pfMcSeq || 0) + 1);
@@ -1037,7 +1096,11 @@
                     var short = !!(res && res.ok && res.short_count > 0);
                     if (btn) btn.innerHTML = (short ? '<span class="pf-mc-warn" aria-label="Thiếu NVL"></span>' : '') + 'Đối chiếu';
                     if (qtyInp) qtyInp.classList.toggle('is-short', short);
-                }).catch(function () {});
+                    item._pfMc = { ok: !!(res && res.ok), short: short ? res.short_count : 0 };
+                    changed();
+                }).catch(function () {
+                    if (!item._pfMc) { item._pfMc = { ok: false, short: 0, lost: true }; changed(); }   // chưa hỏi được máy chủ
+                });
         }
 
         // Quét cả danh sách khi tải trang (mỗi card một request nên chạy TUẦN TỰ, khỏi dồn lên máy chủ).
@@ -1056,6 +1119,8 @@
                 });
             }).observe(list, { childList: true });
         }
+
+        recheck = checkShort;
 
         // Gập/mở card; khi mở → kiểm tra thiếu để tô cảnh báo trên nút Đối chiếu.
         list.addEventListener('click', function (e) {
@@ -1873,40 +1938,214 @@
        ============================================================ */
     (function () {
         // Xoá sản phẩm khỏi kế hoạch.
+        core.removeProduct = function (pid) {
+            var li = cardOf(pid), btn = li && li.querySelector('.pf-qty-input');
+            if (!btn) return Promise.resolve({ ok: false, message: 'Sản phẩm không còn trong kế hoạch.' });
+            return write('ajax_delete_plan_product', { plan_id: btn.getAttribute('data-plan-id') }, 'Xoá thất bại.', 'Lỗi mạng khi xoá.').then(function (r) {
+                if (r.ok) {
+                    if (li.parentNode) li.parentNode.removeChild(li);
+                    if (r.res.empty) core.showEmpty();   // hết sản phẩm: máy chủ đã xoá luôn "việc khác"
+                }
+                changed();
+                return r;
+            });
+        };
         document.addEventListener('click', function (e) {
             var btn = e.target.closest && e.target.closest('.pf-del-product');
             if (!btn) return;
             e.stopPropagation();
             var li = btn.closest('.product-item');
-            var planId = btn.getAttribute('data-plan-id');
-            if (!li || !planId) return;
-            if (!confirm('Xoá sản phẩm này khỏi kế hoạch?')) return;
+            if (!li || !btn.getAttribute('data-plan-id')) return;
+            var last = document.querySelectorAll('#list-product > .product-item').length === 1 && document.querySelector('#list-other-work .other-work-item');
+            if (!confirm(last ? 'Đây là sản phẩm cuối cùng. Xoá thì các "việc khác" cũng bị xoá theo. Vẫn xoá?' : 'Xoá sản phẩm này khỏi kế hoạch?')) return;
             btn.disabled = true;
-            postForm('ajax_delete_plan_product', { plan_id: planId }).then(function (res) {
-                if (res && res.success) { if (li.parentNode) li.parentNode.removeChild(li); }
-                else { btn.disabled = false; alert((res && res.message) || 'Xoá thất bại.'); }
-            }).catch(function () { btn.disabled = false; alert('Lỗi mạng khi xoá.'); });
+            core.removeProduct(li.getAttribute('data-product-id')).then(function (r) { btn.disabled = false; say(r); });
         });
 
         // "Lưu & Gửi kế hoạch" → đẩy chuông NV "KH đã thay đổi/bổ sung", xoá cờ dirty.
+        core.send = function () {
+            return write('plan_notify_changed', {}, 'Gửi thất bại.', 'Lỗi mạng khi gửi.').then(function (r) {
+                if (r.ok) { DATA.unsent = false; pfClearDirty(); }
+                return r;
+            });
+        };
         var sendBtn = document.getElementById('pf-save-send');
         if (sendBtn) {
             sendBtn.addEventListener('click', function () {
                 sendBtn.disabled = true;
-                fetch(ACT + 'plan_notify_changed', {
-                    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                    body: '', credentials: 'same-origin'
-                }).then(function (r) { return r.json(); }).then(function (res) {
-                    if (res && res.success) { pfClearDirty(); toast('Đã gửi cập nhật kế hoạch cho nhân viên.'); }
-                    else { sendBtn.disabled = false; alert((res && res.message) || 'Gửi thất bại.'); }
-                }).catch(function () { sendBtn.disabled = false; alert('Lỗi mạng khi gửi.'); });
+                core.send().then(function (r) {
+                    if (r.ok) { toast('Đã gửi cập nhật kế hoạch cho nhân viên.'); return; }
+                    sendBtn.disabled = false;
+                    say(r);
+                });
             });
         }
 
         // Rời trang khi còn thay đổi chưa gửi → cảnh báo (popup native của trình duyệt).
         window.addEventListener('beforeunload', function (e) {
-            if (pfDirty) { e.preventDefault(); e.returnValue = ''; return ''; }
+            if (pfLeaving) return;
+            if (pfDirty || (pfPending && sendBtn)) { e.preventDefault(); e.returnValue = ''; return ''; }
         });
+    })();
+
+    /* ============================================================
+       PF_CORE (tiếp): đọc danh sách đang có trên trang, sửa theo mã sản phẩm, công thức, nạp lại. Chỉ bản điện thoại gọi.
+       ============================================================ */
+    (function () {
+        function txt(li, sel) { var el = li.querySelector(sel); return el ? el.textContent.trim() : ''; }
+        function val(li, sel) { var el = li.querySelector(sel); return el ? el.value.trim() : ''; }
+        function pack(li, side) {
+            var w = li.querySelector('.pkg-picker[data-field="' + side + '_packaging_id"]');
+            var input = w && w.querySelector('.pkg-search');
+            return {
+                id: w ? parseInt(w.getAttribute('data-id'), 10) || 0 : 0,
+                name: input ? input.value.trim() : '',
+                spec: val(li, '.info-field[data-field="' + side + '_packaging_spec"]')
+            };
+        }
+        function readCard(li) {
+            var qty = li.querySelector('.pf-qty-input'), img = li.querySelector('.pf-prod-ava img'), qc = {};
+            li.querySelectorAll('.list-QC input[data-field]').forEach(function (c) { qc[c.getAttribute('data-field')] = c.checked; });
+            return {
+                id: parseInt(li.getAttribute('data-product-id'), 10) || 0,
+                name: txt(li, '.pf-name-text'),
+                systemName: txt(li, '.pf-sys-name'),
+                img: img ? img.getAttribute('src') : '',
+                qty: qty ? parseInt(qty.value, 10) || 0 : 0,
+                qc: qc,
+                stock: txt(li, '.list-info .info-item span'),
+                inner: pack(li, 'inner'),
+                outer: pack(li, 'outer'),
+                note: val(li, '.pf-note-input'),
+                formulaView: !!li.querySelector('.pf-formula-view'),   // người không phải quản trị: có nút "Xem công thức"
+                isNew: !!li._pfNew,                                     // vừa thêm trong lần mở này
+                mc: li._pfMc || null                                    // đối chiếu tồn: { ok, short: số NVL thiếu }; null = chưa hỏi xong
+            };
+        }
+        core.data = function () { return DATA; };
+        core.plans = function () { return Array.prototype.map.call(document.querySelectorAll('#list-product > .product-item'), readCard); };
+        core.plan = function (pid) { var li = cardOf(pid); return li ? readCard(li) : null; };
+        core.tasks = function () {
+            return Array.prototype.map.call(document.querySelectorAll('#list-other-work .other-work-item'), function (li) {
+                return { id: parseInt(li.getAttribute('data-task-id'), 10) || 0, text: txt(li, '.other-work-text') };
+            });
+        };
+        core.dirty = function () { return pfDirty; };
+        core.busy = function () { return pfPending > 0; };
+        /** Bản điện thoại đã hỏi xong, sắp chuyển trang. */
+        core.leave = function () { pfLeaving = true; };
+
+        /* ---- Sửa ---- */
+        var GONE = { ok: false, message: 'Sản phẩm không còn trong kế hoạch.' };
+        function on(pid, sel, fn) {
+            var li = cardOf(pid), el = li && li.querySelector(sel);
+            return el ? fn(el, li) : Promise.resolve(GONE);
+        }
+        core.setQty = function (pid, qty) {
+            return on(pid, '.pf-qty-input', function (inp, li) {
+                inp.value = qty;
+                recheck(li);
+                return saveQty(inp);
+            });
+        };
+        core.setQc = function (pid, field, checked) {
+            return on(pid, '.list-QC input[data-field="' + field + '"]', function (cb) { cb.checked = !!checked; return saveQc(cb); });
+        };
+        /** Tên gọi của sản phẩm; để trống = dùng tên trong hệ thống. */
+        core.setName = function (pid, value) {
+            return on(pid, '.pf-name-text', function (el, li) {
+                var old = el.textContent;
+                value = String(value || '').replace(/\s+/g, ' ').trim();
+                el.textContent = value || txt(li, '.pf-sys-name') || old;
+                return saveName(el, value, old);
+            });
+        };
+        core.setSpec = function (pid, side, value) {
+            return on(pid, '.info-field[data-field="' + side + '_packaging_spec"]', function (f) {
+                var old = f.value;
+                f.value = value;
+                return saveBasic(pid, f.getAttribute('data-field'), value, f).then(function (r) { if (!r.ok) { f.value = old; changed(); } return r; });
+            });
+        };
+        /** item = { id, material_name } của search_material; null = bỏ bao bì. */
+        core.setPack = function (pid, side, item) {
+            return on(pid, '.pkg-picker[data-field="' + side + '_packaging_id"]', function (w) {
+                var input = w.querySelector('.pkg-search'), id = item ? item.id : 0;
+                return saveBasic(pid, w.getAttribute('data-field'), id, input).then(function (r) {
+                    if (r.ok) {
+                        w.setAttribute('data-id', id);
+                        input.value = input.dataset.orig = item ? item.material_name : '';
+                        changed();
+                    }
+                    return r;
+                });
+            });
+        };
+        core.renamePack = function (pid, side, value) {
+            return on(pid, '.pkg-picker[data-field="' + side + '_packaging_id"]', function (w) {
+                var id = parseInt(w.getAttribute('data-id'), 10) || 0;
+                return id ? saveMaterialCommonName(id, value, null) : Promise.resolve({ ok: false, message: 'Chưa có bao bì để đổi tên.' });
+            });
+        };
+
+        /* ---- Hỏi máy chủ (hỏng thì ném lỗi để nơi gọi báo) ---- */
+        function get(action, params) {
+            var q = Object.keys(params).map(function (k) { return '&' + k + '=' + encodeURIComponent(params[k]); }).join('');
+            return fetch(ACT + action + q, { credentials: 'same-origin' }).then(function (r) { return r.json(); });
+        }
+        function list(res) { return (res && res.data) || []; }
+        core.searchProduct = function (kw) { return postForm('search_product', { keyword: kw }).then(list); };
+        core.searchMaterial = function (kw) { return postForm('search_material', { keyword: kw }).then(list); };
+        core.check = function (pid) { var p = core.plan(pid); return get('material_check_get', { product_id: pid, quantity: p ? p.qty : 0 }); };
+        core.days = function (month) { return get('plan_history_dates', { month: month }); };
+
+        /* ---- Công thức ---- */
+        function qtyOf(pid) { var p = core.plan(pid); return p ? p.qty : 0; }
+        function done(refused) {   // các lệnh formula_* trả { ok, … } chứ không phải { success, … }
+            return function (res) { return res && res.ok ? res : { ok: false, message: (res && res.message) || refused }; };
+        }
+        function lost(offline) { return function () { return { ok: false, message: offline }; }; }
+        core.formula = {
+            /** Trạng thái đầy đủ theo số lượng đang có; nhớ luôn vào DATA.formula để danh sách ghi đúng. */
+            get: function (pid) {
+                return get('formula_image_get', { product_id: pid, quantity: qtyOf(pid) }).then(function (res) {
+                    if (res && res.ok && res.is_admin && DATA.formula) {
+                        DATA.formula[pid] = { image: !!res.has_image, approved: !!res.approved };
+                        changed();
+                    }
+                    return res;
+                });
+            },
+            upload: function (pid, file) {
+                var fd = new FormData();
+                fd.append('product_id', pid); fd.append('quantity', qtyOf(pid)); fd.append('image', file, file.name || 'formula.jpg');
+                return fetch(ACT + 'formula_image_upload', { method: 'POST', body: fd, credentials: 'same-origin' })
+                    .then(function (r) { return r.json(); }).then(done('Lưu ảnh thất bại.'), lost('Lỗi mạng khi tải ảnh.'));
+            },
+            remove: function (pid) { return postForm('formula_image_delete', { product_id: pid, quantity: qtyOf(pid) }).then(done('Gỡ hình thất bại.'), lost('Lỗi mạng khi gỡ hình.')); },
+            approve: function (pid, yes) { return postForm('formula_approve', { product_id: pid, on: yes ? 1 : 0 }).then(done('Thao tác thất bại.'), lost('Lỗi kết nối, chưa lưu được.')); },
+            notify: function (pid) { return postForm('formula_notify', { product_id: pid, quantity: qtyOf(pid) }).then(done('Đẩy chuông thất bại.'), lost('Lỗi kết nối, chưa đẩy được chuông.')); },
+            saveNote: function (pid, html) { return postForm('formula_note_save', { product_id: pid, note: html }).then(done('Lưu lời nhắc thất bại.'), lost('Lỗi mạng khi lưu lời nhắc.')); },
+            saveDesc: function (pid, text) { return postForm('formula_desc_save', { product_id: pid, quantity: qtyOf(pid), description: text }).then(done('Lưu mô tả thất bại.'), lost('Lỗi mạng khi lưu mô tả.')); }
+        };
+
+        /* ---- Nạp lại danh sách từ máy chủ, không tải lại trang (điện thoại để nền lâu rồi mở lại) ---- */
+        core.reload = function () {
+            return fetch(location.href, { credentials: 'same-origin', cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (html) {
+                var doc = new DOMParser().parseFromString(html, 'text/html'), d = readData(doc);
+                var a = document.getElementById('list-product'), b = document.getElementById('list-other-work');
+                var a2 = doc.getElementById('list-product'), b2 = doc.getElementById('list-other-work');
+                if (!a2 || !b2 || !d.live) throw new Error('Phiên đăng nhập đã hết. Tải lại trang rồi đăng nhập.');
+                // Đã sang kế hoạch ngày khác, hoặc quyền vừa đổi: tải lại cả trang cho chắc.
+                if (d.live !== DATA.live || d.isAdmin !== DATA.isAdmin || d.canEdit !== DATA.canEdit) { pfLeaving = true; location.reload(); return; }
+                if (pfPending) return;   // đang ghi dở: danh sách vừa tải có thể thiếu chỗ đó
+                a.innerHTML = a2.innerHTML;
+                b.innerHTML = b2.innerHTML;
+                a.querySelectorAll('.pkg-picker').forEach(wirePicker);
+                DATA = d;
+                changed();
+            });
+        };
     })();
 
     /* ============================================================

@@ -371,7 +371,8 @@ function om_last_order_qty_map($supplier_id)
         foreach ($items as $it) {
             $mid = (int) ($it['material_id'] ?? 0);
             if ($mid <= 0 || isset($map[$mid])) continue; // đơn mới nhất xét trước -> giữ
-            $map[$mid] = (float) ($it['qty'] ?? 0);
+            if (!empty($it['orig_unit']) && empty($it['orig_qty'])) continue; // đặt "4 bao" mà chưa rõ bao nhiêu kg -> không gợi ý theo
+            $map[$mid] = om_item_stock_qty($it);
         }
     }
     return $map;
@@ -400,6 +401,13 @@ function om_save_min_setting($material_id, $min_quantity, $lead_days, $usage_win
         db_insert('material_min_stock_settings', $data);
     }
     return true;
+}
+
+/** Bỏ thiết lập tồn tối thiểu của 1 NVL: từ đó không cảnh báo nên đặt. */
+function om_clear_min_setting($material_id)
+{
+    om_ensure_tables();
+    db_delete('material_min_stock_settings', 'material_id = ' . (int) $material_id);
 }
 
 /* ============================================================
@@ -467,12 +475,6 @@ function om_material_analysis($material_id)
     foreach ($prodRows as $pr) {
         $pid = (int) $pr['product_id'];
 
-        // Định mức dùng gần nhất cho SP này (lần xuất NVL gần nhất).
-        $normRow = db_fetch_row(
-            "SELECT quantity FROM raw_material_production_issue_data
-             WHERE material_id = $mid AND product_id = $pid
-             ORDER BY created_at DESC, id DESC LIMIT 1"
-        );
         // Thành phẩm: số SP tạo ra của lần sản xuất gần nhất.
         $prodOut = db_fetch_row(
             "SELECT quantity FROM finished_product_production_data
@@ -485,7 +487,6 @@ function om_material_analysis($material_id)
             'name'        => (string) $pr['product_name'],
             'unit'        => (string) $pr['unit'],
             'bom_norm'    => (float) $pr['bom_norm'],
-            'norm'        => $normRow ? (float) $normRow['quantity'] : (float) $pr['bom_norm'],
             'produced'    => $prodOut ? (float) $prodOut['quantity'] : 0.0,
             'stock'       => (float) $pr['stock'],
             'sale_1m'     => om_product_sales_sum($pid, 30),
@@ -551,21 +552,45 @@ function om_find_duplicate_order($supplier_id, $items)
     return false;
 }
 
-function om_save_order($supplier_id, $supplier_name, $items, $note, $user_id = 0)
+/**
+ * Các dòng hàng để lưu vào đơn (bỏ dòng không có số lượng): material_id, name, unit, qty.
+ * Đặt theo đơn vị khác đơn vị kho (4 bao = 100 kg) thì lưu thêm orig_unit (kg) và orig_qty (100);
+ * chưa rõ 1 bao bao nhiêu kg thì chỉ có orig_unit.
+ */
+function om_clean_order_items($items)
 {
-    om_ensure_tables();
     $clean = [];
     foreach ((array) $items as $it) {
-        $mid = (int) ($it['material_id'] ?? 0);
         $qty = (float) ($it['qty'] ?? 0);
         if ($qty <= 0) continue;
-        $clean[] = [
-            'material_id' => $mid,
+        $row = [
+            'material_id' => (int) ($it['material_id'] ?? 0),
             'name'        => (string) ($it['name'] ?? ''),
             'unit'        => (string) ($it['unit'] ?? ''),
             'qty'         => $qty,
         ];
+        $orig_unit = (string) ($it['orig_unit'] ?? '');
+        if ($orig_unit !== '' && $orig_unit !== $row['unit']) {
+            $row['orig_unit'] = $orig_unit;
+            $orig_qty = (float) ($it['orig_qty'] ?? 0);
+            if ($orig_qty > 0) $row['orig_qty'] = $orig_qty;
+        }
+        $clean[] = $row;
     }
+    return $clean;
+}
+
+/** Số lượng của 1 dòng hàng tính theo đơn vị kho (chưa rõ quy đổi thì lấy số ghi trên đơn) — nhân với giá mua, gợi ý lần đặt sau. */
+function om_item_stock_qty($it)
+{
+    $orig_qty = (float) ($it['orig_qty'] ?? 0);
+    return $orig_qty > 0 ? $orig_qty : (float) ($it['qty'] ?? 0);
+}
+
+function om_save_order($supplier_id, $supplier_name, $items, $note, $user_id = 0)
+{
+    om_ensure_tables();
+    $clean = om_clean_order_items($items);
     if (empty($clean)) return 0;
 
     $data = [
@@ -586,18 +611,7 @@ function om_update_order($id, $supplier_id, $supplier_name, $items, $note)
     om_ensure_tables();
     $oid = (int) $id;
     if ($oid <= 0) return false;
-    $clean = [];
-    foreach ((array) $items as $it) {
-        $mid = (int) ($it['material_id'] ?? 0);
-        $qty = (float) ($it['qty'] ?? 0);
-        if ($qty <= 0) continue;
-        $clean[] = [
-            'material_id' => $mid,
-            'name'        => (string) ($it['name'] ?? ''),
-            'unit'        => (string) ($it['unit'] ?? ''),
-            'qty'         => $qty,
-        ];
-    }
+    $clean = om_clean_order_items($items);
     if (empty($clean)) return false;
 
     db_update('material_purchase_orders', [
@@ -641,8 +655,7 @@ function om_list_orders($limit = 50)
         $total = 0.0;
         foreach ($r['order_items'] as $it) {
             $mid = (int) ($it['material_id'] ?? 0);
-            $qty = (float) ($it['qty'] ?? 0);
-            $total += $qty * ($priceMap[$mid] ?? 0.0);
+            $total += om_item_stock_qty($it) * ($priceMap[$mid] ?? 0.0);
         }
         $r['total_value'] = $total;
     }
@@ -711,12 +724,23 @@ function om_set_received($id, $received, $expected_value = null, $actual_value =
     db_update('material_purchase_orders', [
         'received'                => $rc,
         'status'                  => $rc ? 'received' : 'new',
-        'received_at'             => $rc ? date('Y-m-d H:i:s') : null,
+        'received_at'             => $rc ? db_fetch_row('SELECT NOW() AS t')['t'] : null,   // giờ của CSDL như created_at: date() của PHP theo php.ini, có máy lệch mấy tiếng
         'expected_value_snapshot' => ($rc && $expected_value !== null) ? (float) $expected_value : null,
         'actual_value_snapshot'   => ($rc && $actual_value !== null) ? (float) $actual_value : null,
         'receipt_invoice_id'      => ($rc && (int) $receipt_invoice_id > 0) ? (int) $receipt_invoice_id : null,
     ], "id = $oid");
     return true;
+}
+
+/** Phiếu nhập bị xóa: các đơn mà phiếu đó đã tự xác nhận "Đã nhận" trở lại chưa nhận. Trả số đơn. */
+function om_unreceive_by_invoice($invoice_id)
+{
+    om_ensure_tables();
+    $iid = (int) $invoice_id;
+    if ($iid <= 0) return 0;
+    $rows = db_fetch_array("SELECT id FROM material_purchase_orders WHERE receipt_invoice_id = $iid") ?: [];
+    foreach ($rows as $r) om_set_received((int) $r['id'], false);
+    return count($rows);
 }
 
 /**
@@ -933,7 +957,7 @@ function om_match_orders_for_receipt($supplier_id, array $receipt_lines)
         $exp = 0.0;
         foreach ($c['row']['order_items'] as $it) {
             $mid = (int) ($it['material_id'] ?? 0);
-            $exp += (float) ($it['qty'] ?? 0) * ($priceMap[$mid] ?? 0.0);
+            $exp += om_item_stock_qty($it) * ($priceMap[$mid] ?? 0.0);
         }
         $c['expected'] = round($exp, 2);
     }

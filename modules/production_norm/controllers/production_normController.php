@@ -48,6 +48,9 @@ function production_normAction()
         'pn_products' => pn_list_products(),
         'pn_can_edit' => permission_user_can_edit('production_norm', 'production_norm', 'production_norm'),
         'pn_company'  => pn_company_header(),
+        // Bản điện thoại có nút sang "Công thức sản xuất" của món đang xem: không vào được màn đó thì không hiện.
+        'pn_formula_url' => pn_user_has_view('production_formula', 'production_formula', 'production_formula')
+            ? '?mod=production_formula&controllers=production_formula&action=production_formula&pid=' : '',
     ]);
 }
 
@@ -62,6 +65,14 @@ function get_normAction()
     $detail = pn_get_detail((int) ($_POST['product_id'] ?? 0));
     if (!$detail) pn_json(['success' => false, 'message' => 'Không tìm thấy sản phẩm.']);
     pn_json(['success' => true, 'data' => $detail]);
+}
+
+/** Danh sách kèm giá vốn, cho bản điện thoại lấy số mới mà không phải tải lại trang. */
+function list_productsAction()
+{
+    pn_require_access();
+    pn_ensure_schema();
+    pn_json(['success' => true, 'data' => pn_list_products()]);
 }
 
 function list_materialsAction()

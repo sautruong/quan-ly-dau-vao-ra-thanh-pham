@@ -5,6 +5,9 @@
     'use strict';
 
     var CFG = window.PF_CONFIG || { baseUrl: '?mod=production_formula&controllers=production_formula&action=' };
+    // Người chỉ xem: mọi ô chỉ đọc, nút ghi ẩn bằng CSS .pf-view-only (máy chủ cũng từ chối).
+    var canEdit = CFG.canEdit !== false;
+    document.body.classList.toggle('pf-view-only', !canEdit);
 
     /* ---------- State ---------- */
     var product = null;
@@ -12,10 +15,15 @@
     var batches = [];
     var multiplier = 1;
     var onlyMaterial = false;
-    var dirty = false;
-    // Khóa sửa số lượng ở công thức GỐC (x1) — mặc định khóa, bật qua nút
-    // "Chỉnh sửa công thức 1đv". Ở hệ số x2+ (công thức mẻ) luôn sửa được bình thường.
+    // Khóa sửa công thức GỐC (x1) — mặc định khóa, bật qua nút "Chỉnh sửa công thức 1đv".
+    // Ở hệ số x2+ (công thức mẻ) luôn sửa được bình thường.
     var unitEditUnlocked = false;
+    // x1 = công thức gốc: sửa gì lưu ngay. x2+ = công thức mẻ: số lượng, xóa, đổi, thêm, thứ tự chỉ nằm trong `recipe` cho tới
+    // khi bấm "Lưu công thức mẻ"; công thức gốc cất ở `goc`, về x1 thì lấy lại. Trước đây ở x2+ xóa / đổi / thêm ghi thẳng vào
+    // công thức gốc, còn số sửa ở x2+ lại hiện ở x1 như số thật.
+    var goc = null;
+    var suaMe = false;        // công thức mẻ đang có chỗ sửa chưa lưu
+    var soDongTam = 0;        // dòng thêm ở x2+ chưa có trong DB: pm_id âm để không trùng dòng thật
     // Số thập phân hiển thị cột "Số lượng" (tab 1) — chỉnh qua 2 nút </-> khi hover tiêu đề cột,
     // để xem chính xác định mức của các thành phần tỷ lệ dùng rất nhỏ (không đổi số liệu gốc).
     var pfQtyDecimals = 2;
@@ -56,8 +64,6 @@
 
     var $modal = $('pf-modal'), $modalOv = $('pf-modal-overlay'), $modalClose = $('pf-modal-close');
     var $modalShare = $('pf-modal-share'), $shareSheet = $('pf-share-sheet');
-    var $shareProd = $('pf-share-product'), $shareTbody = $('pf-share-tbody');
-    var $shareTotal = $('pf-share-total'), $shareNote = $('pf-share-note');
 
     var $recentWrap = $('pf-recent-wrap'), $recentList = $('pf-recent-list');
     // R2-6 (mobile): bấm nhãn "Đã xem gần đây" để mở/đóng danh sách (dạng FAQ).
@@ -80,6 +86,15 @@
             headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
             body: body.toString()
         }).then(function (r) { return r.json(); });
+    }
+    /** Ghi lên máy chủ; bị từ chối hoặc mất mạng thì báo lý do. Trả Promise true/false, false thì nơi gọi trả màn về như cũ. */
+    function ghi(action, data, viec) {
+        return post(action, data).then(function (res) {
+            return res && res.success ? '' : ((res && res.message) || 'Máy chủ không nhận.');
+        }, function () { return 'Không kết nối được máy chủ.'; }).then(function (loi) {
+            if (loi) alert('Chưa lưu được ' + viec + '. ' + loi);
+            return !loi;
+        });
     }
     function debounce(fn, ms) { var t; return function () { var a = arguments, c = this; clearTimeout(t); t = setTimeout(function () { fn.apply(c, a); }, ms); }; }
     function fmt(n, dec) {
@@ -216,6 +231,10 @@
      *  LOAD + RENDER công thức 1 đơn vị
      * ==================================================================== */
     function loadRecipe(pid) {
+        if (suaMe && !confirm('Công thức mẻ x' + fmt(multiplier, 2) + ' đang sửa chưa lưu. Bỏ các chỗ sửa đó để mở sản phẩm khác?')) {
+            $search.value = product.product_name;
+            return;
+        }
         post('get_recipe', { product_id: pid }).then(function (res) {
             if (!res || !res.success) { alert((res && res.message) || 'Lỗi tải công thức.'); return; }
             product = res.product;
@@ -231,7 +250,7 @@
                 };
             });
             batches = res.batches || [];
-            multiplier = 1; dirty = false; setActiveMul(1); hideSaveBatch();
+            multiplier = 1; goc = null; suaMe = false; setActiveMul(1); paintSaveBatch();
             // Sản phẩm CHƯA có công thức (recipe rỗng) -> không có gì để bảo vệ, mở khóa sẵn
             // để nhập công thức mới liền mạch (gõ tên -> Tab chọn -> nhảy sang ô số lượng gõ luôn).
             unitEditUnlocked = recipe.length === 0; updateUnitEditToggleUI();
@@ -259,10 +278,17 @@
         renumber(); updateTotal();
     }
 
-    // Khóa sửa số lượng chỉ áp dụng ở công thức GỐC (hệ số x1) và chưa bấm mở khóa.
-    // Ở hệ số x2+ luôn cho sửa bình thường (để lưu công thức mẻ).
-    function isUnitLocked() { return multiplier === 1 && !unitEditUnlocked; }
+    // Khóa ở công thức GỐC (hệ số x1) khi chưa bấm mở khóa: số lượng, tên, thứ tự, thêm, xóa đều khóa.
+    // Ở hệ số x2+ luôn cho sửa bình thường (để lưu công thức mẻ). Người chỉ xem thì khóa ở mọi hệ số.
+    function isUnitLocked() { return !canEdit || (multiplier === 1 && !unitEditUnlocked); }
+    /** Đang khóa thì chỉ chỗ mở khóa rồi trả true. */
+    function dangKhoa() {
+        if (!isUnitLocked()) return false;
+        if (canEdit) alert('Công thức gốc đang khóa. Bấm hình ổ khóa cạnh tên sản phẩm để mở khóa rồi sửa.');
+        return true;
+    }
     function updateUnitEditToggleUI() {
+        $('pf-recipe-table').classList.toggle('pf-locked', isUnitLocked());
         if (!$unitEditToggle) return;
         // Chỉ có tác dụng ở công thức GỐC (x1) -> ẩn nút khi đang xem hệ số x2+.
         $unitEditToggle.style.display = multiplier === 1 ? '' : 'none';
@@ -297,6 +323,7 @@
 
     /** Vẽ số lượng + đơn vị (quy đổi kg/g) + cảnh báo tồn. */
     function paintRow(tr, row) {
+        if (!row) return;   // dòng "Thêm thành phần" chưa chọn nguyên liệu
         var mv = row.base * multiplier;
         var d = displayQty(mv, row.unit, pfQtyDecimals);
         row.dispUnit = d.unit;
@@ -312,6 +339,7 @@
         var $qtyCell = tr.querySelector('.pf-cell-qty');
         if ($qtyCell) $qtyCell.classList.toggle('readonly', locked);
         $inp.readOnly = locked;
+        tr.querySelector('.pf-name-input').readOnly = locked;
         var $normBtn = tr.querySelector('.pf-norm-btn');
         if ($normBtn) $normBtn.disabled = locked;
     }
@@ -341,6 +369,12 @@
     // normEdit: chế độ "Thay đổi định mức" — sửa 1 số -> tam suất các thành phần còn lại.
     var normEdit = { active: false, idx: -1, a1: 0 };
     function repaintAllRows() { Array.prototype.forEach.call($tbody.children, function (tr) { paintRow(tr, recipe[+tr.dataset.idx]); }); updateTotal(); }
+    /** Lưu số lượng gốc của một dòng vừa sửa; hỏng thì trả về số cũ. */
+    function luuSoGoc(row, cu) {
+        ghi('update_quantity', { pm_id: row.pm_id, quantity: row.base }, 'số lượng "' + resolveName(row) + '"').then(function (ok) {
+            if (!ok) { row.base = cu; repaintAllRows(); }
+        });
+    }
 
     $tbody.addEventListener('keydown', function (e) {
         if ((e.target.classList.contains('pf-qty-input') || e.target.classList.contains('pf-unit-input')) && e.key === 'Enter') { e.preventDefault(); e.target.blur(); }
@@ -369,9 +403,12 @@
                 if (b1 <= 0 || normEdit.a1 <= 0) { paintRow(tr, row); return; }
                 var ratio = b1 / normEdit.a1;
                 if (Math.abs(ratio - 1) > 1e-9) {
-                    recipe.forEach(function (r) { r.base = r.base * ratio; });
-                    if (multiplier === 1) recipe.forEach(function (r) { post('update_quantity', { pm_id: r.pm_id, quantity: r.base }); });
-                    else markDirty();
+                    recipe.forEach(function (r) {
+                        var cu = r.base;
+                        r.base = r.base * ratio;
+                        if (multiplier === 1) luuSoGoc(r, cu);
+                    });
+                    if (multiplier !== 1) suaMe = true;
                 }
                 repaintAllRows();
                 return;
@@ -380,11 +417,11 @@
             var mvNew = parseQtyToBase(e.target.value, row.dispUnit, row.unit);
             var newBase = multiplier > 0 ? mvNew / multiplier : mvNew;
             if (Math.abs(newBase - row.base) > 1e-9) {
+                var baseCu = row.base;
                 row.base = newBase;
-                if (multiplier === 1) post('update_quantity', { pm_id: row.pm_id, quantity: row.base });
-                else markDirty();
+                if (multiplier === 1) luuSoGoc(row, baseCu);
+                else suaMe = true;
             }
-            if (multiplier !== 1) markDirty();
             paintRow(tr, row); updateTotal();
         } else if (e.target.classList.contains('pf-unit-input')) {
             // Sửa đơn vị thủ công: chỉ lưu trong UI, KHÔNG đụng database.
@@ -416,8 +453,11 @@
         var dd = tr.querySelector('.pf-name-dropdown');
         nameJustChose = Date.now();
         closeNameDd(dd);
-        post('update_material', { pm_id: row.pm_id, material_id: it.id }).then(function (res) {
+        // Công thức mẻ (x2+): chỉ đổi trong mẻ, không ghi công thức gốc.
+        (multiplier !== 1 ? Promise.resolve({ success: true, material: it })
+            : post('update_material', { pm_id: row.pm_id, material_id: it.id })).then(function (res) {
             if (!res || !res.success) { alert((res && res.message) || 'Không đổi được nguyên liệu.'); return; }
+            if (multiplier !== 1) suaMe = true;
             var m = res.material;
             row.material_id = m.material_id; row.display_name = m.display_name;
             row.material_name = m.material_name || ''; row.common_material_name = m.common_material_name || '';
@@ -434,14 +474,16 @@
         });
     }
 
-    /** Chọn NVL cho dòng "Thêm thành phần" (tạm, chưa có pm_id) -> tạo mới trong DB. */
+    /** Chọn NVL cho dòng "Thêm thành phần" (tạm, chưa có pm_id): ở x1 tạo mới trong DB, ở x2+ chỉ thêm vào mẻ đang sửa. */
     function chooseNewMaterial(tr, it) {
         var dd = tr.querySelector('.pf-name-dropdown');
         nameJustChose = Date.now();
         closeNameDd(dd);
         if (!product) return;
-        post('add_recipe_item', { product_id: product.id, material_id: it.id, quantity: 0 }).then(function (res) {
+        (multiplier !== 1 ? Promise.resolve({ success: true, item: Object.assign({}, it, { pm_id: -(++soDongTam), quantity: 0 }) })
+            : post('add_recipe_item', { product_id: product.id, material_id: it.id, quantity: 0 })).then(function (res) {
             if (!res || !res.success) { alert((res && res.message) || 'Không thêm được thành phần.'); return; }
+            if (multiplier !== 1) suaMe = true;
             var r = res.item;
             recipe.push({
                 pm_id: r.pm_id, material_id: r.material_id, display_name: r.display_name,
@@ -469,15 +511,20 @@
                 if (tr) { var ni = tr.querySelector('.pf-name-input'); if (ni && document.activeElement !== ni) ni.value = resolveName(r); }
             }
         });
+        if (goc) goc.forEach(function (r) { if (r.material_id === materialId) r[field] = value; });
     }
     function commitNameEdit(tr, row, typed, inp) {
         typed = (typed || '').trim();
         var cur = resolveName(row);
         if (typed === '' || typed === cur) { inp.value = cur; return; }
         if (nameMode === 'common') {
-            row.common_material_name = typed;
-            syncMaterialName(row.material_id, 'common_material_name', typed);
-            post('rename_material_common', { material_id: row.material_id, common_material_name: typed });
+            // Gõ để tìm nguyên liệu khác rồi bấm ra ngoài cũng tới đây, mà tên này dùng chung cả hệ thống: phải hỏi.
+            if (!confirm('Bạn chưa chọn nguyên liệu nào trong danh sách gợi ý.\n\nĐổi TÊN THƯỜNG GỌI của "' + cur + '" thành "' + typed + '" trên cả hệ thống?')) { inp.value = cur; return; }
+            var tenCu = row.common_material_name, mid = row.material_id;
+            syncMaterialName(mid, 'common_material_name', typed);
+            ghi('rename_material_common', { material_id: mid, common_material_name: typed }, 'tên thường gọi').then(function (ok) {
+                if (!ok) syncMaterialName(mid, 'common_material_name', tenCu);
+            });
         } else {
             // Tên phổ thông: chỉ đổi hiển thị tạm thời, không lưu DB.
             row.material_name = typed;
@@ -561,12 +608,15 @@
         var delBtn = e.target.closest('.pf-del-row');
         if (delBtn) {
             var trDel = delBtn.closest('tr'); var rowDel = recipe[+trDel.dataset.idx];
-            if (!rowDel) return;
-            // Không hỏi xác nhận -> tan biến nhẹ nhàng rồi mới thực sự xóa khỏi bảng.
+            if (!rowDel || dangKhoa()) return;
+            // Công thức gốc (x1): xóa là mất định mức nên hỏi trước. Công thức mẻ (x2+): chỉ bỏ khỏi mẻ, về x1 là có lại, không hỏi.
+            if (multiplier === 1 && !confirm('Xóa "' + resolveName(rowDel) + '" khỏi công thức gốc của ' + product.product_name + '?')) return;
+            // Tan biến nhẹ nhàng rồi mới thực sự xóa khỏi bảng.
             trDel.classList.add('pf-row-vanishing');
-            post('delete_item', { pm_id: rowDel.pm_id }).then(function (res) {
+            if (multiplier !== 1) suaMe = true;
+            (multiplier !== 1 ? Promise.resolve({ success: true }) : post('delete_item', { pm_id: rowDel.pm_id })).then(function (res) {
                 if (res && res.success) {
-                    setTimeout(function () { recipe.splice(+trDel.dataset.idx, 1); renderRecipe(); }, 260);
+                    setTimeout(function () { var i = recipe.indexOf(rowDel); if (i >= 0) { recipe.splice(i, 1); renderRecipe(); } }, 260);
                 } else {
                     trDel.classList.remove('pf-row-vanishing');
                     alert((res && res.message) || 'Không xóa được thành phần.');
@@ -589,7 +639,7 @@
 
     /* ---------- Drag & drop (Trello) ---------- */
     var dragEl = null;
-    $tbody.addEventListener('mousedown', function (e) { var h = e.target.closest('.pf-drag-handle'); if (h) h.closest('tr').setAttribute('draggable', 'true'); });
+    $tbody.addEventListener('mousedown', function (e) { var h = e.target.closest('.pf-drag-handle'); if (h && !isUnitLocked()) h.closest('tr').setAttribute('draggable', 'true'); });
     $tbody.addEventListener('mouseup', function () { Array.prototype.forEach.call($tbody.querySelectorAll('tr[draggable="true"]'), function (tr) { tr.setAttribute('draggable', 'false'); }); });
     $tbody.addEventListener('dragstart', function (e) { var tr = e.target.closest('tr'); if (!tr) return; dragEl = tr; tr.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; });
     $tbody.addEventListener('dragend', function () { if (!dragEl) return; dragEl.classList.remove('dragging'); dragEl.setAttribute('draggable', 'false'); dragEl = null; commitOrder(); });
@@ -610,10 +660,15 @@
             var row = recipe.find(function (r) { return r.pm_id === +tr.dataset.pmId; });
             if (row) { newOrder.push(row); ids.push(row.pm_id); }
         });
+        var cu = recipe;
+        if (newOrder.every(function (r, i) { return r === cu[i]; })) return;    // thả lại đúng chỗ cũ
         recipe = newOrder;
         Array.prototype.forEach.call($tbody.children, function (tr, i) { tr.dataset.idx = i; });
         renumber();
-        if (product) post('reorder', { product_id: product.id, order: JSON.stringify(ids) });
+        if (multiplier !== 1) { suaMe = true; return; }
+        if (product) ghi('reorder', { product_id: product.id, order: JSON.stringify(ids) }, 'thứ tự').then(function (ok) {
+            if (!ok) { recipe = cu; renderRecipe(); }
+        });
     }
 
     /* ---------- Ghi chú ---------- */
@@ -649,17 +704,38 @@
 
     /* ---------- Multiplier ---------- */
     function setActiveMul(m) { Array.prototype.forEach.call($muls.children, function (b) { b.classList.toggle('active', Number(b.dataset.mul) === m); }); }
+    /** Đổi hệ số nhân. Rời x1 thì cất công thức gốc; về x1 thì lấy lại (mẻ còn chỗ sửa chưa lưu thì hỏi). Trả false nếu người dùng chọn ở lại. */
     function applyMultiplier(m) {
-        multiplier = m > 0 ? m : 1;
-        Array.prototype.forEach.call($tbody.children, function (tr) { paintRow(tr, recipe[+tr.dataset.idx]); });
-        updateTotal();
+        m = m > 0 ? m : 1;
+        if (m === 1 && goc) {
+            if (suaMe && !confirm('Công thức mẻ x' + fmt(multiplier, 2) + ' đang sửa chưa lưu.\nVề x1 sẽ bỏ các chỗ sửa đó và hiện lại công thức gốc. Tiếp tục?')) return false;
+            recipe = goc; goc = null; suaMe = false; multiplier = 1;
+            renderRecipe();
+        } else if (m !== 1 && !goc) {
+            goc = recipe.map(function (r) { return Object.assign({}, r); });
+        }
+        multiplier = m;
         updateUnitEditToggleUI();
-        if (multiplier !== 1) markDirty(); else if (!dirty) hideSaveBatch();
+        repaintAllRows();
+        paintSaveBatch();
+        return true;
     }
-    $muls.addEventListener('click', function (e) { var b = e.target.closest('.pf-mul-btn'); if (!b) return; $mulInput.value = ''; setActiveMul(Number(b.dataset.mul)); applyMultiplier(Number(b.dataset.mul)); });
-    $mulInput.addEventListener('input', function () { var v = parseFloat($mulInput.value); if (isNaN(v) || v <= 0) return; setActiveMul(-1); applyMultiplier(v); });
-    function markDirty() { dirty = true; $saveBatchWrap.style.display = 'block'; }
-    function hideSaveBatch() { $saveBatchWrap.style.display = 'none'; }
+    $muls.addEventListener('click', function (e) {
+        var b = e.target.closest('.pf-mul-btn'); if (!b) return;
+        if (!applyMultiplier(Number(b.dataset.mul))) return;
+        $mulInput.value = ''; setActiveMul(Number(b.dataset.mul));
+    });
+    $mulInput.addEventListener('input', function () {
+        var v = parseFloat($mulInput.value);
+        if (isNaN(v) || v <= 0 || (v === 1 && suaMe)) return;   // "1" có thể là đang gõ dở "15": đợi rời ô mới về x1
+        if (applyMultiplier(v)) setActiveMul(-1);
+    });
+    $mulInput.addEventListener('change', function () {
+        if (parseFloat($mulInput.value) !== 1 || !goc) return;
+        if (applyMultiplier(1)) setActiveMul(-1); else $mulInput.value = multiplier;
+    });
+    function paintSaveBatch() { $saveBatchWrap.style.display = multiplier !== 1 && canEdit ? 'block' : 'none'; }
+    window.addEventListener('beforeunload', function (e) { if (suaMe) { e.preventDefault(); e.returnValue = ''; } });
 
     /* ---------- Hiệu ứng thay cho hộp thoại xác nhận "Đã lưu công thức mẻ": icon bay
      * từ nút Lưu sang tab "Công thức mẻ sản xuất" + tab đó chớp sáng lên. ---------- */
@@ -700,7 +776,7 @@
         post('save_batch', { product_id: product.id, multiplier: multiplier, label: label, note: $note.value, items: JSON.stringify(items) }).then(function (res) {
             $saveBatch.disabled = false;
             if (res && res.success) {
-                batches = res.batches || []; renderBatchList(); dirty = false;
+                batches = res.batches || []; renderBatchList(); suaMe = false;
                 if ($batchName) $batchName.value = '';
                 flyIconToBatchTab();
             } else alert((res && res.message) || 'Lưu công thức mẻ thất bại.');
@@ -711,7 +787,7 @@
     var $addItemBtn = $('pf-add-item-btn');
     if ($addItemBtn) {
         $addItemBtn.addEventListener('click', function () {
-            if (!product) return;
+            if (!product || dangKhoa()) return;
             var existing = $tbody.querySelector('.pf-row-new');
             if (existing) { var existingInp = existing.querySelector('.pf-name-input'); if (existingInp) existingInp.focus(); return; }
             var tr = document.createElement('tr');
@@ -735,7 +811,7 @@
         onlyMaterial = $onlyMat.checked;
         Array.prototype.forEach.call($tbody.children, function (tr) {
             var row = recipe[+tr.dataset.idx];
-            tr.classList.toggle('pf-hidden', onlyMaterial && !isRawMaterial(row.classification));
+            if (row) tr.classList.toggle('pf-hidden', onlyMaterial && !isRawMaterial(row.classification));
         });
         renumber();
     });
@@ -835,18 +911,27 @@
     var saveBatchOutput = debounce(function () {
         if (!currentBatch || !$bOutputInput) return;
         var bid = currentBatch.id;
+        // "48,5" và "48.5" là bốn tám rưỡi; "1.500" và "1,500" là một nghìn rưỡi (ô này chỉ lưu 2 số lẻ).
+        var chu = $bOutputInput.value.replace(/\s/g, '');
+        if (/^[1-9]\d{0,2}([.,]\d{3})+$/.test(chu)) chu = chu.replace(/[.,]/g, '');
+        else chu = chu.replace(',', '.');
+        if (chu !== '' && !/^(\d+\.?\d*|\.\d+)$/.test(chu)) {
+            if ($bOutputStatus) $bOutputStatus.textContent = 'Chưa lưu: không đọc được số';
+            return;
+        }
         if ($bOutputStatus) $bOutputStatus.textContent = 'Đang lưu...';
-        post('update_batch_output_qty', { batch_id: bid, qty: $bOutputInput.value }).then(function (res) {
+        post('update_batch_output_qty', { batch_id: bid, qty: chu }).then(function (res) {
             if (!currentBatch || currentBatch.id !== bid) return; // đã chuyển mẻ khác trong lúc chờ
             if (res && res.success) {
                 currentBatch.output_qty = (res.output_qty === null || typeof res.output_qty === 'undefined') ? null : Number(res.output_qty);
                 updateBatchTotal();
                 if ($bOutputStatus) $bOutputStatus.textContent = 'Đã lưu';
-            } else if ($bOutputStatus) $bOutputStatus.textContent = 'Lỗi';
+            } else if ($bOutputStatus) $bOutputStatus.textContent = (res && res.message) || 'Lỗi';
             setTimeout(function () { if ($bOutputStatus) $bOutputStatus.textContent = ''; }, 1500);
-        });
+        }, function () { if ($bOutputStatus) $bOutputStatus.textContent = 'Chưa lưu: mất kết nối'; });
     }, 600);
     if ($bOutputInput) $bOutputInput.addEventListener('input', saveBatchOutput);
+    if (!canEdit) { $note.readOnly = true; $note.placeholder = 'Chưa có ghi chú'; if ($bOutputInput) $bOutputInput.readOnly = true; }
 
     /* ---- Ghi chú công thức mẻ: sửa/xóa tại chỗ (tùy biến, khác ghi chú tab 1 chỉ
      * sửa được lúc lưu mẻ). Rỗng -> hiện nút "Thêm ghi chú" thay vì ẩn cả cụm. ---- */
@@ -893,20 +978,23 @@
             inp.remove();
             if (commit) {
                 var val = inp.value.trim();
-                if (val !== cur) {
-                    currentBatch.note = val;
-                    post('update_batch_note', { batch_id: currentBatch.id, note: val });
-                }
+                if (val !== cur) luuGhiChuMe(val);
             }
             renderBatchNote();
         }
         inp.addEventListener('blur', function () { finish(true); });
     }
+    function luuGhiChuMe(val) {
+        var b = currentBatch, cu = b.note;
+        b.note = val;
+        ghi('update_batch_note', { batch_id: b.id, note: val }, 'ghi chú').then(function (ok) {
+            if (!ok) { b.note = cu; renderBatchNote(); }
+        });
+    }
     function deleteBatchNote() {
         if (!currentBatch) return;
         if (!confirm('Xóa ghi chú này?')) return;
-        currentBatch.note = '';
-        post('update_batch_note', { batch_id: currentBatch.id, note: '' });
+        luuGhiChuMe('');
         renderBatchNote();
     }
     if ($bNoteEdit) $bNoteEdit.addEventListener('click', editBatchNote);
@@ -928,7 +1016,7 @@
             '<td class="pf-cell-name' + (hasImg ? ' pf-has-img' : '') + '"' + (hasImg ? ' title="Xem hình ảnh"' : '') + '>' + nameInner + '</td>' +
             '<td class="pf-cell-unit"><span class="pf-cell-unit-inner"><span class="pf-cell-unit-text">' + esc(d.unit) + '</span>' +
             '<button type="button" class="pf-unit-conv-btn" title="Quy đổi đơn vị"><i class="fa-solid fa-arrows-rotate"></i></button></span></td>' +
-            '<td class="pf-cell-qty"><input type="text" class="pf-qty-input" inputmode="decimal" value="' + d.num + '"></td>' +
+            '<td class="pf-cell-qty"><input type="text" class="pf-qty-input" inputmode="decimal" value="' + d.num + '"' + (canEdit ? '' : ' readonly') + '></td>' +
             '<td class="pf-cell-act"><button type="button" class="pf-batch-del-row" title="Xóa dòng">&times;</button></td></tr>';
     }
     function batchRenumber() {
@@ -987,8 +1075,11 @@
         // trước khi so sánh/lưu, để không ghi đè sai số lượng gốc đã lưu.
         var newQty = parseQtyToBaseForItem(it, e.target.value, tr.dataset.disp) / batchScale;
         if (Math.abs(newQty - Number(it.quantity)) > 1e-9) {
+            var qtyCu = it.quantity;
             it.quantity = newQty;
-            post('update_batch_item', { item_id: it.item_id, quantity: newQty });
+            ghi('update_batch_item', { item_id: it.item_id, quantity: newQty }, 'số lượng').then(function (ok) {
+                if (!ok) { it.quantity = qtyCu; applyBatchScale(batchScale); }
+            });
         }
         // repaint dòng (đổi g/kg hoặc quy đổi đơn vị + cảnh báo tồn) mà vẫn giữ item_id/idx
         var d = displayQtyForItem(it, Number(it.quantity) * batchScale);
@@ -1056,9 +1147,12 @@
             if (commit) {
                 var val = inp.value.trim();
                 if (val !== '' && val !== cur) {
+                    var tenCu = it.common_material_name;
                     it.common_material_name = val;
                     syncCommonNameEverywhere(it.material_id, val);
-                    post('rename_material_common', { material_id: it.material_id, common_material_name: val });
+                    ghi('rename_material_common', { material_id: it.material_id, common_material_name: val }, 'tên thường gọi').then(function (ok) {
+                        if (!ok) { syncCommonNameEverywhere(it.material_id, tenCu); renderBatchDetail(); }
+                    });
                 }
             }
             renderBatchDetail();
@@ -1092,9 +1186,12 @@
             var cu = $ucConvUnit.value.trim();
             var ratio = parseFloat($ucRatio.value);
             if (cu !== '' && (isNaN(ratio) || ratio <= 0)) { alert('Tỉ lệ phải lớn hơn 0.'); return; }
+            var cuUnit = it.conv_unit, cuRatio = it.conv_ratio;
             it.conv_unit = cu !== '' ? cu : null;
             it.conv_ratio = cu !== '' ? ratio : null;
-            post('update_batch_item_conversion', { item_id: it.item_id, conv_unit: cu, conv_ratio: cu !== '' ? ratio : '' });
+            ghi('update_batch_item_conversion', { item_id: it.item_id, conv_unit: cu, conv_ratio: cu !== '' ? ratio : '' }, 'quy đổi đơn vị').then(function (ok) {
+                if (!ok) { it.conv_unit = cuUnit; it.conv_ratio = cuRatio; applyBatchScale(batchScale); }
+            });
             closeUnitConvModal();
             applyBatchScale(batchScale);
         });
@@ -1150,10 +1247,13 @@
             var it = currentBatch.items[+tr.dataset.idx];
             if (it) { ids.push(it.item_id); newItems.push(it); }
         });
-        currentBatch.items = newItems;
+        var b = currentBatch, itemsCu = b.items;
+        b.items = newItems;
         Array.prototype.forEach.call($bTbody.children, function (tr, i) { tr.dataset.idx = i; });
         batchRenumber();
-        post('reorder_batch_items', { batch_id: currentBatch.id, order: JSON.stringify(ids) });
+        ghi('reorder_batch_items', { batch_id: b.id, order: JSON.stringify(ids) }, 'thứ tự').then(function (ok) {
+            if (!ok) { b.items = itemsCu; if (currentBatch === b) renderBatchDetail(); }
+        });
     }
     if ($bDup) {
         $bDup.addEventListener('click', function () {
@@ -1350,6 +1450,7 @@
                 if (tr) paintImgBtn(tr, r);
             }
         });
+        if (goc) goc.forEach(function (r) { if (r.material_id === imgMaterialId) r.image_count = count; });
         if (currentBatch && currentBatch.items) {
             var changed = false;
             currentBatch.items.forEach(function (it) { if (it.material_id === imgMaterialId) { it.image_count = count; changed = true; } });
@@ -1384,7 +1485,7 @@
 
     // Ctrl+V: dán ảnh copy từ app khác vào khi modal đang mở.
     document.addEventListener('paste', function (e) {
-        if ($imgModal.style.display === 'none' || !imgMaterialId) return;
+        if (!canEdit || $imgModal.style.display === 'none' || !imgMaterialId) return;
         var items = (e.clipboardData && e.clipboardData.items) || [];
         var files = [];
         Array.prototype.forEach.call(items, function (it) { if (it.kind === 'file' && it.type.indexOf('image/') === 0) { var f = it.getAsFile(); if (f) files.push(f); } });
@@ -1464,12 +1565,14 @@
     var $galleryClose = $('pf-gallery-close'), $galleryGrid = $('pf-gallery-grid'), $gallerySheet = $('pf-gallery-sheet');
     var $galleryProdName = $('pf-gallery-product-name'), $galleryShare = $('pf-gallery-share');
 
-    function renderGalleryGrid(list) {
-        if (!list.length) { $galleryGrid.innerHTML = '<div class="pf-gallery-empty">Không có hình ảnh nào cho công thức này.</div>'; return; }
-        $galleryGrid.innerHTML = list.map(function (im) {
+    function galleryHtml(list) {
+        return list.map(function (im) {
             return '<figure class="pf-gallery-item"><img src="' + esc(im.file_path) + '" alt="" data-full="' + esc(im.file_path) + '">' +
                 '<figcaption>' + esc(im.display_name) + '</figcaption></figure>';
         }).join('');
+    }
+    function renderGalleryGrid(list) {
+        $galleryGrid.innerHTML = list.length ? galleryHtml(list) : '<div class="pf-gallery-empty">Không có hình ảnh nào cho công thức này.</div>';
     }
     // Click 1 ảnh trong lưới -> phóng to bằng lightbox chung (xoay/zoom/share).
     $galleryGrid.addEventListener('click', function (e) {
@@ -1509,16 +1612,18 @@
     /* ====================================================================
      *  SHARE (modal -> html2canvas -> clipboard)
      * ==================================================================== */
-    function buildShareSheet(rows, productName, totalNum, totalUnit, note) {
-        $shareProd.textContent = productName;
+    /** Điền một tờ công thức: tờ trong khung Share của máy tính, hoặc tờ dựng ngoài màn hình của bản điện thoại. */
+    function fillShareSheet(sheet, rows, productName, totalNum, totalUnit, note) {
+        sheet.querySelector('.pf-share-product-title').textContent = productName;
         // Cột số lượng KHÔNG kèm đơn vị (đã có cột đơn vị); số lượng sửa tạm được.
-        $shareTbody.innerHTML = rows.map(function (r, i) {
+        sheet.querySelector('.pf-share-table tbody').innerHTML = rows.map(function (r, i) {
             return '<tr><td class="ss-stt"><span class="ss-stt-badge">' + (i + 1) + '</span></td><td class="ss-name">' + esc(r.name) + '</td>' +
                 '<td class="ss-unit">' + esc(r.unit) + '</td>' +
                 '<td class="ss-qty"><input type="text" class="pf-share-qty-input" value="' + esc(r.qty) + '"></td></tr>';
         }).join('');
-        $shareTotal.innerHTML = '<span class="pf-share-total-label">TỔNG SẢN PHẨM:</span> ' +
+        sheet.querySelector('.pf-share-total').innerHTML = '<span class="pf-share-total-label">TỔNG SẢN PHẨM:</span> ' +
             '<span class="pf-share-total-val">' + esc(totalNum + ' ' + totalUnit) + '</span>';
+        var $shareNote = sheet.querySelector('.pf-share-note');
         if (note && note.trim() !== '') {
             $shareNote.style.display = 'block';
             $shareNote.innerHTML = '<span class="pf-share-note-label">Ghi chú:</span> ' + esc(note);
@@ -1530,7 +1635,7 @@
             var d = displayQty(r.base * multiplier, r.unit);
             return { name: resolveName(r), unit: (isKg(r.unit) ? d.unit : (r.unitLabel || r.unit)), qty: d.num };
         });
-        buildShareSheet(rows, product.product_name, fmt(multiplier, 2), product.unit || '', $note.value);
+        fillShareSheet($shareSheet, rows, product.product_name, fmt(multiplier, 2), product.unit || '', $note.value);
         $modal.style.display = 'flex';
     }
     function openShareBatch() {
@@ -1540,7 +1645,7 @@
             var d = displayQtyForItem(it, Number(it.quantity) * batchScale);
             return { name: it.is_custom ? it.display_name : resolveName(it), unit: d.unit, qty: d.num };
         });
-        buildShareSheet(rows, b.product_name, fmt(batchOutputBase() * batchScale, 2), b.product_unit || '', b.note);
+        fillShareSheet($shareSheet, rows, b.product_name, fmt(batchOutputBase() * batchScale, 2), b.product_unit || '', b.note);
         $modal.style.display = 'flex';
     }
     function closeModal() { $modal.style.display = 'none'; }
@@ -1607,7 +1712,7 @@
             var val = multiline ? inp.value.replace(/\s+$/, '') : inp.value.trim();
             if (commit && val !== '' && val !== cur) {
                 textEl.textContent = val;
-                post('save_share_setting', { key: key, value: val });
+                ghi('save_share_setting', { key: key, value: val }, 'tiêu đề phiếu').then(function (ok) { if (!ok) textEl.textContent = cur; });
             }
             inp.remove();
             textEl.style.display = '';
@@ -1649,5 +1754,91 @@
             }, 'image/png');
         }).catch(function (err) { $shareSheet.classList.remove('is-capturing'); console.error('Share error:', err); alert('Lỗi tạo ảnh: ' + err.message); $modalShare.innerHTML = orig; $modalShare.disabled = false; });
     });
+
+    /* =====================================================================
+     *  BẢN ĐIỆN THOẠI (production_formula_mobile.js) dùng chung cách đọc tên, lệnh máy chủ và tờ ảnh với bản máy tính.
+     *  Lệnh nào cũng trả Promise, không làm được thì ném lỗi: mất mạng là TypeError của fetch, máy chủ từ chối là câu máy chủ trả về
+     *  (err.res = cả câu trả lời).
+     * ===================================================================== */
+    function call(action, data) {
+        return fetch(CFG.baseUrl + action, { method: 'POST', credentials: 'same-origin', body: data instanceof FormData ? data : new URLSearchParams(data || {}) })
+            .then(function (r) { return r.json(); }).then(function (res) {
+                if (res && res.success) return res;
+                var err = new Error((res && res.message) || 'Máy chủ chưa làm được việc này. Thử lại.');
+                err.res = res;
+                throw err;
+            });
+    }
+
+    /** Hình trong tờ tải xong thì mới biết tờ cao bao nhiêu. Hình hỏng hoặc quá 15 giây thì thôi, không chờ nữa. */
+    function imagesReady(sheet) {
+        return Promise.all(Array.prototype.map.call(sheet.querySelectorAll('img'), function (im) {
+            return im.complete ? null : new Promise(function (ok) { im.onload = im.onerror = ok; setTimeout(ok, 15000); });
+        }));
+    }
+    var stageBusy = Promise.resolve();      // mỗi lúc chỉ dựng một tờ: ảnh sau đợi ảnh trước xong
+    /** Chép một tờ của bản máy tính ra ngoài màn hình, điền bằng fill(tờ) rồi trả Promise<Blob PNG>. width: bề ngang như trên máy tính, dù đang mở trên điện thoại. */
+    function stagePng(source, width, fill) {
+        function run() {
+            if (typeof window.html2canvas !== 'function') throw new Error('Không nạp được công cụ chụp ảnh. Kiểm tra mạng rồi mở lại màn này.');
+            var stage = document.createElement('div'), sheet = source.cloneNode(true);
+            sheet.removeAttribute('id');
+            Array.prototype.forEach.call(sheet.querySelectorAll('[id]'), function (x) { x.removeAttribute('id'); });
+            Array.prototype.forEach.call(sheet.querySelectorAll('.pf-share-edit'), function (x) { x.remove(); });
+            sheet.classList.add('is-capturing');
+            fill(sheet);
+            stage.className = 'pf-capture-stage';
+            stage.style.width = width + 'px';
+            stage.appendChild(sheet);
+            document.body.appendChild(stage);
+            return imagesReady(sheet).then(function () {
+                // iPhone không vẽ được ảnh trên 16,7 triệu điểm: tờ quá dài thì phóng ít hơn 3 lần.
+                var scale = Math.min(3, Math.sqrt(16000000 / (sheet.offsetWidth * sheet.offsetHeight)));
+                return window.html2canvas(sheet, { backgroundColor: '#fff', scale: scale, windowWidth: 1200, scrollX: 0, scrollY: 0, onclone: window.NVM && window.NVM.duKieu });
+            }).then(function (canvas) {
+                stage.remove();
+                return new Promise(function (ok, bad) {
+                    canvas.toBlob(function (b) { if (b) ok(b); else bad(new Error('Không tạo được ảnh. Thử lại.')); }, 'image/png');
+                });
+            }, function (err) { stage.remove(); throw err; });
+        }
+        stageBusy = stageBusy.then(run, run);
+        return stageBusy;
+    }
+    function shareText(key) { return document.querySelector('.pf-share-editable[data-share-key="' + key + '"] .pf-share-etext'); }
+
+    window.CTSX_CORE = {
+        canEdit: canEdit,
+        call: call,
+        isKg: isKg,
+        isRaw: isRawMaterial,
+        /** Tên một nguyên liệu theo cách gọi đang chọn: 'common' tên thường gọi · 'standard' tên hệ thống. */
+        nameOf: resolveName,
+        nameMode: function () { return nameMode; },
+        setNameMode: function (m) { nameMode = m; applyNameMode(); },
+        /** Món đã xem gần đây trên máy này: [{ id, product_name, product_code, unit }]. */
+        recent: loadRecentViews,
+        remember: pushRecentView,
+        /** Mở một món ở bản máy tính (lúc kéo cửa sổ rộng ra). */
+        open: loadRecipe,
+        /** Tên và địa chỉ công ty trên tờ ảnh. */
+        company: function () { return { company_name: shareText('company_name').textContent, company_address: shareText('company_address').textContent }; },
+        setCompany: function (key, value) { return call('save_share_setting', { key: key, value: value }).then(function () { shareText(key).textContent = value; }); },
+        /** Ảnh tờ công thức. o = { name, rows: [{ name, unit, qty }], total, unit, note } — qty, total là chữ đã viết sẵn. */
+        sheetPng: function (o) { return stagePng($shareSheet, 560, function (sheet) { fillShareSheet(sheet, o.rows, o.name, o.total, o.unit, o.note); }); },
+        /** Ảnh cả bảng hình nguyên liệu. list = [{ file_path, display_name }]. */
+        galleryPng: function (name, list) {
+            return stagePng($gallerySheet, 760, function (sheet) {
+                var grid = sheet.querySelector('.pf-gallery-grid');
+                sheet.querySelector('.pf-gallery-sheet-title span').textContent = name;
+                grid.style.gridTemplateColumns = 'repeat(4, 1fr)';      // cửa sổ hẹp thì CSS xếp 2 cột
+                grid.innerHTML = galleryHtml(list);
+            });
+        }
+    };
+
+    // Mở thẳng một món bằng tham số ?pid= (từ "Định mức"). Khổ điện thoại thì production_formula_mobile.js tự mở.
+    var wanted = +new URLSearchParams(window.location.search).get('pid');
+    if (wanted > 0 && !window.matchMedia('(max-width: 768px)').matches) loadRecipe(wanted);
 
 })();

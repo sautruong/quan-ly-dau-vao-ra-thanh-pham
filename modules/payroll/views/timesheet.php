@@ -5,6 +5,8 @@ $year  = (int) ($year ?? date('Y'));
 $month = (int) ($month ?? date('n'));
 $off_reasons = isset($off_reasons) && is_array($off_reasons) ? $off_reasons : [];
 $read_only = !empty($read_only);
+$py_user = permission_current_user();
+$py_slip = permission_find_view('payroll', 'payroll', 'payslip');
 ?>
 <!DOCTYPE html>
 <html lang="vi">
@@ -149,11 +151,19 @@ $read_only = !empty($read_only);
             year: <?php echo (int) $year; ?>,
             month: <?php echo (int) $month; ?>,
             offReasons: <?php echo json_encode($off_reasons, JSON_UNESCAPED_UNICODE); ?>,
-            readOnly: <?php echo !empty($read_only) ? 'true' : 'false'; ?>
+            readOnly: <?php echo !empty($read_only) ? 'true' : 'false'; ?>,
+            // cho bản điện thoại
+            canPayslip: <?php echo json_encode(permission_is_admin($py_user) || ($py_slip && permission_user_has_view((int) ($py_user['id'] ?? 0), (int) $py_slip['id']))); ?>,
+            now: <?php echo time(); ?>
         };
     </script>
     <script src="<?php echo asset_ver('public/js/shared/app_shell.js'); ?>"></script>
     <script src="<?php echo asset_ver('public/js/payroll/timesheet.js'); ?>"></script>
+    <?php /* Bản điện thoại: khung dùng chung + màn này. Trên máy tính không hiện gì. */ ?>
+    <script src="<?php echo asset_ver('public/js/shared/mobile_app.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/admin_factory/catalog_mobile.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/payroll/payroll_mobile.js'); ?>"></script>
+    <script src="<?php echo asset_ver('public/js/payroll/timesheet_mobile.js'); ?>"></script>
 </body>
 
 </html>

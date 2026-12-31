@@ -181,6 +181,12 @@
     color: var(--pf-muted); padding: 8px 10px; border-bottom: 2px solid var(--pf-border);
 }
 .pf-recipe-table .pf-col-stt { width: 72px; }
+/* Màn hình laptop: các cột khác co lại trước, tên nguyên liệu không bị cắt còn vài chữ */
+@media (max-width: 1600px) {
+    .pf-recipe-table .pf-col-name { width: 38%; }
+    .pf-recipe-table th.pf-col-unit { padding-left: 4px; padding-right: 4px; white-space: nowrap; }
+    #pf-recipe-tbody .pf-cell-unit, #pf-recipe-tbody .pf-unit-input { padding-left: 2px; padding-right: 2px; }
+}
 .pf-recipe-table .pf-col-unit { width: 110px; text-align: center; }
 .pf-recipe-table .pf-col-qty { width: 150px; text-align: center; }
 .pf-recipe-table .pf-col-act { width: 150px; text-align: center; }
@@ -219,6 +225,7 @@
 .pf-name-input {
     width: 100%; border: 1px solid transparent; background: transparent; outline: none;
     font-size: 14px; font-weight: 500; color: var(--pf-text); padding: 6px 8px; border-radius: 7px;
+    text-overflow: ellipsis;
 }
 .pf-name-input:hover { background: #f6f8f9; }
 .pf-name-input:focus { border-color: var(--pf-green); background: #fff; }
@@ -284,6 +291,15 @@
 .pf-norm-btn:disabled { cursor: not-allowed; opacity: .4; }
 .pf-norm-btn:disabled:hover { border-color: var(--pf-border); color: #b7c0c8; background: #fff; }
 .pf-img-btn { vertical-align: middle; }
+/* Công thức gốc đang khóa (x1): tên chỉ đọc, nút xóa và tay kéo mờ đi */
+.pf-locked .pf-name-input { cursor: default; }
+.pf-locked .pf-name-input:hover, .pf-locked .pf-name-input:focus { background: transparent; border-color: transparent; }
+.pf-locked .pf-drag-handle { opacity: .35; cursor: not-allowed; }
+.pf-locked .pf-del-row { opacity: .4; }
+/* Người chỉ xem: ẩn mọi nút ghi */
+.pf-view-only :is(.pf-unit-edit-toggle, .pf-drag-handle, .pf-norm-btn, .pf-del-row, .pf-add-row-wrap, .pf-bc-edit, .pf-batch-del-row,
+    .pf-batch-name-edit, .pf-unit-conv-btn, .pf-batch-note-actions, .pf-batch-note-add, .pf-batch-dup, .pf-batch-delete,
+    .pf-share-edit, .pf-img-add, .pf-img-hint, .pf-img-del) { display: none !important; }
 /* Input số lượng đang ở chế độ Thay đổi định mức */
 .pf-qty-input.pf-norm-active {
     border-color: #f39c12 !important; background: #fff8ec !important;
@@ -668,6 +684,11 @@
     border-left: none; border-right: none; border-top: none;
     border-bottom: 1px solid #e3ebe6;
 }
+
+/* Chỗ dựng tờ ảnh của bản điện thoại: nằm ngoài tầm mắt. Mờ ở lớp NGOÀI nên html2canvas (chỉ đọc từ tờ trở xuống) vẫn ra ảnh đục;
+   không dùng display:none vì html2canvas sẽ đo ra 0x0. */
+.pf-capture-stage { position: fixed; top: 0; left: 0; opacity: 0; pointer-events: none; z-index: -1; }
+.pf-capture-stage .pf-gallery-sheet { overflow: visible; }
 
 /* Tổng: nhãn đen, số đỏ */
 .pf-share-total { color: #111; }

@@ -1138,12 +1138,10 @@ function rp_fev_search_materials($keyword)
 
 function rp_fev_search_customers($keyword)
 {
-    $kw = trim((string) $keyword);
-    if ($kw === '') return [];
-    $k = escape_string($kw);
+    if (trim((string) $keyword) === '') return [];
     $rows = db_fetch_array(
         "SELECT id, name, short_name, secondary_color FROM customers
-         WHERE name LIKE '%$k%' OR short_name LIKE '%$k%'
+         WHERE " . rp_dd_like_cond(['name, short_name'], $keyword) . "
          ORDER BY name ASC LIMIT 20"
     ) ?: [];
     $out = [];
@@ -1156,12 +1154,10 @@ function rp_fev_search_customers($keyword)
 
 function rp_fev_search_products($keyword)
 {
-    $kw = trim((string) $keyword);
-    if ($kw === '') return [];
-    $k = escape_string($kw);
+    if (trim((string) $keyword) === '') return [];
     $rows = db_fetch_array(
         "SELECT id, product_name, common_product_name FROM products
-         WHERE product_name LIKE '%$k%' OR common_product_name LIKE '%$k%'
+         WHERE " . rp_dd_like_cond(['product_name, common_product_name'], $keyword) . "
          ORDER BY product_name ASC LIMIT 20"
     ) ?: [];
     $out = [];
@@ -1352,13 +1348,20 @@ function rp_fev_xk_customer_events($from, $to, $ids)
          ORDER BY o.created_at ASC"
     ) ?: [];
     $rows2 = db_fetch_array(
-        "SELECT s.id, s.customer_id, (s.goods_value * 1000000) AS value, s.created_at,
+        "SELECT s.id, s.customer_id, s.goods_value, s.created_at,
                 c.name, c.short_name, c.secondary_color
          FROM sales_warehouse_export_invoices s
          INNER JOIN customers c ON c.id = s.customer_id
          WHERE s.customer_id IN ($csv) AND s.created_at >= '$from 00:00:00' AND s.created_at <= '$to 23:59:59'
          ORDER BY s.created_at ASC"
     ) ?: [];
+    // Giá trị từng phiếu lấy cùng cách với bảng tổng quan (cộng dòng hàng trước), không nhân thẳng goods_value.
+    $batchMap  = rp_dd_export_batch_value_map($rows2);
+    $dayMap    = rp_dd_export_invoice_value_map($rows2);
+    $dayCounts = rp_dd_export_day_invoice_counts($rows2);
+    foreach ($rows2 as $i => $r) {
+        $rows2[$i]['value'] = rp_dd_export_invoice_value($r, $batchMap, $dayMap, $dayCounts);
+    }
 
     $out = [];
     foreach ([['rows' => $rows1, 'kind' => 'sales_invoices'], ['rows' => $rows2, 'kind' => 'sales_export_invoices']] as $branch) {
@@ -1591,6 +1594,24 @@ function rp_dd_range_cond($column, $from, $to)
     return "DATE($column) BETWEEN '$f' AND '$t'";
 }
 
+/** Điều kiện SQL "mọi chữ đang gõ đều có trong tên", không kể dấu, không kể thứ tự. $names: mỗi phần tử là danh sách cột tên của MỘT bảng
+ *  (bảng sản phẩm và bảng NVL khác kiểu so chữ, trộn vào một phép so là lỗi). Kiểu so chữ của CSDL tự bỏ dấu, riêng đ khác d nên đổi trước. */
+function rp_dd_like_cond(array $names, $keyword)
+{
+    $words = preg_split('/\s+/u', trim((string) $keyword), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    if (!$words) return '1';
+    $or = [];
+    foreach ($names as $cols) {
+        $and = [];
+        foreach ($words as $w) {
+            $like  = escape_string(addcslashes(str_replace(['đ', 'Đ'], 'd', $w), '%_\\'));
+            $and[] = "REPLACE(LOWER(CONCAT_WS(' ', $cols)), 'đ', 'd') LIKE '%$like%'";
+        }
+        $or[] = '(' . implode(' AND ', $and) . ')';
+    }
+    return '(' . implode(' OR ', $or) . ')';
+}
+
 /** Đếm số phần tử JSON (order_items/groups) — trả 0 nếu không decode được. */
 function rp_dd_json_count($json)
 {
@@ -1729,12 +1750,34 @@ function rp_dd_save_month_overrides(array $items, $metric = 'output')
             db_query("DELETE FROM daily_dashboard_month_overrides WHERE ym = '$ymSafe' AND metric = '$m'");
             continue;
         }
+        if (!is_numeric($raw)) continue;   // không phải số: giữ nguyên, đừng ghi thành 0
         $v = escape_string((string) (float) $raw);
         $exists = db_num_rows("SELECT 1 FROM daily_dashboard_month_overrides WHERE ym = '$ymSafe' AND metric = '$m'") > 0;
         if ($exists) db_update('daily_dashboard_month_overrides', ['value' => $v], "ym = '$ymSafe' AND metric = '$m'");
         else db_insert('daily_dashboard_month_overrides', ['ym' => $ym, 'metric' => $metric, 'value' => $v]);
     }
     return true;
+}
+
+/** Từng tháng cho màn "Nhập số tạm theo tháng", mới trước: ['output' | 'export' | 'export_qty' => [['ym', 'tam' số đặt tay hoặc null, 'may' số máy cộng được], …]].
+ *  Tháng đang chạy phải lấy số máy, chỉ có trong danh sách khi máy tính đã lỡ đặt tay cho nó (để còn bỏ đi được). */
+function rp_dd_month_values()
+{
+    $out = [];
+    foreach ([
+        'output'     => [8, 'py_calc_output_qty'],
+        'export'     => [6, 'rp_dd_exports_real_value_for_month'],
+        'export_qty' => [6, 'rp_dd_exports_qty_real_value_for_month'],
+    ] as $metric => [$n, $may]) {
+        $tam = rp_dd_get_month_overrides($metric);
+        for ($i = 0; $i <= $n; $i++) {
+            $ts = mktime(0, 0, 0, (int) date('n') - $i, 1, (int) date('Y'));
+            $ym = date('Y-m', $ts);
+            if ($i === 0 && !isset($tam[$ym])) continue;
+            $out[$metric][] = ['ym' => $ym, 'tam' => $tam[$ym] ?? null, 'may' => (float) $may((int) date('Y', $ts), (int) date('n', $ts))];
+        }
+    }
+    return $out;
 }
 
 /** Sản lượng của 1 tháng: ưu tiên giá trị tạm đã thiết lập, không có thì tính từ py_calc_output_qty(). */
@@ -2022,7 +2065,8 @@ function rp_dd_export_qty_last_days($days)
  *  a = round(sản_xuất / xuất_kho * 10, 1) — cùng kỳ $period ('month' = tháng hiện tại đến hôm nay,
  *      hoặc '30'/'60'/'90' = cửa sổ N ngày gần nhất, chọn ở modal "Chỉ số điều tiết").
  *      $period = null -> lấy kỳ đang lưu trong app_settings (mặc định cho cả trang).
- *  b = (số SP chủ lực dưới tồn tối thiểu) / (tổng số SP chủ lực đã cấu hình) — tồn hiện tại, không theo kỳ
+ *  b = (số SP chủ lực ĐỦ hàng: tồn từ mức tối thiểu trở lên) / (tổng số SP chủ lực đã cấu hình) — tồn hiện tại, không theo kỳ.
+ *      Chủ chốt 30/12/2026; trước đó đếm món THIẾU nên đủ hàng hết vẫn báo "Cung yếu".
  *  cung yếu: a<9 || b<0.5 | vượt cầu: a>9 && b>0.5 | còn lại: ổn định.
  */
 function rp_dd_regulation($period = null)
@@ -2048,9 +2092,9 @@ function rp_dd_regulation($period = null)
 
     $keyProducts = rp_dd_key_products();
     $total = count($keyProducts);
-    $below = 0;
-    foreach ($keyProducts as $kp) if ($kp['is_below']) $below++;
-    $b = $total > 0 ? $below / $total : 0.0;
+    $enough = 0;
+    foreach ($keyProducts as $kp) if (!$kp['is_below']) $enough++;
+    $b = $total > 0 ? $enough / $total : 0.0;
 
     // 21/12/2026 (user chốt): Cung yếu = a<9 HOẶC b<0.5 (chỉ cần 1 trong 2); trước đây là a<9 VÀ b>0.5.
     if ($a < 9 || $b < 0.5)      $state = 'cung_yeu';
@@ -2061,7 +2105,7 @@ function rp_dd_regulation($period = null)
     return [
         'state' => $state, 'label' => $labels[$state], 'a' => $a, 'b' => $b,
         // Số thô để hiển thị giải thích công thức ở modal (click .dd2-regulation-value) — không đổi ý nghĩa 'a'/'b' đã có.
-        'output' => $output, 'export_qty' => $exportQty, 'key_total' => $total, 'key_below' => $below,
+        'output' => $output, 'export_qty' => $exportQty, 'key_total' => $total, 'key_enough' => $enough,
         'period' => $period, 'period_note' => $periods[$period]['note'],
     ];
 }
@@ -2118,39 +2162,37 @@ function rp_dd_imports_month_summary($supplier_id = null)
     ];
 }
 
-/** Chi tiết từng mặt hàng của 1 hóa đơn nhập kho — stock_import_invoices KHÔNG có FK tới dòng
- *  chi tiết (không invoice_id), nên khớp qua (supplier_id, DATE(created_at)) giống tiền lệ
- *  rp_dd_export_invoice_value_map() cho Xuất kho (đã verify không có supplier nào >1 hóa đơn
- *  cùng ngày trong tháng hiện tại). CPMH mỗi dòng = vat_amount + other_cost (đúng công thức
- *  ir_record_batch() dùng để tính purchase_cost tổng của invoice — xem inventory_receivingModel.php).
- *  Gotcha: raw_material_purchase_data UPSERT theo (material_id, supplier_id, ngày) — nếu sau này có
- *  hóa đơn KHÁC cùng NCC/ngày đè lên cùng material_id, dòng của hóa đơn CŨ sẽ mất (hiếm, nhưng khiến
- *  tổng cộng dòng chi tiết có thể lệch invoice.inventory_value — modal vẫn ưu tiên hiện đúng tổng
- *  invoice, không tự tính lại tổng từ các dòng). */
-function rp_dd_import_invoice_items($supplier_id, $date_iso)
+/** Mặt hàng của từng hóa đơn nhập kho: [mã hóa đơn => [dòng…]]. CPMH một dòng = VAT + chi phí khác.
+ *  Đọc theo stock_imports.import_invoice_id nên hai hóa đơn cùng NCC cùng ngày không lẫn hàng của nhau, và có cả thành phẩm mua về.
+ *  Đã đối chiếu 29/12/2026: 102/102 hóa đơn có dòng hàng đều cộng đúng bằng inventory_value. (Trước đây khớp theo NCC + ngày ở
+ *  raw_material_purchase_data: bảng đó gộp cả ngày và không có thành phẩm.) */
+function rp_dd_import_items_map(array $invoice_ids)
 {
-    $sid = (int) $supplier_id;
-    $d = escape_string((string) $date_iso);
-    if ($sid <= 0 || $d === '') return [];
+    $ids = array_filter(array_map('intval', $invoice_ids));
+    if (!$ids) return [];
     $rows = db_fetch_array(
-        "SELECT rmp.quantity, rmp.unit_price, rmp.vat_amount, rmp.other_cost, rmp.total_inventory_value,
-                COALESCE(NULLIF(mi.common_material_name, ''), mi.material_name) AS name, mi.unit
-         FROM raw_material_purchase_data rmp
-         LEFT JOIN material_information mi ON mi.id = rmp.material_id
-         WHERE rmp.supplier_id = $sid AND DATE(rmp.created_at) = '$d'"
+        "SELECT s.import_invoice_id, s.quantity, s.unit_price,
+                COALESCE(NULLIF(p.common_product_name, ''), p.product_name, NULLIF(mi.common_material_name, ''), mi.material_name) AS name,
+                COALESCE(p.unit, mi.unit) AS unit,
+                (SELECT COALESCE(SUM(c.price), 0) FROM stock_import_purchase_costs c WHERE c.stock_import_id = s.id) AS cpmh
+         FROM stock_imports s
+         LEFT JOIN products p ON p.id = s.product_id
+         LEFT JOIN material_information mi ON mi.id = s.material_id
+         WHERE s.import_invoice_id IN (" . implode(',', $ids) . ")
+         ORDER BY s.id ASC"
     ) ?: [];
-    $out = [];
+    $map = [];
     foreach ($rows as $r) {
-        $out[] = [
-            'name'      => (string) ($r['name'] ?? ''),
-            'unit'      => (string) ($r['unit'] ?? ''),
-            'qty'       => (float) $r['quantity'],
-            'price'     => (float) $r['unit_price'],
-            'cpmh'      => (float) $r['vat_amount'] + (float) $r['other_cost'],
-            'value'     => (float) $r['total_inventory_value'],
+        $map[(int) $r['import_invoice_id']][] = [
+            'name'  => (string) ($r['name'] ?? ''),
+            'unit'  => (string) ($r['unit'] ?? ''),
+            'qty'   => (float) $r['quantity'],
+            'price' => (float) $r['unit_price'],
+            'cpmh'  => (float) $r['cpmh'],
+            'value' => round((float) $r['quantity'] * (float) $r['unit_price'], 2) + (float) $r['cpmh'],
         ];
     }
-    return $out;
+    return $map;
 }
 
 function rp_dd_imports_recent($page = 1, $per_page = 3, $supplier_id = null)
@@ -2173,53 +2215,7 @@ function rp_dd_imports_recent($page = 1, $per_page = 3, $supplier_id = null)
          LIMIT $per_page OFFSET $offset"
     ) ?: [];
     $total = (int) db_num_rows("SELECT id FROM stock_import_invoices i WHERE $cond$extra");
-    $out = [];
-    foreach ($rows as $r) {
-        $dateIso = date('Y-m-d', strtotime($r['created_at']));
-        $out[] = [
-            'id'              => (int) $r['id'],
-            'supplier_id'     => (int) $r['supplier_id'],
-            'supplier_label'  => (string) ($r['supplier_label'] ?: ('#' . $r['supplier_id'])),
-            'inventory_value' => (float) $r['inventory_value'],
-            'purchase_cost'   => (float) $r['purchase_cost'],
-            'date_label'      => rp_dd_short_date($r['created_at']),
-            'date_iso'        => $dateIso,
-            'items'           => rp_dd_import_invoice_items((int) $r['supplier_id'], $dateIso),
-        ];
-    }
-    return ['rows' => $out, 'page' => $page, 'per_page' => $per_page, 'total' => $total, 'total_pages' => max(1, (int) ceil($total / $per_page))];
-}
-
-/** Danh sách ĐẦY ĐỦ (mọi thời gian, không chỉ tháng hiện tại) cho modal sidebar "Nhập kho" — mirror rp_dd_imports_recent() bỏ điều kiện tháng.
- *  $keyword: lọc theo tên nhà cung cấp (LIKE, cả short_name lẫn supplier_name). Trả kèm 'totals' = SUM GTNK/CPMH của TOÀN BỘ kết quả lọc (không chỉ trang hiện tại). */
-function rp_dd_imports_all($page = 1, $per_page = 10, $supplier_id = null, $keyword = '')
-{
-    $page     = max(1, (int) $page);
-    $per_page = max(1, (int) $per_page);
-    $offset   = ($page - 1) * $per_page;
-    $sid = (int) $supplier_id;
-    $conds = [];
-    if ($sid > 0) $conds[] = "i.supplier_id = $sid";
-    $kw = trim((string) $keyword);
-    if ($kw !== '') {
-        $kwEsc = escape_string($kw);
-        $conds[] = "(s.short_name LIKE '%$kwEsc%' OR s.supplier_name LIKE '%$kwEsc%')";
-    }
-    $extra = $conds ? ('WHERE ' . implode(' AND ', $conds)) : '';
-    $rows = db_fetch_array(
-        "SELECT i.id, i.supplier_id, i.inventory_value, i.purchase_cost, i.created_at,
-                COALESCE(NULLIF(s.short_name, ''), s.supplier_name) AS supplier_label
-         FROM stock_import_invoices i
-         LEFT JOIN suppliers s ON s.id = i.supplier_id
-         $extra
-         ORDER BY i.created_at DESC
-         LIMIT $per_page OFFSET $offset"
-    ) ?: [];
-    $total = (int) db_num_rows("SELECT i.id FROM stock_import_invoices i LEFT JOIN suppliers s ON s.id = i.supplier_id $extra");
-    $totalsRow = db_fetch_row(
-        "SELECT COALESCE(SUM(i.inventory_value), 0) AS gtnk, COALESCE(SUM(i.purchase_cost), 0) AS cpmh
-         FROM stock_import_invoices i LEFT JOIN suppliers s ON s.id = i.supplier_id $extra"
-    );
+    $items = rp_dd_import_items_map(array_column($rows, 'id'));
     $out = [];
     foreach ($rows as $r) {
         $out[] = [
@@ -2230,21 +2226,76 @@ function rp_dd_imports_all($page = 1, $per_page = 10, $supplier_id = null, $keyw
             'purchase_cost'   => (float) $r['purchase_cost'],
             'date_label'      => rp_dd_short_date($r['created_at']),
             'date_iso'        => date('Y-m-d', strtotime($r['created_at'])),
+            'items'           => $items[(int) $r['id']] ?? [],
+        ];
+    }
+    return ['rows' => $out, 'page' => $page, 'per_page' => $per_page, 'total' => $total, 'total_pages' => max(1, (int) ceil($total / $per_page))];
+}
+
+/** Danh sách ĐẦY ĐỦ (mọi thời gian, không chỉ tháng hiện tại) cho modal sidebar "Nhập kho" — mirror rp_dd_imports_recent() bỏ điều kiện tháng.
+ *  $keyword: lọc theo tên nhà cung cấp; $in_items = true thì tìm cả tên hàng trong hóa đơn (bản điện thoại). $from, $to: lọc ngày, trống = không lọc.
+ *  Trả kèm 'totals' = SUM GTNK/CPMH + số nhà cung cấp của TOÀN BỘ kết quả lọc (không chỉ trang hiện tại). */
+function rp_dd_imports_all($page = 1, $per_page = 10, $supplier_id = null, $keyword = '', $from = '', $to = '', $in_items = false)
+{
+    $page     = max(1, (int) $page);
+    $per_page = max(1, (int) $per_page);
+    $offset   = ($page - 1) * $per_page;
+    $sid = (int) $supplier_id;
+    $conds = [];
+    if ($sid > 0) $conds[] = "i.supplier_id = $sid";
+    if (trim((string) $keyword) !== '') {
+        $byName = rp_dd_like_cond(['s.short_name, s.supplier_name'], $keyword);
+        $conds[] = !$in_items ? $byName : "($byName OR EXISTS (
+            SELECT 1 FROM stock_imports si
+            LEFT JOIN products p ON p.id = si.product_id
+            LEFT JOIN material_information mi ON mi.id = si.material_id
+            WHERE si.import_invoice_id = i.id AND " . rp_dd_like_cond(['p.product_name, p.common_product_name', 'mi.material_name, mi.common_material_name'], $keyword) . "))";
+    }
+    foreach (['>=' => rp_dd_valid_date_iso($from), '<=' => rp_dd_valid_date_iso($to)] as $op => $iso) if ($iso !== '') $conds[] = "DATE(i.created_at) $op '$iso'";
+    $extra = $conds ? ('WHERE ' . implode(' AND ', $conds)) : '';
+    $rows = db_fetch_array(
+        "SELECT i.id, i.supplier_id, i.inventory_value, i.purchase_cost, i.created_at,
+                COALESCE(NULLIF(s.short_name, ''), s.supplier_name) AS supplier_label
+         FROM stock_import_invoices i
+         LEFT JOIN suppliers s ON s.id = i.supplier_id
+         $extra
+         ORDER BY i.created_at DESC, i.id DESC
+         LIMIT $per_page OFFSET $offset"
+    ) ?: [];
+    $total = (int) db_num_rows("SELECT i.id FROM stock_import_invoices i LEFT JOIN suppliers s ON s.id = i.supplier_id $extra");
+    $totalsRow = db_fetch_row(
+        "SELECT COALESCE(SUM(i.inventory_value), 0) AS gtnk, COALESCE(SUM(i.purchase_cost), 0) AS cpmh, COUNT(DISTINCT i.supplier_id) AS ncc
+         FROM stock_import_invoices i LEFT JOIN suppliers s ON s.id = i.supplier_id $extra"
+    );
+    $items = rp_dd_import_items_map(array_column($rows, 'id'));
+    $out = [];
+    foreach ($rows as $r) {
+        $out[] = [
+            'id'              => (int) $r['id'],
+            'supplier_id'     => (int) $r['supplier_id'],
+            'supplier_label'  => (string) ($r['supplier_label'] ?: ('#' . $r['supplier_id'])),
+            'inventory_value' => (float) $r['inventory_value'],
+            'purchase_cost'   => (float) $r['purchase_cost'],
+            'date_label'      => rp_dd_short_date($r['created_at']),
+            'date_iso'        => date('Y-m-d', strtotime($r['created_at'])),
+            'items'           => $items[(int) $r['id']] ?? [],
         ];
     }
     return [
         'rows' => $out, 'page' => $page, 'per_page' => $per_page, 'total' => $total, 'total_pages' => max(1, (int) ceil($total / $per_page)),
-        'totals' => ['inventory_value' => $totalsRow ? (float) $totalsRow['gtnk'] : 0.0, 'purchase_cost' => $totalsRow ? (float) $totalsRow['cpmh'] : 0.0],
+        'totals' => [
+            'inventory_value' => $totalsRow ? (float) $totalsRow['gtnk'] : 0.0, 'purchase_cost' => $totalsRow ? (float) $totalsRow['cpmh'] : 0.0,
+            'suppliers' => $totalsRow ? (int) $totalsRow['ncc'] : 0,
+        ],
     ];
 }
 
-/** Modal "7 hoá đơn" (field=count) / "CPMH" (field=cost) — nhóm theo NCC, tháng hiện tại. */
-function rp_dd_imports_group_by_supplier($field)
+/** Nhập kho gộp theo NCC, xếp theo $field: 'count' số hóa đơn, 'cost' CPMH, 'value' giá trị. $from, $to đều null: tháng này; '' ở đầu nào thì không chặn đầu đó. */
+function rp_dd_imports_group_by_supplier($field, $from = null, $to = null)
 {
-    $orderBy = $field === 'cost' ? 'cost' : 'cnt';
-    $from = date('Y-m-01');
-    $to   = date('Y-m-t');
-    $cond = rp_dd_range_cond('i.created_at', $from, $to);
+    $orderBy = ['cost' => 'cost', 'value' => 'value'][$field] ?? 'cnt';
+    if ($from === null && $to === null) [$from, $to] = [date('Y-m-01'), date('Y-m-t')];
+    $cond = rp_dd_range_cond('i.created_at', rp_dd_valid_date_iso($from) ?: '1000-01-01', rp_dd_valid_date_iso($to) ?: '9999-12-31');
     $rows = db_fetch_array(
         "SELECT i.supplier_id, COALESCE(NULLIF(s.short_name, ''), s.supplier_name) AS supplier_label,
                 COUNT(*) AS cnt, COALESCE(SUM(i.inventory_value), 0) AS value, COALESCE(SUM(i.purchase_cost), 0) AS cost
@@ -2271,11 +2322,13 @@ function rp_dd_imports_group_by_supplier($field)
  *  3) XUẤT KHO (theo KH, tháng hiện tại + 7 tháng trước)
  * ============================================================ */
 
-/** sales_warehouse_export_invoices.goods_value được nhập theo đơn vị TRIỆU đồng (đã xác nhận
- *  đối chiếu thực tế: hàng "goods_value=5.51" ứng với 5,510,000đ) — nhân 1.000.000 khi hiển thị. */
-function rp_dd_goods_value_scale()
+/** sales_warehouse_export_invoices.goods_value đổi về ĐỒNG.
+ *  Trước bản sửa 29/12/2026, màn Xuất kho bán hàng đọc "5.510.000 đ" thành 5.51 nên phiếu cũ lưu theo TRIỆU và luôn
+ *  dưới 1.000; sau bản sửa lưu đúng số đồng. Admin và Đơn hàng khách dùng cùng quy tắc này trong câu SQL. */
+function rp_dd_goods_value_vnd($value)
 {
-    return 1000000;
+    $v = (float) $value;
+    return $v < 1000 ? $v * 1000000 : $v;
 }
 
 function rp_dd_exports_month_total($customer_id = null)
@@ -2336,12 +2389,13 @@ function rp_dd_exports_real_value_for_month($year, $month, $customer_id = null)
     return (float) $sum;
 }
 
-/** Giá trị xuất kho của 1 tháng: ưu tiên giá trị tạm đã thiết lập (metric='export'), không có thì tính thực. */
+/** Giá trị xuất kho của 1 tháng: ưu tiên giá trị tạm đã thiết lập (metric='export'), không có thì tính thực.
+ *  Giá trị tạm là số của CẢ XƯỞNG: đang lọc theo khách thì bỏ qua, nếu không tháng nào của khách cũng hiện số cả xưởng. */
 function rp_dd_export_value_for_month($year, $month, $overrides = null, $customer_id = null)
 {
     $ym = sprintf('%04d-%02d', (int) $year, (int) $month);
     if ($overrides === null) $overrides = rp_dd_get_month_overrides('export');
-    if (array_key_exists($ym, $overrides)) return (float) $overrides[$ym];
+    if (!(int) $customer_id && array_key_exists($ym, $overrides)) return (float) $overrides[$ym];
     return rp_dd_exports_real_value_for_month((int) $year, (int) $month, $customer_id);
 }
 
@@ -2383,12 +2437,12 @@ function rp_dd_exports_qty_real_value_for_month($year, $month, $customer_id = nu
     return $r ? (float) $r['qty'] : 0.0;
 }
 
-/** SL xuất kho của 1 tháng: ưu tiên giá trị tạm đã thiết lập (metric='export_qty'), không có thì tính thực. */
+/** SL xuất kho của 1 tháng: ưu tiên giá trị tạm đã thiết lập (metric='export_qty'), không có hoặc đang lọc theo khách thì tính thực. */
 function rp_dd_export_qty_value_for_month($year, $month, $overrides = null, $customer_id = null)
 {
     $ym = sprintf('%04d-%02d', (int) $year, (int) $month);
     if ($overrides === null) $overrides = rp_dd_get_month_overrides('export_qty');
-    if (array_key_exists($ym, $overrides)) return (float) $overrides[$ym];
+    if (!(int) $customer_id && array_key_exists($ym, $overrides)) return (float) $overrides[$ym];
     return rp_dd_exports_qty_real_value_for_month((int) $year, (int) $month, $customer_id);
 }
 
@@ -2466,7 +2520,7 @@ function rp_dd_export_invoice_value_map(array $rows)
  *    1. stock_exports theo đúng phiếu           -> chuẩn nhất, tách được từng đơn
  *    2. sales_inventory_issue_data theo ngày    -> chỉ dùng khi ngày đó CHỈ CÓ 1 phiếu
  *       (giữ nguyên số liệu cũ cho dữ liệu 2025 nhập trước khi có stock_exports)
- *    3. goods_value x 1.000.000                 -> phiếu cũ nhiều-đơn/ngày mà không có
+ *    3. goods_value (rp_dd_goods_value_vnd)     -> phiếu cũ nhiều-đơn/ngày mà không có
  *       stock_exports; goods_value là của RIÊNG phiếu nên vẫn không bị trùng
  *  Đã đối chiếu dữ liệu thật: 9 phiếu ở các ngày nhiều đơn đổi về đúng giá trị
  *  riêng (khớp goods_value từng phiếu), 56 phiếu còn lại giữ nguyên y như cũ.
@@ -2548,7 +2602,7 @@ function rp_dd_export_invoice_value($row, array $batchMap, array $dayMap, array 
     // nghĩa là phiếu cũ không có stock_exports -> lấy goods_value của RIÊNG phiếu.
     if (isset($dayMap[$dayKey]) && (int) ($dayCounts[$dayKey] ?? 1) <= 1) return (float) $dayMap[$dayKey];
 
-    return (float) $row['goods_value'] * rp_dd_goods_value_scale();
+    return rp_dd_goods_value_vnd($row['goods_value']);
 }
 
 /** Chi tiết mặt hàng của ĐÚNG 1 phiếu — đọc stock_exports theo (customer_id, created_at đầy đủ).
@@ -2698,10 +2752,12 @@ function rp_dd_exports_today_by_customer()
                 'customer_id'    => $cid,
                 'customer_label' => (string) ($r['customer_label'] ?: ('#' . $cid)),
                 'color'          => (string) ($r['secondary_color'] ?: ''),
+                'count'          => 0,
                 'quantity'       => 0.0,
                 'value'          => 0.0,
             ];
         }
+        $agg[$cid]['count']++;
         $agg[$cid]['quantity'] += (float) $r['quantity'];
         $agg[$cid]['value']    += rp_dd_export_invoice_value($r, $batchMap, $dayMap, $dayCounts);
     }
@@ -2709,8 +2765,9 @@ function rp_dd_exports_today_by_customer()
 }
 
 /** Danh sách ĐẦY ĐỦ (mọi thời gian) cho modal sidebar/"Sales Order" — mirror rp_dd_exports_recent() bỏ điều kiện tháng.
- *  $keyword: lọc theo tên khách hàng (LIKE). Trả kèm 'totals' = SUM SL/khối lượng/doanh thu của TOÀN BỘ kết quả lọc. */
-function rp_dd_exports_all($page = 1, $per_page = 10, $customer_id = null, $keyword = '', $from = '', $to = '')
+ *  $keyword: lọc theo tên khách hàng; $in_items = true thì tìm cả tên hàng trong phiếu (bản điện thoại).
+ *  Trả kèm 'totals' = SUM SL/khối lượng/doanh thu của TOÀN BỘ kết quả lọc. */
+function rp_dd_exports_all($page = 1, $per_page = 10, $customer_id = null, $keyword = '', $from = '', $to = '', $in_items = false)
 {
     $page     = max(1, (int) $page);
     $per_page = max(1, (int) $per_page);
@@ -2718,10 +2775,15 @@ function rp_dd_exports_all($page = 1, $per_page = 10, $customer_id = null, $keyw
     $cid = (int) $customer_id;
     $conds = [];
     if ($cid > 0) $conds[] = "e.customer_id = $cid";
-    $kw = trim((string) $keyword);
-    if ($kw !== '') {
-        $kwEsc = escape_string($kw);
-        $conds[] = "(c.short_name LIKE '%$kwEsc%' OR c.name LIKE '%$kwEsc%')";
+    if (trim((string) $keyword) !== '') {
+        $byName = rp_dd_like_cond(['c.short_name, c.name'], $keyword);
+        // Hàng của phiếu nằm ở stock_exports; phiếu cũ không có dòng nào ở đó thì xem bảng tổng theo ngày (cùng thứ tự với rp_dd_export_items_for_invoice).
+        $ofSlip = "FROM stock_exports x LEFT JOIN products p ON p.id = x.product_id LEFT JOIN material_information mi ON mi.id = x.material_id
+                   WHERE x.type_export = 'sales_issue' AND x.customer_id = e.customer_id AND x.created_at = e.created_at";
+        $ofDay  = "FROM sales_inventory_issue_data d LEFT JOIN products p ON p.id = d.product_id LEFT JOIN material_information mi ON mi.id = d.material_id
+                   WHERE d.customer_id = e.customer_id AND DATE(d.created_at) = DATE(e.created_at)";
+        $byItem = rp_dd_like_cond(['p.product_name, p.common_product_name', 'mi.material_name, mi.common_material_name'], $keyword);
+        $conds[] = !$in_items ? $byName : "($byName OR EXISTS (SELECT 1 $ofSlip AND $byItem) OR (NOT EXISTS (SELECT 1 $ofSlip) AND EXISTS (SELECT 1 $ofDay AND $byItem)))";
     }
     // Lọc từ ngày đến ngày (2026-07-29) — 2 đầu đều tùy chọn, so theo DATE() để bao trọn cả ngày biên.
     $fromIso = rp_dd_valid_date_iso($from);
@@ -2736,7 +2798,7 @@ function rp_dd_exports_all($page = 1, $per_page = 10, $customer_id = null, $keyw
          FROM sales_warehouse_export_invoices e
          LEFT JOIN customers c ON c.id = e.customer_id
          $extra
-         ORDER BY e.created_at DESC
+         ORDER BY e.created_at DESC, e.id DESC
          LIMIT $per_page OFFSET $offset"
     ) ?: [];
     $total = (int) db_num_rows("SELECT e.id FROM sales_warehouse_export_invoices e LEFT JOIN customers c ON c.id = e.customer_id $extra");
@@ -2812,7 +2874,7 @@ function rp_dd_products($from, $to)
     $condR = rp_dd_range_cond('created_at', $from, $to);
     $sql = "SELECT f.product_id,
                    COALESCE(NULLIF(p.common_product_name, ''), p.product_name) AS product_name,
-                   p.image_url,
+                   p.image_url, p.unit,
                    COALESCE(SUM(f.quantity), 0) AS qty,
                    COALESCE(pr.cost, 0)  AS cost,
                    COALESCE(pr.value, 0) AS value
@@ -2829,7 +2891,7 @@ function rp_dd_products($from, $to)
                 GROUP BY product_id
             ) pr ON pr.product_id = f.product_id
             WHERE $condF
-            GROUP BY f.product_id, product_name, p.image_url, pr.cost, pr.value
+            GROUP BY f.product_id, product_name, p.image_url, p.unit, pr.cost, pr.value
             ORDER BY value DESC";
     $rows = db_fetch_array($sql) ?: [];
     $out = [];
@@ -2841,6 +2903,7 @@ function rp_dd_products($from, $to)
             'product_id' => (int) $r['product_id'],
             'name'       => $r['product_name'] ?: ('#' . (int) $r['product_id']),
             'image_url'  => trim((string) $r['image_url']),
+            'unit'       => (string) $r['unit'],
             'quantity'   => (float) $r['qty'],
             'cost'       => $cost,
             'value'      => $value,
@@ -2873,13 +2936,15 @@ function rp_dd_production_day_detail($date)
         $out[] = [
             'product_id'    => $r['product_id'],
             'name'          => rp_dd_title_case($r['name']),
+            'raw_name'      => $r['name'],
             'image_url'     => $r['image_url'],
+            'unit'          => $r['unit'],
             'quantity'      => $r['quantity'],
             'cost'          => $r['cost'],
             'value'         => $r['value'],
             'margin'        => $r['margin'],
             'warn_class'    => rp_dd_margin_dot_class($r['margin']),
-            'stock_current' => (float) $stockQty + (float) $r['quantity'],
+            'stock_current' => (float) $stockQty,   // lúc ghi sản lượng tồn đã tăng rồi, đừng cộng thêm
             'issue_1m'      => $analysis['issue_1m'] ?? '—',
             'issue_3m'      => $analysis['issue_3m'] ?? '—',
             'issue_6m'      => $analysis['issue_6m'] ?? '—',
@@ -2892,6 +2957,16 @@ function rp_dd_production_day_detail($date)
         return (float) $b['quantity'] <=> (float) $a['quantity'];
     });
     return $out;
+}
+
+/** Ngày có sản xuất gần nhất TRƯỚC $date: ['date', 'rows' => [['name', 'quantity'], …] nhiều trước]. Chưa có ngày nào thì null. */
+function rp_dd_production_last($date)
+{
+    $r = db_fetch_row("SELECT DATE(MAX(created_at)) AS d FROM finished_product_production_data WHERE created_at < '" . date('Y-m-d', strtotime((string) $date)) . "'");
+    if (empty($r['d'])) return null;
+    $rows = array_map(static fn($p) => ['name' => $p['name'], 'quantity' => $p['quantity']], rp_dd_products($r['d'], $r['d']));
+    usort($rows, static fn($a, $b) => $b['quantity'] <=> $a['quantity']);
+    return ['date' => $r['d'], 'rows' => $rows];
 }
 
 /** Danh sách ĐẦY ĐỦ (từng dòng sản xuất, KHÔNG gộp theo SP như rp_dd_products()) cho modal "Sản lượng"
@@ -2909,10 +2984,7 @@ function rp_dd_output_rows_month($page = 1, $per_page = 10, $keyword = '')
     $to   = date('Y-m-t');
     $cond  = rp_dd_range_cond('f.created_at', $from, $to);
     $condR = rp_dd_range_cond('created_at', $from, $to);
-    $kw = trim((string) $keyword);
-    if ($kw !== '') {
-        $cond .= " AND p.product_name LIKE '%" . escape_string($kw) . "%'";
-    }
+    if (trim((string) $keyword) !== '') $cond .= ' AND ' . rp_dd_like_cond(['p.product_name, p.common_product_name'], $keyword);
     $joinValue = "LEFT JOIN (
         SELECT product_id, DATE(created_at) AS d, SUM(expected_value) AS value
         FROM (
@@ -2925,12 +2997,12 @@ function rp_dd_output_rows_month($page = 1, $per_page = 10, $keyword = '')
     ) pr ON pr.product_id = f.product_id AND pr.d = DATE(f.created_at)";
 
     $rows = db_fetch_array(
-        "SELECT f.created_at, f.quantity, f.production_cost, p.product_name, COALESCE(pr.value, 0) AS goods_value
+        "SELECT f.created_at, f.quantity, f.production_cost, p.product_name, p.common_product_name, COALESCE(pr.value, 0) AS goods_value
          FROM finished_product_production_data f
          LEFT JOIN products p ON p.id = f.product_id
          $joinValue
          WHERE $cond
-         ORDER BY f.created_at DESC
+         ORDER BY f.created_at DESC, f.id DESC
          LIMIT $per_page OFFSET $offset"
     ) ?: [];
     $total = (int) db_num_rows("SELECT f.id FROM finished_product_production_data f LEFT JOIN products p ON p.id = f.product_id WHERE $cond");
@@ -2945,7 +3017,9 @@ function rp_dd_output_rows_month($page = 1, $per_page = 10, $keyword = '')
     foreach ($rows as $r) {
         $out[] = [
             'date_label'   => date('d/m/Y', strtotime($r['created_at'])),
+            'date_iso'     => date('Y-m-d', strtotime($r['created_at'])),
             'product_name' => (string) ($r['product_name'] ?: '—'),
+            'common_name'  => trim((string) $r['common_product_name']),
             'quantity'     => (float) $r['quantity'],
             'cost'         => (float) $r['production_cost'],
             'value'        => (float) $r['goods_value'],
@@ -3009,7 +3083,9 @@ function rp_dd_order_age_label($days)
 }
 
 /** Danh sách NVL phẳng (material_id/name/unit/qty) từ 1 đơn — gộp cả 2 dạng
- *  material_purchase_orders (mảng phẳng) và oc_orders (mảng nhóm groups[].items[]). */
+ *  material_purchase_orders (mảng phẳng) và oc_orders (mảng nhóm groups[].items[]).
+ *  Đơn NVL có thêm stock_qty/stock_unit: số lượng theo đơn vị kho, để nhân với giá mua. Đơn ghi theo
+ *  bao/thùng thì lấy orig_qty/orig_unit (mirror om_item_stock_qty() của order_material). */
 function rp_dd_flatten_order_items($decoded, $src)
 {
     if (!is_array($decoded)) return [];
@@ -3027,11 +3103,14 @@ function rp_dd_flatten_order_items($decoded, $src)
         }
     } else {
         foreach ($decoded as $it) {
+            $converted = (float) ($it['orig_qty'] ?? 0) > 0;
             $out[] = [
                 'material_id' => (int) ($it['material_id'] ?? 0),
                 'name'        => (string) ($it['name'] ?? ''),
                 'unit'        => (string) ($it['unit'] ?? ''),
                 'qty'         => (float) ($it['qty'] ?? 0),
+                'stock_unit'  => (string) ($it[$converted ? 'orig_unit' : 'unit'] ?? ''),
+                'stock_qty'   => (float) ($it[$converted ? 'orig_qty' : 'qty'] ?? 0),
             ];
         }
     }
@@ -3150,32 +3229,34 @@ if (!defined('RP_DD_MATERIAL_ORDERS_PER_PAGE')) define('RP_DD_MATERIAL_ORDERS_PE
 // Số dòng card "Biến động giá nhập" (JS có hằng PC_PAGE_SIZE phải sửa đồng bộ).
 if (!defined('RP_DD_PRICE_CHANGES_PER_PAGE'))   define('RP_DD_PRICE_CHANGES_PER_PAGE', 6);
 
-function rp_dd_pending_material_orders($page = 1, $per_page = RP_DD_MATERIAL_ORDERS_PER_PAGE)
+/** Đơn đặt NVL + cà phê. Mặc định: đơn đang chờ trong 30 ngày, đơn đặt hôm nay trước rồi cũ nhất trước.
+ *  $all = true: danh sách ĐẦY ĐỦ (đã nhận, chưa nhận, không kể bao lâu), mới nhất trước. */
+function rp_dd_pending_material_orders($page = 1, $per_page = RP_DD_MATERIAL_ORDERS_PER_PAGE, $all_orders = false)
 {
     $page     = max(1, (int) $page);
     $per_page = max(1, (int) $per_page);
     rp_dd_ensure_material_order_columns();
 
     // Đơn đã "Đã nhận" (tự động xác nhận khi khớp phiếu ở inventory_receiving) vẫn hiển thị thêm
-    // 1 ngày (chưa ẩn ngay) để card kịp show trạng thái "ĐÃ NHẬN" — xem rp_dd_pending_material_orders().
+    // 1 ngày (chưa ẩn ngay) để card kịp show trạng thái "ĐÃ NHẬN".
+    $cond = 'o.hidden = 0' . ($all_orders ? '' : ' AND (o.received = 0 OR o.received_at >= (NOW() - INTERVAL 1 DAY))');
     $rows1 = db_fetch_array(
         "SELECT o.id, o.supplier_id, COALESCE(NULLIF(s.short_name, ''), o.supplier_name) AS supplier_label,
                 o.order_items AS items_json, o.created_at, o.received, o.received_at,
                 o.expected_value_snapshot, o.actual_value_snapshot, 'material' AS src
          FROM material_purchase_orders o
          LEFT JOIN suppliers s ON s.id = o.supplier_id
-         WHERE o.hidden = 0 AND (o.received = 0 OR o.received_at >= (NOW() - INTERVAL 1 DAY))"
+         WHERE $cond"
     ) ?: [];
     $rows2 = [];
     if (db_num_rows("SHOW TABLES LIKE 'oc_orders'") > 0) {
-        // Cùng cửa sổ hiển thị với đơn NVL: đơn "Đã nhận" còn hiện thêm 1 ngày để kịp show stamp.
         $rows2 = db_fetch_array(
             "SELECT o.id, o.supplier_id, COALESCE(NULLIF(s.short_name, ''), o.supplier_name) AS supplier_label,
                     o.groups AS items_json, o.created_at, o.received, o.received_at,
                     o.expected_value AS expected_value_snapshot, o.actual_value AS actual_value_snapshot, 'coffee' AS src
              FROM oc_orders o
              LEFT JOIN suppliers s ON s.id = o.supplier_id
-             WHERE o.hidden = 0 AND (o.received = 0 OR o.received_at >= (NOW() - INTERVAL 1 DAY))"
+             WHERE $cond"
         ) ?: [];
     }
     $all = array_merge($rows1, $rows2);
@@ -3206,7 +3287,7 @@ function rp_dd_pending_material_orders($page = 1, $per_page = RP_DD_MATERIAL_ORD
         $days = (int) round(($todayTs - $ts) / 86400);
         // Đơn đã "Đã nhận" tự có cửa sổ hiển thị riêng (1 ngày kể từ received_at, lọc ở SQL) —
         // không áp cắt "quá 30 ngày kể từ lúc ĐẶT" cho trường hợp này (đơn có thể đặt lâu rồi mới nhận).
-        if ($days > 30 && !$received) continue;
+        if (!$all_orders && $days > 30 && !$received) continue;
         $flat = $flatByRow[$idx];
         $expectedValue = 0.0;
         $priceBreakdown = [];
@@ -3228,9 +3309,9 @@ function rp_dd_pending_material_orders($page = 1, $per_page = RP_DD_MATERIAL_ORD
         } else {
             foreach ($flat as $it) {
                 $price = $priceMap[$it['material_id']] ?? 0.0;
-                $expectedValue += $it['qty'] * $price;
+                $expectedValue += $it['stock_qty'] * $price;
                 $name = ($it['material_id'] > 0 && !empty($commonNameMap[$it['material_id']])) ? $commonNameMap[$it['material_id']] : $it['name'];
-                $priceBreakdown[] = ['name' => $name, 'qty' => $it['qty'], 'unit' => $it['unit'], 'price' => $price];
+                $priceBreakdown[] = ['name' => $name, 'qty' => $it['stock_qty'], 'unit' => $it['stock_unit'], 'price' => $price];
             }
         }
         $flatDisplay = array_map(function ($it) use ($commonNameMap) {
@@ -3262,6 +3343,7 @@ function rp_dd_pending_material_orders($page = 1, $per_page = RP_DD_MATERIAL_ORD
             'price_breakdown' => $priceBreakdown,
             'days_old'        => $days,
             'created_at'      => $r['created_at'],
+            'date_label'      => date('d/m/Y', strtotime($r['created_at'])),
             'age'             => rp_dd_order_age_label($days),
             'received'        => $received,
             'actual_value'    => $actualValue,
@@ -3270,106 +3352,14 @@ function rp_dd_pending_material_orders($page = 1, $per_page = RP_DD_MATERIAL_ORD
     }
     // Thứ tự: đơn đặt hôm nay xếp trước (mới nhất trước trong nhóm này); các đơn còn lại xếp
     // theo CŨ NHẤT trước rồi lần lượt tới đơn mới hơn (2026-07-17).
-    usort($list, function ($a, $b) {
+    usort($list, function ($a, $b) use ($all_orders) {
+        if ($all_orders) return strtotime($b['created_at']) <=> strtotime($a['created_at']);
         $aToday = $a['days_old'] <= 0;
         $bToday = $b['days_old'] <= 0;
         if ($aToday !== $bToday) return $aToday ? -1 : 1;
         if ($aToday) return strtotime($b['created_at']) <=> strtotime($a['created_at']);
         return strtotime($a['created_at']) <=> strtotime($b['created_at']);
     });
-
-    $total  = count($list);
-    $offset = ($page - 1) * $per_page;
-    $pageRows = array_slice($list, $offset, $per_page);
-    return ['rows' => $pageRows, 'page' => $page, 'per_page' => $per_page, 'total' => $total, 'total_pages' => max(1, (int) ceil($total / $per_page))];
-}
-
-/** Danh sách ĐẦY ĐỦ đơn đặt hàng NVL/cà phê (mọi trạng thái, không chỉ đang chờ ≤30 ngày) cho modal
- *  sidebar "Đặt hàng nguyên liệu" — mirror rp_dd_pending_material_orders() bỏ AND received=0 + bỏ cắt 30 ngày. */
-function rp_dd_material_orders_all($page = 1, $per_page = 10)
-{
-    $page     = max(1, (int) $page);
-    $per_page = max(1, (int) $per_page);
-
-    $rows1 = db_fetch_array(
-        "SELECT o.id, o.supplier_id, COALESCE(NULLIF(s.short_name, ''), o.supplier_name) AS supplier_label,
-                o.order_items AS items_json, o.created_at, o.received, 'material' AS src
-         FROM material_purchase_orders o
-         LEFT JOIN suppliers s ON s.id = o.supplier_id
-         WHERE o.hidden = 0"
-    ) ?: [];
-    $rows2 = [];
-    if (db_num_rows("SHOW TABLES LIKE 'oc_orders'") > 0) {
-        $rows2 = db_fetch_array(
-            "SELECT o.id, o.supplier_id, COALESCE(NULLIF(s.short_name, ''), o.supplier_name) AS supplier_label,
-                    o.groups AS items_json, o.created_at, o.received,
-                    o.expected_value AS expected_value_snapshot, 'coffee' AS src
-             FROM oc_orders o
-             LEFT JOIN suppliers s ON s.id = o.supplier_id
-             WHERE o.hidden = 0"
-        ) ?: [];
-    }
-    $all = array_merge($rows1, $rows2);
-    $todayTs = strtotime(date('Y-m-d'));
-
-    $flatByRow = [];
-    $allMaterialIds = [];
-    $allProductIds = [];
-    foreach ($all as $idx => $r) {
-        $decoded = json_decode((string) $r['items_json'], true);
-        $flat = rp_dd_flatten_order_items($decoded, $r['src']);
-        $flatByRow[$idx] = $flat;
-        foreach ($flat as $it) if ($it['material_id'] > 0) $allMaterialIds[] = $it['material_id'];
-        if ($r['src'] === 'coffee') {
-            foreach ((array) $decoded as $g) if ((int) ($g['product_id'] ?? 0) > 0) $allProductIds[] = (int) $g['product_id'];
-        }
-    }
-    $priceMap = rp_dd_latest_material_prices($allMaterialIds);
-    $productPriceMap = rp_dd_latest_product_prices($allProductIds);
-    $commonNameMap = rp_dd_material_common_names($allMaterialIds);
-
-    $list = [];
-    foreach ($all as $idx => $r) {
-        $ts = strtotime(date('Y-m-d', strtotime($r['created_at'])));
-        $days = (int) round(($todayTs - $ts) / 86400);
-        $flat = $flatByRow[$idx];
-        $expectedValue = 0.0;
-        if ($r['src'] === 'coffee') {
-            if (($r['expected_value_snapshot'] ?? null) !== null) {
-                $expectedValue = (float) $r['expected_value_snapshot'];
-            } else {
-                $decoded = json_decode((string) $r['items_json'], true);
-                foreach ((array) $decoded as $g) {
-                    $pid = (int) ($g['product_id'] ?? 0);
-                    $qty = (float) ($g['order_qty'] ?? 0);
-                    if ($pid <= 0 || $qty <= 0) continue;
-                    $expectedValue += $qty * ($productPriceMap[$pid] ?? 0.0);
-                }
-            }
-        } else {
-            foreach ($flat as $it) {
-                $price = $priceMap[$it['material_id']] ?? 0.0;
-                $expectedValue += $it['qty'] * $price;
-            }
-        }
-        $flatDisplay = array_map(function ($it) use ($commonNameMap) {
-            if ($it['material_id'] > 0 && !empty($commonNameMap[$it['material_id']])) $it['name'] = $commonNameMap[$it['material_id']];
-            return $it;
-        }, $flat);
-        $list[] = [
-            'id'                 => (int) $r['id'],
-            'src'                => $r['src'],
-            'supplier_name'      => (string) ($r['supplier_label'] ?: '#' . $r['supplier_id']),
-            'received'           => (int) $r['received'],
-            'item_label'         => count($flat) . ($r['src'] === 'coffee' ? ' nhóm NL' : ' mặt hàng'),
-            'items_description'  => rp_dd_order_items_description($flatDisplay),
-            'expected_value'     => $expectedValue,
-            'days_old'           => $days,
-            'created_at'         => $r['created_at'],
-            'date_label'         => date('d/m/Y', strtotime($r['created_at'])),
-        ];
-    }
-    usort($list, function ($a, $b) { return strtotime($b['created_at']) <=> strtotime($a['created_at']); });
 
     $total  = count($list);
     $offset = ($page - 1) * $per_page;
@@ -3410,7 +3400,7 @@ function rp_dd_get_logo_caption()
 function rp_dd_save_logo_caption($value)
 {
     rp_dd_ensure_tables();
-    $v = escape_string(trim((string) $value));
+    $v = trim((string) $value);   // db_insert / db_update tự escape
     $exists = db_num_rows("SELECT 1 FROM app_settings WHERE setting_key = 'daily_dashboard.logo_caption'") > 0;
     if ($exists) db_update('app_settings', ['setting_value' => $v], "setting_key = 'daily_dashboard.logo_caption'");
     else db_insert('app_settings', ['setting_key' => 'daily_dashboard.logo_caption', 'setting_value' => $v]);
@@ -3422,7 +3412,9 @@ function rp_dd_get_export_axis_setting()
 {
     rp_dd_ensure_tables();
     $row = db_fetch_row("SELECT setting_value FROM app_settings WHERE setting_key = 'daily_dashboard.export_axis' LIMIT 1");
-    $decoded = $row ? json_decode((string) $row['setting_value'], true) : null;
+    $raw = $row ? (string) $row['setting_value'] : '';
+    // Bản lưu trước 29/12/2026 bị escape hai lần ({\"min\":…}) nên không đọc được, trục không bao giờ hiện.
+    $decoded = json_decode($raw, true) ?? json_decode(stripslashes($raw), true);
     return [
         'min'  => (is_array($decoded) && isset($decoded['min'])) ? (float) $decoded['min'] : 0.0,
         'step' => (is_array($decoded) && isset($decoded['step'])) ? (float) $decoded['step'] : 0.0,
@@ -3432,23 +3424,38 @@ function rp_dd_get_export_axis_setting()
 function rp_dd_save_export_axis_setting($min, $step)
 {
     rp_dd_ensure_tables();
-    $v = escape_string(json_encode(['min' => (float) $min, 'step' => max(0, (float) $step)]));
+    $v = json_encode(['min' => (float) $min, 'step' => max(0, (float) $step)]);   // db_insert / db_update tự escape
     $exists = db_num_rows("SELECT 1 FROM app_settings WHERE setting_key = 'daily_dashboard.export_axis'") > 0;
     if ($exists) db_update('app_settings', ['setting_value' => $v], "setting_key = 'daily_dashboard.export_axis'");
     else db_insert('app_settings', ['setting_key' => 'daily_dashboard.export_axis', 'setting_value' => $v]);
     return true;
 }
 
+/** Các số của Quỹ: 'opening' tồn đầu, 'in' tổng thu, 'out' tổng chi, 'balance' đang có, 'today' thu trừ chi hôm nay, 'today_count' số khoản hôm nay. */
+function rp_dd_fund_sums()
+{
+    $today = date('Y-m-d');
+    $rows  = db_fetch_array(
+        "SELECT transaction_type, COALESCE(SUM(amount), 0) AS total,
+                COALESCE(SUM(IF(DATE(created_at) = '$today', amount, 0)), 0) AS today, SUM(DATE(created_at) = '$today') AS today_count
+         FROM cash_transactions GROUP BY transaction_type"
+    ) ?: [];
+    $by  = array_column($rows, null, 'transaction_type');
+    $so  = static fn($loai, $cot) => (float) ($by[$loai][$cot] ?? 0);
+    $dau = rp_dd_get_fund_opening_balance();
+    return [
+        'opening'     => $dau,
+        'in'          => $so('Thu', 'total'),
+        'out'         => $so('Chi', 'total'),
+        'balance'     => $dau + $so('Thu', 'total') - $so('Chi', 'total'),
+        'today'       => $so('Thu', 'today') - $so('Chi', 'today'),
+        'today_count' => (int) ($so('Thu', 'today_count') + $so('Chi', 'today_count')),
+    ];
+}
+
 function rp_dd_fund_balance()
 {
-    $rows = db_fetch_array("SELECT transaction_type, COALESCE(SUM(amount), 0) AS total FROM cash_transactions GROUP BY transaction_type") ?: [];
-    $thu = 0.0;
-    $chi = 0.0;
-    foreach ($rows as $r) {
-        if ($r['transaction_type'] === 'Thu') $thu = (float) $r['total'];
-        if ($r['transaction_type'] === 'Chi') $chi = (float) $r['total'];
-    }
-    return rp_dd_get_fund_opening_balance() + $thu - $chi;
+    return rp_dd_fund_sums()['balance'];
 }
 
 /** $type: 'Thu'|'Chi'|null (null/'' = tất cả) — lọc theo loại giao dịch. */
@@ -3461,7 +3468,7 @@ function rp_dd_fund_recent($page = 1, $per_page = 2, $type = null)
     $extra = ($type === 'Thu' || $type === 'Chi') ? " WHERE transaction_type = '" . escape_string($type) . "'" : '';
     $rows = db_fetch_array(
         "SELECT description, transaction_type, amount, created_at FROM cash_transactions
-         $extra ORDER BY created_at DESC LIMIT $per_page OFFSET $offset"
+         $extra ORDER BY created_at DESC, id DESC LIMIT $per_page OFFSET $offset"
     ) ?: [];
     $total = (int) db_num_rows("SELECT id FROM cash_transactions $extra");
     $out = [];
@@ -3472,6 +3479,7 @@ function rp_dd_fund_recent($page = 1, $per_page = 2, $type = null)
             'amount'      => (float) $r['amount'],
             'date_label'  => date('d/m/Y', strtotime($r['created_at'])),
             'date_iso'    => date('Y-m-d', strtotime($r['created_at'])),
+            'time'        => date('H:i', strtotime($r['created_at'])),   // 00:00 = khoản chỉ ghi ngày, không có giờ
         ];
     }
     return ['rows' => $out, 'page' => $page, 'per_page' => $per_page, 'total' => $total, 'total_pages' => max(1, (int) ceil($total / $per_page))];
@@ -3487,102 +3495,100 @@ function rp_dd_fund_all($page = 1, $per_page = 10, $type = null)
  *  TỔNG HỢP TOÀN BỘ DASHBOARD (bootstrap lần render đầu)
  * ============================================================ */
 
-/** % "hàng đang có" của 1 đơn chi nhánh — quy đổi theo SỐ LƯỢNG (không phải đếm SP): tổng
- *  min(đặt, tồn) / tổng đặt, dùng lại field 'qt_order'/'stock' đã có sẵn từ om_enrich_item().
- *  Đơn không có item nào (rỗng) coi như đủ 100% (không có gì để thiếu). */
+/** % "hàng đang có" của 1 đơn chi nhánh, theo SỐ LƯỢNG (không phải đếm SP): tổng min(đặt, tồn) / tổng đặt. Một sản phẩm nằm nhiều
+ *  dòng thì cộng các dòng rồi mới so tồn; NVL bán thẳng không so tồn (cùng luật với om_order_shorts()). Không có gì để so = đủ 100%. */
 function rp_dd_branch_order_fulfill_percent($order)
 {
-    $ordered = 0.0;
-    $avail   = 0.0;
+    $ordered = $stock = [];
     foreach ($order['items'] ?? [] as $it) {
-        $qty = (float) ($it['qt_order'] ?? 0);
-        if ($qty <= 0) continue;
-        $stock = max(0.0, (float) ($it['stock'] ?? 0));
-        $ordered += $qty;
-        $avail   += min($qty, $stock);
+        $pid = (int) ($it['product_id'] ?? 0);
+        if ($pid <= 0) continue;
+        $ordered[$pid] = ($ordered[$pid] ?? 0.0) + max(0.0, (float) ($it['qt_order'] ?? 0));
+        $stock[$pid]   = max(0.0, (float) ($it['stock'] ?? 0));
     }
-    if ($ordered <= 0) return 100.0;
-    return round($avail / $ordered * 100, 1);
+    $total = array_sum($ordered);
+    if ($total <= 0) return 100.0;
+    $avail = 0.0;
+    foreach ($ordered as $pid => $qty) $avail += min($qty, $stock[$pid]);
+    return round($avail / $total * 100, 1);
 }
 
-/** Đơn hàng chi nhánh CHƯA BỐC (picked=0) — om_get_branch_orders() trả cả đã bốc/chưa bốc
- *  (dùng chung cho views branch_orders), ở đây chỉ hiển thị đơn còn đang chờ xử lý. Gắn kèm
- *  % hàng đang có + dòng giải thích thiếu NVL (dùng cho card "Chi nhánh đặt hàng" v4, 2026-07-17:
- *  4 card lưới 2x2, click card mở modal xem SP thiếu + lý do). */
-function rp_dd_branch_orders_pending($limit = 4)
+/** Các sản phẩm kho không đủ cho đơn: [['pid', 'name', 'qty' đặt, 'stock', 'unit', 'lack' còn thiếu, 'recipe' có công thức không,
+ *  'materials' => tên NVL không đủ để làm bù], …]. Công thức nhân với ĐÚNG PHẦN CÒN THIẾU, cùng hàm với "Xem hàng thiếu" ở màn
+ *  Đơn hàng từ chi nhánh (trước 30/12/2026 nhân với cả số đặt nên báo thiếu NVL trong khi màn kia báo đủ). */
+function rp_dd_branch_order_lacks($order)
 {
-    if (!function_exists('om_get_branch_orders')) return [];
-    $lim = max(1, (int) $limit);
-    $batch = om_get_branch_orders(1, 50)['rows'] ?? [];
     $out = [];
-    foreach ($batch as $o) {
-        if (!empty($o['picked'])) continue;
-        $o['fulfill_percent'] = rp_dd_branch_order_fulfill_percent($o);
-        $o['shortage_lines']  = rp_dd_branch_order_shortage_lines($o);
+    foreach (om_order_shorts($order['items'] ?? []) as $pid => $s) {
+        $r = om_check_shortage_recipe($pid, $s['lack']);
+        $s['recipe']    = !empty($r['has_recipe']);
+        $s['materials'] = array_column(array_filter($r['components'], static fn($c) => !$c['enough']), 'name');
+        $out[] = ['pid' => $pid] + $s;
+    }
+    return $out;
+}
+
+/** Mỗi món thiếu một câu cho bản máy tính: "Tên SP thiếu NVL1, NVL2"; NVL đủ làm bù hoặc món chưa có công thức thì "Tên SP (thiếu N đơn vị)"
+ *  — JS tô màu khác phần trong ngoặc, xem dd2-shortage-qty. */
+function rp_dd_branch_order_shortage_lines(array $lacks)
+{
+    return array_map(static fn($s) => $s['name'] . ($s['materials']
+        ? ' thiếu ' . implode(', ', $s['materials'])
+        : ' (thiếu ' . rtrim(rp_dd_num_vn($s['lack']) . ' ' . trim($s['unit'])) . ')'), $lacks);
+}
+
+/** Điều kiện SQL theo nhóm đơn: 'chua' chưa bốc | 'da' đã bốc | '' mọi đơn. */
+function rp_dd_branch_cond($nhom)
+{
+    return ['chua' => 'AND h.picked = 0', 'da' => 'AND h.picked = 1'][$nhom] ?? '';
+}
+
+/** Đơn chi nhánh kèm phần kho còn thiếu ('lacks', 'shortage_lines', 'fulfill_percent'). Đơn đã bốc thì không so tồn nữa: hàng đã rời kho. */
+function rp_dd_branch_rows($nhom, $limit)
+{
+    if (!function_exists('om_branch_order_rows')) return [];
+    $out = [];
+    foreach (om_branch_order_rows(rp_dd_branch_cond($nhom), $limit) as $o) {
+        $wait = empty($o['picked']);
+        $o['lacks']           = $wait ? rp_dd_branch_order_lacks($o) : [];
+        $o['shortage_lines']  = rp_dd_branch_order_shortage_lines($o['lacks']);
+        $o['fulfill_percent'] = $wait ? rp_dd_branch_order_fulfill_percent($o) : 100.0;
         $out[] = $o;
-        if (count($out) >= $lim) break;
     }
     return $out;
 }
 
-/** Danh sách ĐẦY ĐỦ đơn hàng chi nhánh (mọi trạng thái) cho modal sidebar "Chi nhánh đặt hàng" —
- *  gọi thẳng om_get_branch_orders() (đã đủ items[]/stats/customer...), gắn thêm dòng giải thích thiếu NVL. */
-function rp_dd_branch_orders_all($page = 1, $per_page = 10)
+/** Danh sách đơn chi nhánh có phân trang (bảng đầy đủ của bản máy tính, "Đã bốc" và "Tất cả" của bản điện thoại). */
+function rp_dd_branch_orders_all($page = 1, $per_page = 10, $nhom = '')
 {
-    if (!function_exists('om_get_branch_orders')) return ['rows' => [], 'page' => 1, 'per_page' => $per_page, 'total' => 0, 'total_pages' => 1];
-    $res = om_get_branch_orders($page, $per_page);
-    foreach ($res['rows'] as &$o) $o['shortage_lines'] = rp_dd_branch_order_shortage_lines($o);
-    unset($o);
-    return $res;
+    $page     = max(1, (int) $page);
+    $per_page = max(1, (int) $per_page);
+    $rows  = rp_dd_branch_rows($nhom, $per_page . ' OFFSET ' . ($page - 1) * $per_page);
+    $total = (int) db_num_rows("SELECT h.id FROM factory_order_sales_history h WHERE h.factory_hidden = 0 " . rp_dd_branch_cond($nhom));
+    return ['rows' => $rows, 'page' => $page, 'per_page' => $per_page, 'total' => $total, 'total_pages' => max(1, (int) ceil($total / $per_page))];
 }
 
-/** Với 1 item đã enrich (product_id, qt_order, is_short — xem om_enrich_item()) — nếu is_short,
- *  nhân công thức x1 (pf_get_recipe, product_materials) theo qt_order rồi so với tồn NVL
- *  (material_inventory), trả về danh sách NVL không đủ để sản xuất bù. */
-function rp_dd_item_shortage_materials($item)
+/** Một đơn chi nhánh (hàng của rp_dd_branch_rows) rút gọn cho bản điện thoại. */
+function rp_dd_branch_json(array $o)
 {
-    if (empty($item['is_short']) || empty($item['product_id'])) return [];
-    if (!function_exists('pf_get_recipe')) return [];
-    $recipe = pf_get_recipe((int) $item['product_id']);
-    $qty = (float) ($item['qt_order'] ?? 0);
-    $out = [];
-    foreach ($recipe as $ing) {
-        $required = (float) $ing['quantity'] * $qty;
-        if ($required > (float) $ing['stock']) {
-            $out[] = [
-                'name'      => $ing['display_name'],
-                'required'  => $required,
-                'stock'     => (float) $ing['stock'],
-                'shortfall' => $required - (float) $ing['stock'],
-            ];
-        }
-    }
-    return $out;
-}
-
-/** Chuỗi "Tên SP thiếu NVL1, NVL2" cho từng SP thiếu tồn trong 1 đơn chi nhánh — dùng chung cho
- *  card "Chi nhánh đặt hàng" (khi ≤2 đơn) và modal danh sách đầy đủ.
- *  2026-07-18: SP không tra được công thức (chưa thiết lập product_materials, ví dụ hàng mua sẵn
- *  không tự sản xuất) trước đây bị "continue" bỏ qua hoàn toàn dù is_short=true, khiến số lượng
- *  SP thiếu hiển thị (VD: PLCT thiếu 4) không khớp số dòng thực hiện. Giờ fallback ghi tên SP kèm
- *  số lượng thiếu "(thiếu N)" — FE tô màu khác phần trong ngoặc, xem dd2-shortage-qty ở JS. */
-function rp_dd_branch_order_shortage_lines($order)
-{
-    $lines = [];
-    foreach ($order['items'] ?? [] as $it) {
-        if (empty($it['is_short'])) continue;
-        $mats = rp_dd_item_shortage_materials($it);
-        if ($mats) {
-            $names = array_map(function ($m) { return $m['name']; }, $mats);
-            $lines[] = ($it['product_name'] ?? '') . ' thiếu ' . implode(', ', $names);
-            continue;
-        }
-        $shortfall = max(0.0, (float) ($it['qt_order'] ?? 0) - (float) ($it['stock'] ?? 0));
-        $q_text = ($shortfall == (int) $shortfall) ? (string) (int) $shortfall : rtrim(rtrim(number_format($shortfall, 2, '.', ''), '0'), '.');
-        $unit = trim((string) ($it['unit'] ?? ''));
-        $lines[] = ($it['product_name'] ?? '') . ' (thiếu ' . $q_text . ($unit !== '' ? ' ' . $unit : '') . ')';
-    }
-    return $lines;
+    return [
+        'id'      => (int) $o['id'],
+        'name'    => trim((string) ($o['cust_short'] ?? '')) ?: ((string) $o['customer_name'] ?: 'Khách lẻ'),
+        'sub'     => (string) ($o['sub']['label'] ?? ''),   // khách con của chi nhánh
+        'at'      => (string) $o['created_at'],
+        'picked'  => !empty($o['picked']),
+        'weight'  => (float) $o['stats']['weight_total'],
+        'value'   => (float) $o['stats']['value_total'],
+        'percent' => $o['fulfill_percent'],
+        'lacks'   => $o['lacks'],
+        'items'   => array_map(static fn($it) => [
+            'name'  => (string) $it['product_name'],
+            'unit'  => (string) $it['unit'],
+            'qty'   => (float) $it['qt_order'],
+            'price' => (float) $it['system_price'],
+            'value' => (float) $it['line_value'],
+        ], $o['items']),
+    ];
 }
 
 /** Modal chi tiết NVL đã dùng SX hôm nay của 1 sản phẩm — giải thích con số "giá vốn sản xuất". */
@@ -4042,25 +4048,44 @@ function rp_dd_stock_watch()
  *  libraries/purchase_price_changes.php). product_id XOR material_id.
  * ============================================================ */
 
-/** 1 trang biến động giá nhập, mới nhất trước. */
-function rp_dd_price_changes($page = 1, $per_page = 5)
+/** Các món TĂNG giá trong $days ngày qua: ['count' số món, 'top' tên món tăng nhiều phần trăm nhất]. Một món tăng nhiều lần tính một. */
+function rp_dd_price_rises($days = 7)
+{
+    $rows = db_fetch_array(
+        "SELECT COALESCE(NULLIF(m.common_material_name, ''), m.material_name) AS material_name,
+                COALESCE(NULLIF(p.common_product_name, ''), p.product_name)   AS product_name,
+                MAX((c.new_price - c.old_price) / c.old_price) AS up
+         FROM purchase_price_changes c
+         LEFT JOIN products p             ON p.id = c.product_id
+         LEFT JOIN material_information m ON m.id = c.material_id
+         WHERE c.old_price > 0 AND c.new_price > c.old_price AND c.created_at >= '" . date('Y-m-d', strtotime('-' . (int) $days . ' days')) . "'
+         GROUP BY c.material_id, c.product_id, material_name, product_name
+         ORDER BY up DESC"
+    ) ?: [];
+    return ['count' => count($rows), 'top' => (string) ($rows ? ($rows[0]['material_name'] ?? $rows[0]['product_name']) : '')];
+}
+
+/** 1 trang biến động giá nhập, mới nhất trước. $keyword: lọc theo tên món. */
+function rp_dd_price_changes($page = 1, $per_page = 5, $keyword = '')
 {
     $page     = max(1, (int) $page);
     $per_page = max(1, (int) $per_page);
     $offset   = ($page - 1) * $per_page;
 
+    $from = "FROM purchase_price_changes c
+         LEFT JOIN products p             ON p.id = c.product_id
+         LEFT JOIN material_information m ON m.id = c.material_id
+         WHERE " . rp_dd_like_cond(['p.product_name, p.common_product_name', 'm.material_name, m.common_material_name'], $keyword);
     $rows = db_fetch_array(
         "SELECT c.id, c.product_id, c.material_id, c.old_price, c.new_price, c.change_rate, c.created_at,
                 COALESCE(NULLIF(p.common_product_name, ''), p.product_name)   AS product_name,
                 COALESCE(NULLIF(m.common_material_name, ''), m.material_name) AS material_name,
                 m.unit AS material_unit, p.unit AS product_unit
-         FROM purchase_price_changes c
-         LEFT JOIN products p             ON p.id = c.product_id
-         LEFT JOIN material_information m ON m.id = c.material_id
+         $from
          ORDER BY c.created_at DESC, c.id DESC
          LIMIT $per_page OFFSET $offset"
     ) ?: [];
-    $total = (int) db_num_rows("SELECT id FROM purchase_price_changes");
+    $total = (int) db_num_rows("SELECT c.id $from");
 
     $out = [];
     foreach ($rows as $r) {
@@ -4093,7 +4118,8 @@ function rp_dd_price_changes($page = 1, $per_page = 5)
 function rp_dd_dashboard_bootstrap()
 {
     rp_dd_ensure_tables();
-    $today = date('Y-m-d');
+    $today  = date('Y-m-d');
+    $branch = rp_dd_branch_rows('chua', 200);
     return [
         'output'          => rp_dd_output_block(),
         'imports'         => ['summary' => rp_dd_imports_month_summary(), 'recent' => rp_dd_imports_recent(1, 3)],
@@ -4101,11 +4127,40 @@ function rp_dd_dashboard_bootstrap()
         'exports'         => ['summary' => rp_dd_exports_month_total(), 'series' => rp_dd_exports_series_7m(), 'series_qty' => rp_dd_exports_qty_series_7m(), 'axis' => rp_dd_get_export_axis_setting(), 'today_by_customer' => rp_dd_exports_today_by_customer()],
         'production_day'  => ['date' => $today, 'label' => rp_dd_production_day_label($today), 'rows' => rp_dd_production_day_detail($today)],
         'material_orders' => rp_dd_pending_material_orders(1, RP_DD_MATERIAL_ORDERS_PER_PAGE),
-        'branch_orders'   => rp_dd_branch_orders_pending(4),
+        'branch_orders'   => array_slice($branch, 0, 4),   // khối trên máy tính chỉ có chỗ cho 4 đơn
+        'branch_waiting'  => $branch,
         'fund'            => ['balance' => rp_dd_fund_balance(), 'recent' => rp_dd_fund_recent(1, 3)],
         'stock_watch'     => rp_dd_stock_watch(),
         'price_changes'   => rp_dd_price_changes(1, RP_DD_PRICE_CHANGES_PER_PAGE),
         'logo_caption'    => rp_dd_get_logo_caption(),
         'attendance_today'=> rp_dd_attendance_today(),
+    ];
+}
+
+/** Số liệu của bản điện thoại (daily_dashboard_mobile.js): nhúng sẵn trong trang, và là câu trả lời của "Lấy số mới nhất". $d = rp_dd_dashboard_bootstrap(). */
+function rp_dd_phone_state(array $d)
+{
+    $day = $d['production_day'];
+    return [
+        'now'     => date('Y-m-d H:i'),
+        'edit'    => permission_user_can_edit('report', 'report', 'daily_dashboard'),
+        // Nút sang màn khác chỉ hiện khi người đó vào được màn ấy.
+        'open'    => [
+            'formula' => pf_can_view('production_formula', 'production_formula', 'production_formula'),
+            'order'   => pf_can_view('order_material', 'order_material', 'order_material'),
+            'branch'  => pf_can_view('order_management', 'order_management', 'branch_orders'),
+        ],
+        'absent'  => $d['attendance_today'],
+        'day'     => ['date' => $day['date'], 'rows' => $day['rows'], 'last' => $day['rows'] ? null : rp_dd_production_last($day['date'])],
+        'output'  => $d['output'],
+        'exports' => $d['exports'],
+        'imports' => $d['imports']['summary'],
+        'orders'  => rp_dd_pending_material_orders(1, 500)['rows'],
+        'branch'  => array_map('rp_dd_branch_json', $d['branch_waiting']),
+        'fund'    => rp_dd_fund_sums(),
+        'watch'   => $d['stock_watch'] + ['hidden' => count(rp_dd_sw_hidden_ids('product')) + count(rp_dd_sw_hidden_ids('material'))],
+        'rises'   => rp_dd_price_rises(),
+        'customers' => array_map(static fn($c) => ['id' => (int) $c['id'], 'label' => (string) $c['label']],
+            db_fetch_array("SELECT id, COALESCE(NULLIF(short_name, ''), name) AS label FROM customers ORDER BY label") ?: []),
     ];
 }
